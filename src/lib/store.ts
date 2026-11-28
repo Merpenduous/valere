@@ -1,6 +1,22 @@
 import './local-storage';
 
-import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  addDoc,
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+
+import type { Backend } from './firebase';
+import { mondayOf } from './plan';
 
 import type {
   Group,
@@ -13,7 +29,7 @@ import type {
   WorkoutSession,
 } from './types';
 
-/** Everything the screens need from storage, so screens don't care whether data is local or in Supabase. */
+/** Everything the screens need from storage, so screens don't care whether data is local or in Firebase. */
 export interface Store {
   readonly userId: string;
   readonly social: boolean;
@@ -95,176 +111,205 @@ export class LocalStore implements Store {
   }
 }
 
-// ---------- Supabase ----------
+// ---------- Firebase ----------
+//
+// users/{uid}                     name, planned days, group ids (group ids are written only by Cloud Functions)
+// users/{uid}/private/profile     onboarding answers (owner only)
+// users/{uid}/plans/{id}          weekly plans (owner and family)
+// users/{uid}/sessions/{id}       workouts with every set (owner and family)
+// users/{uid}/activity/{id}       when each workout happened, no sets (crew and family)
+// groups/{gid}                    crew or family; members and invite code
+// groups/{gid}/nudges/{id}        "time to train" nudges
+// firestore.rules enforces who sees what.
 
-type SessionRow = {
-  id: string;
-  user_id: string;
-  logged_by: string;
-  plan_day_id: string | null;
-  title: string;
-  started_at: string;
-  finished_at: string | null;
-  workout_sets: {
-    exercise: string;
-    set_index: number;
-    weight_lb: number | null;
-    reps: number;
-    effort: LoggedSet['effort'];
-  }[];
-};
+type GroupDoc = { kind: GroupKind; name: string; inviteCode: string; memberIds: string[] };
+type UserDoc = { displayName?: string; plannedPerWeek?: number; groupIds?: string[] };
 
-type OverviewRow = {
-  user_id: string;
-  display_name: string;
-  workouts_this_week: number;
-  planned_this_week: number;
-  last_workout_at: string | null;
-  today_status: string;
-};
+const MAX_SESSIONS = 200;
 
-function must<T>(res: { data: T; error: { message: string } | null }): T {
-  if (res.error) throw new Error(res.error.message);
-  return res.data;
+function friendly(e: unknown): Error {
+  const err = e as { code?: string; message?: string };
+  const code = err.code?.replace(/^functions\//, '');
+  if (code === 'not-found') return new Error('No group found for that code.');
+  if (code === 'permission-denied') return new Error('You don’t have access to that.');
+  if (code === 'failed-precondition' || code === 'invalid-argument') return new Error(err.message ?? 'Check that and try again.');
+  return e instanceof Error ? e : new Error('Something went wrong. Try again.');
 }
 
-export class SupabaseStore implements Store {
+export class FirestoreStore implements Store {
   readonly social = true;
   constructor(
-    private db: SupabaseClient,
+    private fb: Backend,
     readonly userId: string,
   ) {}
 
+  private get db() {
+    return this.fb.db;
+  }
+
+  private async call<In, Out>(name: string, data: In): Promise<Out> {
+    try {
+      const res = await httpsCallable<In, Out>(this.fb.functions, name)(data);
+      return res.data;
+    } catch (e) {
+      throw friendly(e);
+    }
+  }
+
   async getProfile(): Promise<Profile | null> {
-    const row = must(
-      await this.db.from('profiles').select('id, display_name, answers').eq('id', this.userId).maybeSingle(),
-    );
-    return row ? { id: row.id, displayName: row.display_name ?? '', answers: row.answers } : null;
+    const [user, priv] = await Promise.all([
+      getDoc(doc(this.db, 'users', this.userId)),
+      getDoc(doc(this.db, 'users', this.userId, 'private', 'profile')),
+    ]);
+    if (!priv.exists()) return null;
+    return {
+      id: this.userId,
+      displayName: (user.data() as UserDoc | undefined)?.displayName ?? '',
+      answers: priv.data().answers as OnboardingAnswers,
+    };
   }
 
   async saveProfile(displayName: string, answers: OnboardingAnswers) {
-    must(await this.db.from('profiles').upsert({ id: this.userId, display_name: displayName, answers }));
+    const batch = writeBatch(this.db);
+    batch.set(
+      doc(this.db, 'users', this.userId),
+      { displayName, plannedPerWeek: answers.daysPerWeek },
+      { merge: true },
+    );
+    batch.set(doc(this.db, 'users', this.userId, 'private', 'profile'), { answers, updatedAt: serverTimestamp() });
+    await batch.commit();
   }
 
   async getPlan(userId = this.userId): Promise<WeeklyPlan | null> {
-    const row = must(
-      await this.db
-        .from('plans')
-        .select('plan')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+    const snap = await getDocs(
+      query(collection(this.db, 'users', userId, 'plans'), orderBy('createdAt', 'desc'), limit(1)),
     );
-    return (row?.plan as WeeklyPlan | undefined) ?? null;
+    return (snap.docs[0]?.data().plan as WeeklyPlan | undefined) ?? null;
   }
 
   async savePlan(plan: WeeklyPlan) {
-    must(await this.db.from('plans').insert({ user_id: this.userId, week_start: plan.weekStart, plan }));
+    const batch = writeBatch(this.db);
+    batch.set(doc(collection(this.db, 'users', this.userId, 'plans')), {
+      plan,
+      weekStart: plan.weekStart,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(this.db, 'users', this.userId), { plannedPerWeek: plan.days.length }, { merge: true });
+    await batch.commit();
   }
 
   async listSessions(userId = this.userId): Promise<WorkoutSession[]> {
-    const rows = must(
-      await this.db
-        .from('workout_sessions')
-        .select('id, user_id, logged_by, plan_day_id, title, started_at, finished_at, workout_sets(exercise, set_index, weight_lb, reps, effort)')
-        .eq('user_id', userId)
-        .order('started_at', { ascending: false })
-        .limit(200),
-    ) as SessionRow[];
-    return rows.map((r) => ({
-      id: r.id,
-      userId: r.user_id,
-      loggedBy: r.logged_by,
-      planDayId: r.plan_day_id,
-      title: r.title,
-      startedAt: r.started_at,
-      finishedAt: r.finished_at,
-      sets: (r.workout_sets ?? []).map((s) => ({
-        exercise: s.exercise,
-        setIndex: s.set_index,
-        weightLb: s.weight_lb,
-        reps: s.reps,
-        effort: s.effort,
-      })),
-    }));
+    const snap = await getDocs(
+      query(collection(this.db, 'users', userId, 'sessions'), orderBy('startedAt', 'desc'), limit(MAX_SESSIONS)),
+    );
+    return snap.docs.map((d) => {
+      const x = d.data();
+      return {
+        id: d.id,
+        userId,
+        loggedBy: x.loggedBy,
+        planDayId: x.planDayId ?? null,
+        title: x.title,
+        startedAt: x.startedAt,
+        finishedAt: x.finishedAt ?? null,
+        sets: (x.sets ?? []) as LoggedSet[],
+      };
+    });
   }
 
   async saveSession(s: WorkoutSession) {
-    // One RPC so the session and its sets are written together.
-    must(
-      await this.db.rpc('save_workout', {
-        p_session: {
-          id: s.id,
-          user_id: s.userId,
-          plan_day_id: s.planDayId,
-          title: s.title,
-          started_at: s.startedAt,
-          finished_at: s.finishedAt,
-        },
-        p_sets: s.sets.map((x) => ({
-          exercise: x.exercise,
-          set_index: x.setIndex,
-          weight_lb: x.weightLb,
-          reps: x.reps,
-          effort: x.effort ?? null,
-        })),
-      }),
-    );
+    // The workout and its shareable summary are written together.
+    const batch = writeBatch(this.db);
+    const sets = s.sets.map((x) => ({
+      exercise: x.exercise,
+      setIndex: x.setIndex,
+      weightLb: x.weightLb,
+      reps: x.reps,
+      effort: x.effort ?? null,
+    }));
+    batch.set(doc(this.db, 'users', s.userId, 'sessions', s.id), {
+      loggedBy: this.userId,
+      planDayId: s.planDayId,
+      title: s.title,
+      startedAt: s.startedAt,
+      finishedAt: s.finishedAt,
+      sets,
+    });
+    batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
+      loggedBy: this.userId,
+      startedAt: s.startedAt,
+      finishedAt: s.finishedAt,
+    });
+    await batch.commit();
   }
 
-  private async overview(groupId: string): Promise<GroupMember[]> {
-    const rows = must(await this.db.rpc('group_overview', { p_group: groupId })) as OverviewRow[];
-    return rows.map((r) => ({
-      userId: r.user_id,
-      displayName: r.display_name,
-      workoutsThisWeek: r.workouts_this_week,
-      plannedThisWeek: r.planned_this_week,
-      lastWorkoutAt: r.last_workout_at,
-      todayStatus: r.today_status,
-    }));
+  private async member(userId: string): Promise<GroupMember> {
+    const weekStart = new Date(`${mondayOf(new Date())}T00:00:00`).toISOString();
+    const [user, recent] = await Promise.all([
+      getDoc(doc(this.db, 'users', userId)),
+      getDocs(query(collection(this.db, 'users', userId, 'activity'), orderBy('startedAt', 'desc'), limit(20))),
+    ]);
+    const u = (user.data() ?? {}) as UserDoc;
+    const done = recent.docs.map((d) => d.data()).filter((a) => a.finishedAt);
+    const today = new Date().toDateString();
+    return {
+      userId,
+      displayName: u.displayName || 'Member',
+      workoutsThisWeek: done.filter((a) => a.startedAt >= weekStart).length,
+      plannedThisWeek: u.plannedPerWeek ?? 0,
+      lastWorkoutAt: done[0]?.startedAt ?? null,
+      todayStatus: done.some((a) => new Date(a.startedAt).toDateString() === today) ? 'Trained today' : 'Not logged today',
+    };
+  }
+
+  private async load(id: string, g: GroupDoc): Promise<Group> {
+    return {
+      id,
+      kind: g.kind,
+      name: g.name,
+      inviteCode: g.inviteCode,
+      members: await Promise.all(g.memberIds.map((m) => this.member(m))),
+    };
   }
 
   async listGroups(): Promise<Group[]> {
-    const rows = must(
-      await this.db
-        .from('group_members')
-        .select('groups(id, kind, name, invite_code)')
-        .eq('user_id', this.userId),
-    ) as unknown as { groups: { id: string; kind: GroupKind; name: string; invite_code: string } }[];
-    return Promise.all(
-      rows.map(async ({ groups: g }) => ({
-        id: g.id,
-        kind: g.kind,
-        name: g.name,
-        inviteCode: g.invite_code,
-        members: await this.overview(g.id),
-      })),
+    const snap = await getDocs(
+      query(collection(this.db, 'groups'), where('memberIds', 'array-contains', this.userId)),
     );
+    return Promise.all(snap.docs.map((d) => this.load(d.id, d.data() as GroupDoc)));
+  }
+
+  private async byId(id: string): Promise<Group> {
+    const snap = await getDoc(doc(this.db, 'groups', id));
+    if (!snap.exists()) throw new Error('That group could not be loaded.');
+    return this.load(id, snap.data() as GroupDoc);
   }
 
   async createGroup(kind: GroupKind, name: string): Promise<Group> {
-    const id = must(await this.db.rpc('create_group', { p_kind: kind, p_name: name })) as string;
-    const groups = await this.listGroups();
-    const g = groups.find((x) => x.id === id);
-    if (!g) throw new Error('Group was created but could not be loaded.');
-    return g;
+    const { groupId } = await this.call<{ kind: GroupKind; name: string }, { groupId: string }>('createGroup', {
+      kind,
+      name,
+    });
+    return this.byId(groupId);
   }
 
   async joinGroup(code: string, consentToShare: boolean): Promise<Group> {
-    const id = must(
-      await this.db.rpc('join_group', { p_code: code.trim().toUpperCase(), p_consent: consentToShare }),
-    ) as string;
-    const g = (await this.listGroups()).find((x) => x.id === id);
-    if (!g) throw new Error('Joined, but the group could not be loaded.');
-    return g;
+    const { groupId } = await this.call<{ code: string; consent: boolean }, { groupId: string }>('joinGroup', {
+      code: code.trim().toUpperCase(),
+      consent: consentToShare,
+    });
+    return this.byId(groupId);
   }
 
   async leaveGroup(groupId: string) {
-    must(await this.db.from('group_members').delete().eq('group_id', groupId).eq('user_id', this.userId));
+    await this.call<{ groupId: string }, { ok: boolean }>('leaveGroup', { groupId });
   }
 
   async nudge(groupId: string, toUserId: string) {
-    must(await this.db.from('nudges').insert({ group_id: groupId, from_user: this.userId, to_user: toUserId }));
+    await addDoc(collection(this.db, 'groups', groupId, 'nudges'), {
+      from: this.userId,
+      to: toUserId,
+      createdAt: serverTimestamp(),
+    });
   }
 }

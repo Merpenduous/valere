@@ -1,0 +1,83 @@
+rules_version = '2';
+
+// Who can see what in Valere:
+//   - You see and change everything of your own.
+//   - Crew members (and family) see each other's name, planned days and when
+//     they trained (users/{uid} and activity), never sets or plans.
+//   - Family members, who all consented when they joined, also see each other's
+//     plans and every set, and can log a workout for each other. A workout
+//     records who logged it, and only that person can change it.
+// Group membership (groupIds, familyIds, groups/*) is written only by Cloud
+// Functions, so leaving a group stops sharing at once.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function ids(uid, field) {
+      let path = /databases/$(database)/documents/users/$(uid);
+      return exists(path) ? get(path).data.get(field, []) : [];
+    }
+    function sharesGroup(uid) {
+      return isSelf(uid) || (signedIn() && ids(uid, 'groupIds').hasAny(ids(request.auth.uid, 'groupIds')));
+    }
+    function sharesFamily(uid) {
+      return isSelf(uid) || (signedIn() && ids(uid, 'familyIds').hasAny(ids(request.auth.uid, 'familyIds')));
+    }
+    function validUser(d) {
+      return d.keys().hasOnly(['displayName', 'plannedPerWeek', 'groupIds', 'familyIds'])
+        && (!('displayName' in d) || (d.displayName is string && d.displayName.size() <= 60))
+        && (!('plannedPerWeek' in d) || (d.plannedPerWeek is int && d.plannedPerWeek >= 0 && d.plannedPerWeek <= 7));
+    }
+    // A workout (or its summary) is written by its owner or a family member, and says who wrote it.
+    function canWriteWorkout(uid) {
+      return sharesFamily(uid)
+        && request.resource.data.loggedBy == request.auth.uid
+        && (resource == null || resource.data.loggedBy == request.auth.uid);
+    }
+
+    match /users/{uid} {
+      allow read: if sharesGroup(uid);
+      allow create: if isSelf(uid) && validUser(request.resource.data)
+        && !('groupIds' in request.resource.data) && !('familyIds' in request.resource.data);
+      allow update: if isSelf(uid) && validUser(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'plannedPerWeek']);
+
+      match /private/{docId} {
+        allow read, write: if isSelf(uid);
+      }
+      match /plans/{planId} {
+        allow read: if sharesFamily(uid);
+        allow create: if isSelf(uid);
+      }
+      match /sessions/{sessionId} {
+        allow read: if sharesFamily(uid);
+        allow create, update: if canWriteWorkout(uid);
+        allow delete: if isSelf(uid);
+      }
+      match /activity/{sessionId} {
+        allow read: if sharesGroup(uid);
+        allow create, update: if canWriteWorkout(uid);
+        allow delete: if isSelf(uid);
+      }
+    }
+
+    match /groups/{groupId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+
+      match /nudges/{nudgeId} {
+        function members() {
+          return get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        }
+        allow read: if signedIn() && request.auth.uid in members();
+        allow create: if signedIn()
+          && request.auth.uid in members()
+          && request.resource.data.from == request.auth.uid
+          && request.resource.data.to in members();
+      }
+    }
+  }
+}

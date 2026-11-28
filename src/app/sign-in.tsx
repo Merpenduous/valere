@@ -6,7 +6,7 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 import { Button, ErrorText, Screen } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { googleConfigured, SignInCancelled, useAuth } from '@/lib/auth';
-import { backendConfigured } from '@/lib/supabase';
+import { backendConfigured } from '@/lib/firebase';
 
 export default function SignIn() {
   const { signInWithApple, signInWithGoogle, continueWithoutAccount } = useAuth();

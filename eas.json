@@ -1,0 +1,38 @@
+{
+  "cli": {
+    "version": ">= 16.0.0",
+    "appVersionSource": "remote"
+  },
+  "build": {
+    "base": {
+      "env": {
+        "EXPO_PUBLIC_FIREBASE_API_KEY": "AIzaSyCNEOsQpOI4Sbf--puEJUdc6na5S3uNkEg",
+        "EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN": "valere-b5411.firebaseapp.com",
+        "EXPO_PUBLIC_FIREBASE_PROJECT_ID": "valere-b5411",
+        "EXPO_PUBLIC_FIREBASE_STORAGE_BUCKET": "valere-b5411.firebasestorage.app",
+        "EXPO_PUBLIC_FIREBASE_MESSAGING_SENDER_ID": "489481916764",
+        "EXPO_PUBLIC_FIREBASE_APP_ID": "1:489481916764:web:ec0ebf7118a5940375f199",
+        "EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID": "489481916764-5ti5hj4ocv886v7o7lvie5ac4i7sc2af.apps.googleusercontent.com",
+        "EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID": "489481916764-65520u19jn4lct7g00khpb5dtombudnt.apps.googleusercontent.com",
+        "GOOGLE_IOS_URL_SCHEME": "com.googleusercontent.apps.489481916764-65520u19jn4lct7g00khpb5dtombudnt",
+        "APP_BUNDLE_ID": "com.bluegrassdigital.valere"
+      }
+    },
+    "development": {
+      "extends": "base",
+      "developmentClient": true,
+      "distribution": "internal"
+    },
+    "preview": {
+      "extends": "base",
+      "distribution": "internal"
+    },
+    "production": {
+      "extends": "base",
+      "autoIncrement": true
+    }
+  },
+  "submit": {
+    "production": {}
+  }
+}

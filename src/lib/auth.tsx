@@ -1,15 +1,23 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
 import * as Crypto from 'expo-crypto';
-import type { Session } from '@supabase/supabase-js';
+import {
+  GoogleAuthProvider,
+  OAuthProvider,
+  onAuthStateChanged,
+  signInWithCredential,
+  signOut as firebaseSignOut,
+  updateProfile,
+  type User,
+} from 'firebase/auth';
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 
-import { LocalStore, SupabaseStore, type Store } from './store';
-import { supabase } from './supabase';
+import { firebase } from './firebase';
+import { FirestoreStore, LocalStore, type Store } from './store';
 
 type AuthState = {
   ready: boolean;
-  session: Session | null;
+  user: User | null;
   /** True when using the app on this device only, without an account. */
   demo: boolean;
   store: Store | null;
@@ -43,35 +51,33 @@ async function google() {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [ready, setReady] = useState(!supabase);
-  const [session, setSession] = useState<Session | null>(null);
+  const [ready, setReady] = useState(!firebase);
+  const [user, setUser] = useState<User | null>(null);
   const [demo, setDemo] = useState(false);
 
   useEffect(() => {
-    if (!supabase) return;
-    supabase.auth.getSession().then(({ data }) => {
-      setSession(data.session);
+    if (!firebase) return;
+    return onAuthStateChanged(firebase.auth, (u) => {
+      setUser(u);
       setReady(true);
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
-    return () => data.subscription.unsubscribe();
   }, []);
 
   const store = useMemo<Store | null>(() => {
-    if (supabase && session) return new SupabaseStore(supabase, session.user.id);
+    if (firebase && user) return new FirestoreStore(firebase, user.uid);
     if (demo) return new LocalStore();
     return null;
-  }, [session, demo]);
+  }, [user, demo]);
 
   const value: AuthState = {
     ready,
-    session,
+    user,
     demo,
     store,
 
     async signInWithApple() {
-      if (!supabase) throw new Error('Sign-in is not set up yet. See SETUP.md.');
-      // Apple gets the hashed nonce; Supabase checks the raw one against it.
+      if (!firebase) throw new Error('Sign-in is not set up yet. See SETUP.md.');
+      // Apple gets the hashed nonce; Firebase checks the raw one against it.
       const rawNonce = Crypto.randomUUID();
       const hashedNonce = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, rawNonce);
       let credential: AppleAuthentication.AppleAuthenticationCredential;
@@ -88,21 +94,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw e;
       }
       if (!credential.identityToken) throw new Error('Apple did not return an identity token.');
-      const { data, error } = await supabase.auth.signInWithIdToken({
-        provider: 'apple',
-        token: credential.identityToken,
-        nonce: rawNonce,
+      const appleCredential = new OAuthProvider('apple.com').credential({
+        idToken: credential.identityToken,
+        rawNonce,
       });
-      if (error) throw error;
+      const { user: signedIn } = await signInWithCredential(firebase.auth, appleCredential);
       // Apple only shares the name on the very first sign-in, so save it now.
       const name = [credential.fullName?.givenName, credential.fullName?.familyName].filter(Boolean).join(' ');
-      if (name && data.user) {
-        await supabase.from('profiles').update({ display_name: name }).eq('id', data.user.id);
+      if (name && !signedIn.displayName) {
+        await updateProfile(signedIn, { displayName: name });
+        setUser(firebase.auth.currentUser);
       }
     },
 
     async signInWithGoogle() {
-      if (!supabase) throw new Error('Sign-in is not set up yet. See SETUP.md.');
+      if (!firebase) throw new Error('Sign-in is not set up yet. See SETUP.md.');
       if (!googleConfigured) throw new Error('Google sign-in is not set up yet. See SETUP.md.');
       const { GoogleSignin, isSuccessResponse } = await google();
       await GoogleSignin.hasPlayServices();
@@ -110,8 +116,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!isSuccessResponse(res)) throw new SignInCancelled();
       const token = res.data.idToken;
       if (!token) throw new Error('Google did not return an ID token. Check the web client ID.');
-      const { error } = await supabase.auth.signInWithIdToken({ provider: 'google', token });
-      if (error) throw error;
+      await signInWithCredential(firebase.auth, GoogleAuthProvider.credential(token));
     },
 
     continueWithoutAccount() {
@@ -120,7 +125,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     async signOut() {
       setDemo(false);
-      if (!supabase) return;
+      if (!firebase) return;
       if (googleConfigured) {
         try {
           const { GoogleSignin } = await google();
@@ -129,7 +134,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // Not signed in with Google; nothing to do.
         }
       }
-      await supabase.auth.signOut();
+      await firebaseSignOut(firebase.auth);
     },
   };
 

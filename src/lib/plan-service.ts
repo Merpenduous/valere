@@ -1,5 +1,7 @@
+import { httpsCallable } from 'firebase/functions';
+
+import { firebase } from './firebase';
 import { buildRulePlan, isValidPlan, mondayOf } from './plan';
-import { supabase } from './supabase';
 import type { OnboardingAnswers, WeeklyPlan } from './types';
 
 /**
@@ -9,11 +11,16 @@ import type { OnboardingAnswers, WeeklyPlan } from './types';
  */
 export async function generatePlan(answers: OnboardingAnswers, signedIn: boolean): Promise<WeeklyPlan> {
   const weekStart = mondayOf(new Date());
-  if (supabase && signedIn) {
+  if (firebase && signedIn) {
     try {
-      const { data, error } = await supabase.functions.invoke('generate-plan', { body: { answers, weekStart } });
+      const call = httpsCallable<{ answers: OnboardingAnswers; weekStart: string }, { plan: WeeklyPlan }>(
+        firebase.functions,
+        'generatePlan',
+        { timeout: 120_000 },
+      );
+      const { data } = await call({ answers, weekStart });
       const plan = { ...(data?.plan ?? {}), weekStart };
-      if (!error && isValidPlan(plan)) return plan;
+      if (isValidPlan(plan)) return plan;
     } catch {
       // fall through to rules
     }

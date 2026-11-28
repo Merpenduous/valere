@@ -1,61 +1,46 @@
 # Setting up Valere's sign-in, database and AI coach
 
-You need four accounts. Do them in this order, because later steps use values from earlier ones. Put every value in a `.env` file (copy `.env.example`). Never commit `.env`.
+This follows the same Firebase, Apple and Google setup as Life Ring. The steps below are only what Valere needs. The public config values (Firebase web config, Google client IDs, bundle ID) are already in `eas.json` for cloud builds. For local builds, copy them into `.env` (see `.env.example`). None of them are secrets; the only secret is the Claude API key, which lives in Firebase Secret Manager.
 
-| Account | Cost | What it's for |
-| --- | --- | --- |
-| Supabase | Free tier | Sign-in, database, the plan function |
-| Apple Developer Program | $99/year | Sign in with Apple, App Store |
-| Google Cloud | Free | Google sign-in |
-| Anthropic (Claude API) | Pay per use | Writing the weekly plans |
+| Thing | Value |
+| --- | --- |
+| Firebase project | `valere-b5411` (Blaze plan, Firestore in `nam5`) |
+| iOS bundle ID and Android package | `com.bluegrassdigital.valere` (`APP_BUNDLE_ID`) |
+| Cloud Functions region | `us-central1` |
 
-Pick your app's bundle ID first, for example `com.yourname.valere`, and set `APP_BUNDLE_ID` to it. Use the same ID everywhere below.
+## 1. Firebase
 
-## 1. Supabase
-
-1. Create a project at supabase.com.
-2. In **Project Settings → API**, copy the project URL into `EXPO_PUBLIC_SUPABASE_URL` and the publishable key into `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
-3. Install the CLI and link the project:
+1. Done: in **Project settings → Your apps**, a **Web app**, an iOS app and an Android app are registered. If you ever register a new web app (the app uses the Firebase JS SDK), copy its config into the `EXPO_PUBLIC_FIREBASE_*` values. The app doesn't read `GoogleService-Info.plist` or `google-services.json`, and both are git-ignored.
+2. Done: **Authentication → Sign-in method** has **Google** and **Apple** turned on.
+3. Deploy the database rules and the functions from this repo (don't edit rules in the console; the repo is the source of truth):
    ```bash
-   npx supabase login
-   npx supabase init        # creates supabase/config.toml; keeps the existing migrations and function
-   npx supabase link --project-ref YOUR-PROJECT-REF
-   ```
-4. Create the tables and sharing rules:
-   ```bash
-   npx supabase db push
+   npm install -g firebase-tools   # or use npx firebase
+   firebase login
+   cd functions && npm install && cd ..
+   firebase functions:secrets:set ANTHROPIC_API_KEY   # paste the Claude API key when asked
+   firebase deploy --only firestore,functions
    ```
 
 ## 2. Sign in with Apple
 
-1. In the Apple Developer portal, under **Certificates, Identifiers & Profiles → Identifiers**, create an App ID with your bundle ID and tick **Sign In with Apple**.
-2. In Supabase, open **Authentication → Sign In / Providers → Apple**, turn it on, and add your bundle ID under **Client IDs**. Native sign-in on iPhone needs no secret key.
-3. The app config already turns on the Sign in with Apple capability (`usesAppleSignIn`), so EAS Build adds it when it signs the app.
+1. In the Apple Developer portal, create an App ID for `com.bluegrassdigital.valere` with **Sign In with Apple** ticked.
+2. Native sign-in on iPhone needs no Services ID or key in Firebase's Apple provider. The app config already turns on the capability (`usesAppleSignIn`), so EAS Build adds it when it signs the app.
 
 The Apple button only appears on iPhones and iPads.
 
 ## 3. Google sign-in
 
-In Google Cloud Console, create a project, set up the **OAuth consent screen**, then under **Credentials** create three OAuth client IDs:
+In Google Cloud Console for the Firebase project, under **APIs & Services → Credentials**:
 
-| Type | Settings | Goes in |
-| --- | --- | --- |
-| Web application | none | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` |
-| iOS | your bundle ID | `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`, and its reversed form (`com.googleusercontent.apps.…`) in `GOOGLE_IOS_URL_SCHEME` |
-| Android | your bundle ID as package name, plus the SHA-1 of your signing key (`npx eas-cli@latest credentials` shows it) | nothing, Google matches it automatically |
-
-Then in Supabase, open **Authentication → Sign In / Providers → Google**, turn it on, and add the web and iOS client IDs under **Client IDs** (comma-separated). Turn on **Skip nonce checks**, which the native Google flow needs.
+| Client | Goes in |
+| --- | --- |
+| Web client (auto-created by Firebase) | `EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID` |
+| iOS client (created when you registered the iOS app) | `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`, and its reversed form (`com.googleusercontent.apps.…`) in `GOOGLE_IOS_URL_SCHEME` |
+| Android | Add the SHA-1 of the signing key to the Firebase Android app (`npx eas-cli@latest credentials` shows it, and Play Console → App signing shows the Play key). Nothing goes in `.env`. |
 
 ## 4. The AI coach (Claude)
 
-1. Create an API key at platform.claude.com.
-2. Store it as a Supabase secret and deploy the function:
-   ```bash
-   npx supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
-   npx supabase functions deploy generate-plan
-   ```
-
-The function uses Claude Opus 5.5 (`claude-opus-5-5`) at low effort with structured output, so plans always come back in the shape the app expects. It also turns on the API's automatic fallback, so if a request is declined, a fallback model writes the plan in the same call. To use another model, set the `VALERE_PLAN_MODEL` secret. If the function fails for any reason, the app uses its built-in starter plan, so onboarding never gets stuck.
+The `generatePlan` function uses Claude Opus 5.5 (`claude-opus-5-5`) at low effort with structured output, so plans always come back in the shape the app expects. It also turns on the API's automatic fallback, so if a request is declined, a fallback model writes the plan in the same call. To use another model, set `VALERE_PLAN_MODEL` in `functions/.env`. If the function fails for any reason, the app uses its built-in starter plan, so onboarding never gets stuck.
 
 ## 5. Build and run
 
@@ -70,5 +55,5 @@ npx eas-cli@latest build --profile development --platform ios
 ## Things to know
 
 - **Demo mode.** If you tap “Try it without an account”, data stays on that phone. It is not moved to an account if you sign in later.
-- **Family sharing** is enforced in the database, not just in the app. Only members who both consented can see each other's sets and plans or log for each other. Crew members see each other's workout counts, but not sets or plans. `supabase/tests/sharing.sql` checks these rules.
+- **Family sharing** is enforced by `firestore.rules`, not just in the app. Only members of the same family, who all consented when they joined, can see each other's sets and plans or log for each other. Crew members see each other's names and when they trained, but not sets or plans. Group membership is changed only by Cloud Functions, so leaving stops sharing at once. `functions/test/rules.test.mjs` checks these rules (`npm run test:rules`).
 - **Bodyweight vs weights.** Weights are in pounds. The app suggests the next weight from the last session and how it felt: easy adds 5 lb, just right keeps it, hard drops 5 lb.

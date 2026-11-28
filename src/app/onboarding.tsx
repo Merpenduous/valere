@@ -35,9 +35,9 @@ const LIMITS: { id: Limitation; label: string }[] = [
 
 export default function Onboarding() {
   const store = useStore();
-  const { session } = useAuth();
+  const { user } = useAuth();
   const [step, setStep] = useState<1 | 2>(1);
-  const [name, setName] = useState<string>(session?.user.user_metadata?.full_name ?? '');
+  const [name, setName] = useState<string>(user?.displayName ?? '');
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalNote, setGoalNote] = useState('');
   const [experience, setExperience] = useState<Experience>('new');

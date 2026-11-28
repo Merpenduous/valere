@@ -2,7 +2,7 @@
 
 *Valere*: Latin for “be strong, be well.” A strength training app for beginners. An AI coach builds your weekly plan, you log every set and rep, and you train alongside a crew or your family.
 
-Built with Expo (React Native) for iPhone and Android, with Supabase for sign-in and data and Claude for the plans.
+Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Firestore, Cloud Functions) for sign-in and data and Claude for the plans.
 
 ## What's in the app
 
@@ -24,7 +24,7 @@ cp .env.example .env   # fill in keys, see SETUP.md
 npx expo run:ios       # or: npx expo run:android
 ```
 
-Apple and Google sign-in use native modules, so they need a development build (`npx expo run:ios`, or `npx eas-cli@latest build --profile development`). They don't work in Expo Go. Without the Supabase keys the app runs in on-device demo mode.
+Apple and Google sign-in use native modules, so they need a development build (`npx expo run:ios`, or `npx eas-cli@latest build --profile development`). They don't work in Expo Go. Without the Firebase keys the app runs in on-device demo mode.
 
 ## Checks
 
@@ -34,7 +34,11 @@ npm run lint
 npm test
 ```
 
-The database sharing rules have their own test that runs on plain Postgres (see `supabase/tests/`).
+The Firestore sharing rules have their own tests, which run in the Firestore emulator (needs Java):
+
+```bash
+cd functions && npm install && npm run test:rules
+```
 
 ## Layout
 
@@ -42,10 +46,10 @@ The database sharing rules have their own test that runs on plain Postgres (see 
 src/app/            screens (Expo Router)
 src/components/     shared UI and the workout logger
 src/lib/            plan builder, progress maths, auth, storage
-supabase/migrations database schema and row-level security
-supabase/functions  generate-plan: the Claude-powered plan builder
-supabase/tests      sharing-rule tests
+firestore.rules     who can see what (crew and family sharing)
+functions/src       Cloud Functions: groups, invites and the Claude-powered plan builder
+functions/test      sharing-rule tests
 design/icon.svg     source for the app icon
 ```
 
-Setup for Apple, Google, Supabase and Claude: [SETUP.md](SETUP.md).
+Setup for Firebase, Apple, Google and Claude: [SETUP.md](SETUP.md).

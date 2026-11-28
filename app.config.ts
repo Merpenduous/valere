@@ -2,7 +2,7 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 
 // Values that differ per developer account come from environment variables.
 // See SETUP.md for where each one comes from.
-const bundleId = process.env.APP_BUNDLE_ID ?? 'com.valere.app';
+const bundleId = process.env.APP_BUNDLE_ID ?? 'com.bluegrassdigital.valere';
 const googleIosUrlScheme = process.env.GOOGLE_IOS_URL_SCHEME; // reversed iOS client ID
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
