@@ -1,65 +1,29 @@
-/**
- * Below are the colors that are used in the app. The colors are defined in the light and dark mode.
- * There are many other ways to style your app. For example, [Nativewind](https://www.nativewind.dev/), [Tamagui](https://tamagui.dev/), [unistyles](https://unistyl.es/), etc.
- */
-
-import '@/global.css';
-
-import { Platform } from 'react-native';
-
-export const Colors = {
-  light: {
-    text: '#000000',
-    background: '#ffffff',
-    backgroundElement: '#F0F0F3',
-    backgroundSelected: '#E0E1E6',
-    textSecondary: '#60646C',
-  },
-  dark: {
-    text: '#ffffff',
-    background: '#000000',
-    backgroundElement: '#212225',
-    backgroundSelected: '#2E3135',
-    textSecondary: '#B0B4BA',
-  },
+// Valere design tokens. Colors match the approved clickable mockup.
+export const colors = {
+  bg: '#F4F6F8',
+  card: '#FFFFFF',
+  ink: '#0E1A2B',
+  muted: '#5B6675',
+  line: '#E1E5EB',
+  blue: '#2F5BFF',
+  blueSoft: '#EEF2FF',
+  blueOnDark: '#B9C8FF',
+  orange: '#FF7A3D',
+  green: '#1F7A5A',
+  greenSoft: '#E7F4EE',
+  disabled: '#C3CAD4',
+  placeholder: '#9AA4B2',
 } as const;
 
-export type ThemeColor = keyof typeof Colors.light & keyof typeof Colors.dark;
+export const radius = { sm: 10, md: 14, lg: 18 } as const;
 
-export const Fonts = Platform.select({
-  ios: {
-    /** iOS `UIFontDescriptorSystemDesignDefault` */
-    sans: 'system-ui',
-    /** iOS `UIFontDescriptorSystemDesignSerif` */
-    serif: 'ui-serif',
-    /** iOS `UIFontDescriptorSystemDesignRounded` */
-    rounded: 'ui-rounded',
-    /** iOS `UIFontDescriptorSystemDesignMonospaced` */
-    mono: 'ui-monospace',
-  },
-  default: {
-    sans: 'normal',
-    serif: 'serif',
-    rounded: 'normal',
-    mono: 'monospace',
-  },
-  web: {
-    sans: 'var(--font-display)',
-    serif: 'var(--font-serif)',
-    rounded: 'var(--font-rounded)',
-    mono: 'var(--font-mono)',
-  },
-});
+export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 } as const;
 
-export const Spacing = {
-  half: 2,
-  one: 4,
-  two: 8,
-  three: 16,
-  four: 24,
-  five: 32,
-  six: 64,
-} as const;
-
-export const BottomTabInset = Platform.select({ ios: 50, android: 80 }) ?? 0;
-export const MaxContentWidth = 800;
+export const type = {
+  display: { fontSize: 28, fontWeight: '700' as const, letterSpacing: -0.5, color: colors.ink },
+  title: { fontSize: 20, fontWeight: '700' as const, color: colors.ink },
+  heading: { fontSize: 15, fontWeight: '700' as const, color: colors.ink },
+  body: { fontSize: 14, lineHeight: 20, color: colors.ink },
+  small: { fontSize: 13, lineHeight: 18, color: colors.muted },
+  label: { fontSize: 12, fontWeight: '700' as const, color: colors.muted, letterSpacing: 0.4 },
+};

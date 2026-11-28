@@ -1,0 +1,306 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { Icon } from '@/components/icon';
+import { Button, Card, Chip, ErrorText, Screen, Tip } from '@/components/ui';
+import { colors, radius, space, type } from '@/constants/theme';
+import { lastSetsFor, suggestWeight } from '@/lib/progress';
+import type { Effort, LoggedSet, PlanDay, WorkoutSession } from '@/lib/types';
+
+type Row = { weightLb: number | null; reps: number; done: boolean };
+type ExState = { rows: Row[]; effort: Effort | null };
+
+const REST_SECONDS = 90;
+const EFFORTS: { id: Effort; label: string; desc: string }[] = [
+  { id: 'easy', label: 'Easy', desc: '4+ left in tank' },
+  { id: 'right', label: 'Just right', desc: '2 or 3 left' },
+  { id: 'hard', label: 'Hard', desc: 'Barely made it' },
+];
+
+export function newSessionId(): string {
+  // RFC 4122 v4 from Math.random is fine for a client-side row id.
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+  });
+}
+
+type Props = {
+  day: PlanDay;
+  history: WorkoutSession[];
+  userId: string;
+  loggedBy: string;
+  /** Shown above the workout, e.g. "Logging for Sam". */
+  banner?: React.ReactNode;
+  onSave(session: WorkoutSession): Promise<void>;
+  onCancel(): void;
+};
+
+export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, onCancel }: Props) {
+  const startedAt = useRef(new Date().toISOString()).current;
+  const sessionId = useRef(newSessionId()).current;
+
+  const initial = useMemo<ExState[]>(
+    () =>
+      day.exercises.map((e) => {
+        const { weightLb } = suggestWeight(history, e.name, e.startWeightLb);
+        return {
+          effort: null,
+          rows: Array.from({ length: e.sets }, () => ({ weightLb, reps: e.reps, done: false })),
+        };
+      }),
+    [day, history],
+  );
+  const [state, setState] = useState<ExState[]>(initial);
+  const [index, setIndex] = useState(0);
+  const [restLeft, setRestLeft] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [elapsed, setElapsed] = useState(0);
+
+  useEffect(() => {
+    const t = setInterval(() => {
+      setElapsed((s) => s + 1);
+      setRestLeft((s) => (s > 0 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  const ex = day.exercises[index];
+  const cur = state[index];
+  const suggestion = suggestWeight(history, ex.name, ex.startWeightLb);
+  const last = lastSetsFor(history, ex.name);
+  const doneCount = state.reduce((n, s) => n + s.rows.filter((r) => r.done).length, 0);
+
+  function update(rowIdx: number, patch: Partial<Row>) {
+    setState((all) =>
+      all.map((s, i) => (i !== index ? s : { ...s, rows: s.rows.map((r, j) => (j === rowIdx ? { ...r, ...patch } : r)) })),
+    );
+  }
+  function toggleDone(rowIdx: number) {
+    const willBeDone = !cur.rows[rowIdx].done;
+    update(rowIdx, { done: willBeDone });
+    if (willBeDone) setRestLeft(REST_SECONDS);
+  }
+  function addSet() {
+    setState((all) =>
+      all.map((s, i) => {
+        if (i !== index) return s;
+        const tail = s.rows[s.rows.length - 1];
+        return { ...s, rows: [...s.rows, { ...tail, done: false }] };
+      }),
+    );
+  }
+  function setEffort(effort: Effort) {
+    setState((all) => all.map((s, i) => (i === index ? { ...s, effort } : s)));
+  }
+
+  async function finish() {
+    const sets: LoggedSet[] = [];
+    day.exercises.forEach((e, i) => {
+      state[i].rows.forEach((r, j) => {
+        if (r.done) sets.push({ exercise: e.name, setIndex: j, weightLb: r.weightLb, reps: r.reps, effort: state[i].effort });
+      });
+    });
+    if (!sets.length) {
+      setError('Tick off at least one set before finishing.');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave({
+        id: sessionId,
+        userId,
+        loggedBy,
+        planDayId: day.id,
+        title: day.title,
+        startedAt,
+        finishedAt: new Date().toISOString(),
+        sets,
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save. Try again.');
+      setSaving(false);
+    }
+  }
+
+  const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
+  const ss = String(elapsed % 60).padStart(2, '0');
+  const step = ex.startWeightLb !== null && ex.startWeightLb < 15 ? 2.5 : 5;
+
+  return (
+    <Screen
+      footer={
+        <>
+          <View style={{ flexDirection: 'row', gap: space.sm }}>
+            <Button label="Back" variant="outline" disabled={index === 0} onPress={() => setIndex(index - 1)} style={{ flex: 1 }} />
+            {index < day.exercises.length - 1 ? (
+              <Button label="Next exercise" onPress={() => setIndex(index + 1)} style={{ flex: 2 }} />
+            ) : (
+              <Button label="Finish workout" variant="success" loading={saving} onPress={finish} style={{ flex: 2 }} />
+            )}
+          </View>
+          <ErrorText>{error}</ErrorText>
+        </>
+      }>
+      {banner}
+      <View style={styles.top}>
+        <View>
+          <Text style={type.small}>
+            {day.title} · {mm}:{ss} · {doneCount} sets done
+          </Text>
+          <Text style={type.title} accessibilityRole="header">
+            Exercise {index + 1} of {day.exercises.length}
+          </Text>
+        </View>
+        <Button label="Quit" variant="ghost" onPress={onCancel} style={{ minHeight: 44 }} />
+      </View>
+
+      <View style={{ flexDirection: 'row', gap: 6 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        {day.exercises.map((e, i) => (
+          <View key={e.name} style={[styles.pip, { backgroundColor: i <= index ? colors.blue : colors.line }]} />
+        ))}
+      </View>
+
+      <Card>
+        <Text style={[type.display, { fontSize: 24 }]}>{ex.name}</Text>
+        <Text style={type.body}>
+          <Text style={{ fontWeight: '700' }}>Cue: </Text>
+          {ex.cue}
+        </Text>
+        <Tip>{suggestion.reason}</Tip>
+
+        <View style={styles.headerRow}>
+          <Text style={[styles.colSet, type.label]}>SET</Text>
+          <Text style={[styles.colLast, type.label]}>LAST</Text>
+          <Text style={[styles.colLb, type.label]}>{ex.startWeightLb === null && suggestion.weightLb === null ? '' : 'LB'}</Text>
+          <Text style={[styles.colReps, type.label]}>{ex.timed ? 'SEC' : 'REPS'}</Text>
+          <Text style={[styles.colDone, type.label]}>DONE</Text>
+        </View>
+
+        {cur.rows.map((r, j) => {
+          const prev = last[j];
+          return (
+            <View key={j} style={[styles.row, r.done && { backgroundColor: colors.greenSoft }]}>
+              <Text style={[styles.colSet, styles.big]}>{j + 1}</Text>
+              <Text style={[styles.colLast, type.small]}>
+                {prev ? `${prev.weightLb ?? 'BW'} × ${prev.reps}` : '–'}
+              </Text>
+              <View style={styles.colLb}>
+                {r.weightLb === null ? (
+                  <Text style={type.small}>BW</Text>
+                ) : (
+                  <Stepper
+                    value={r.weightLb}
+                    label={`Set ${j + 1} weight`}
+                    onMinus={() => update(j, { weightLb: Math.max(0, (r.weightLb ?? 0) - step) })}
+                    onPlus={() => update(j, { weightLb: (r.weightLb ?? 0) + step })}
+                  />
+                )}
+              </View>
+              <View style={styles.colReps}>
+                <Stepper
+                  value={r.reps}
+                  label={`Set ${j + 1} ${ex.timed ? 'seconds' : 'reps'}`}
+                  onMinus={() => update(j, { reps: Math.max(0, r.reps - (ex.timed ? 5 : 1)) })}
+                  onPlus={() => update(j, { reps: r.reps + (ex.timed ? 5 : 1) })}
+                />
+              </View>
+              <View style={styles.colDone}>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: r.done }}
+                  accessibilityLabel={`Set ${j + 1} done`}
+                  onPress={() => toggleDone(j)}
+                  style={[styles.check, r.done ? styles.checkOn : styles.checkOff]}>
+                  <Icon name="check" color={r.done ? '#FFFFFF' : colors.placeholder} size={20} />
+                </Pressable>
+              </View>
+            </View>
+          );
+        })}
+        <Button label="+ Add set" variant="ghost" onPress={addSet} />
+      </Card>
+
+      {restLeft > 0 ? (
+        <View style={styles.rest} accessibilityLiveRegion="polite">
+          <View>
+            <Text style={[type.label, { color: colors.ink }]}>REST</Text>
+            <Text style={{ fontSize: 26, fontWeight: '700', color: colors.ink }}>
+              {Math.floor(restLeft / 60)}:{String(restLeft % 60).padStart(2, '0')}
+            </Text>
+          </View>
+          <Button label="Skip" variant="ghost" onPress={() => setRestLeft(0)} style={{ minHeight: 44 }} />
+        </View>
+      ) : null}
+
+      <Card>
+        <Text style={type.heading}>How hard was your last set?</Text>
+        <View style={{ flexDirection: 'row', gap: space.sm }}>
+          {EFFORTS.map((e) => (
+            <Chip
+              key={e.id}
+              label={e.label}
+              description={e.desc}
+              selected={cur.effort === e.id}
+              onPress={() => setEffort(e.id)}
+              style={{ flex: 1, alignItems: 'center' }}
+            />
+          ))}
+        </View>
+        <Text style={type.small}>Val uses this to choose next time’s weight.</Text>
+      </Card>
+    </Screen>
+  );
+}
+
+function Stepper({ value, label, onMinus, onPlus }: { value: number; label: string; onMinus(): void; onPlus(): void }) {
+  return (
+    <View style={styles.stepper} accessibilityLabel={`${label}: ${value}`}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${label}`} onPress={onMinus} style={styles.stepBtn} hitSlop={6}>
+        <Text style={styles.stepText}>−</Text>
+      </Pressable>
+      <Text style={styles.big}>{value}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${label}`} onPress={onPlus} style={styles.stepBtn} hitSlop={6}>
+        <Text style={styles.stepText}>+</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  pip: { flex: 1, height: 5, borderRadius: 3 },
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: space.sm },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6, borderRadius: 12 },
+  colSet: { width: 28, textAlign: 'center' },
+  colLast: { width: 52 },
+  colLb: { flex: 1, alignItems: 'center' },
+  colReps: { flex: 1, alignItems: 'center' },
+  colDone: { width: 48, alignItems: 'center' },
+  big: { fontSize: 16, fontWeight: '700', color: colors.ink, minWidth: 28, textAlign: 'center' },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  stepBtn: {
+    width: 32,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepText: { fontSize: 18, fontWeight: '700', color: colors.ink },
+  check: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
+  checkOn: { backgroundColor: colors.green },
+  checkOff: { backgroundColor: colors.card, borderWidth: 2, borderColor: colors.line },
+  rest: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    backgroundColor: colors.orange,
+    borderRadius: radius.lg,
+    padding: space.lg,
+  },
+});
