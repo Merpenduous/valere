@@ -1,10 +1,13 @@
 import type {
   Effort,
   Equipment,
+  Goal,
   Limitation,
   OnboardingAnswers,
+  PlanCardio,
   PlanDay,
   PlanExercise,
+  ScannedEquipment,
   WeeklyPlan,
 } from './types';
 
@@ -151,11 +154,38 @@ export function exercisesPerSession(minutes: OnboardingAnswers['minutes']): numb
   return minutes === 30 ? 4 : minutes === 45 ? 5 : 6;
 }
 
+/**
+ * Library-shaped moves for one slot from the machines the person scanned,
+ * minus any that hit a listed limitation. First scanned machine first.
+ */
+function scannedFor(slot: Slot, scanned: ScannedEquipment[] | undefined, limitations: Limitation[]): LibraryEntry[] {
+  const seen = new Set<string>();
+  const out: LibraryEntry[] = [];
+  for (const item of scanned ?? []) {
+    for (const e of item.exercises) {
+      const key = e.name.toLowerCase();
+      if (e.slot !== slot || seen.has(key) || (e.hardOn ?? []).some((a) => limitations.includes(a))) continue;
+      seen.add(key);
+      out.push({ name: e.name, reps: e.reps, timed: e.timed, startWeightLb: e.startWeightLb, cue: e.cue, avoid: e.hardOn });
+    }
+  }
+  return out;
+}
+
+/**
+ * The move for one slot. Scanned machines come first, so the plan uses what
+ * the person's gym actually has; `variant` picks a different scanned move for
+ * the B day when there are two.
+ */
 export function pickExercise(
   equipment: Equipment,
   slot: Slot,
   limitations: Limitation[],
+  scanned?: ScannedEquipment[],
+  variant = 0,
 ): LibraryEntry {
+  const fromScans = scannedFor(slot, scanned, limitations);
+  if (fromScans.length) return fromScans[variant % fromScans.length];
   const options = LIB[equipment][slot];
   return options.find((o) => !(o.avoid ?? []).some((a) => limitations.includes(a))) ?? options[options.length - 1];
 }
@@ -186,7 +216,7 @@ export function buildRulePlan(answers: OnboardingAnswers, today = new Date()): W
       dayOfWeek: dow,
       title: `Full body ${variant}`,
       exercises: slots.map((slot) => {
-        const e = pickExercise(answers.equipment, slot, answers.limitations);
+        const e = pickExercise(answers.equipment, slot, answers.limitations, answers.scannedEquipment, i % 2);
         return {
           name: e.name,
           sets,
@@ -203,13 +233,18 @@ export function buildRulePlan(answers: OnboardingAnswers, today = new Date()): W
   const limits = answers.limitations.length
     ? ` Moves are chosen to go easy on your ${answers.limitations.join(' and ')}.`
     : '';
+  const used = new Set(days.flatMap((d) => d.exercises.map((e) => e.name.toLowerCase())));
+  const machines = (answers.scannedEquipment ?? [])
+    .filter((m) => m.exercises.some((e) => used.has(e.name.toLowerCase())))
+    .map((m) => m.name);
+  const gym = machines.length ? ` It uses the gear you scanned: ${machines.slice(0, 3).join(', ')}.` : '';
   return {
     weekStart: mondayOf(today),
     source: 'rules',
     days,
     rationale:
       `${n} full-body days, about ${answers.minutes} minutes each. Full-body sessions are the quickest way to learn the main lifts. ` +
-      `Weights start light on purpose so you can learn good form first.${limits}`,
+      `Weights start light on purpose so you can learn good form first.${limits}${gym}`,
   };
 }
 
@@ -228,7 +263,8 @@ export function isValidPlan(plan: unknown): plan is WeeklyPlan {
         d.dayOfWeek >= 0 &&
         d.dayOfWeek <= 6 &&
         Array.isArray(d.exercises) &&
-        d.exercises.length > 0 &&
+        // A day may be cardio only.
+        (d.exercises.length > 0 || (Array.isArray(d.cardio) && d.cardio.length > 0)) &&
         d.exercises.every((e) => typeof e.name === 'string' && e.sets > 0 && e.reps > 0),
     )
   );
@@ -263,8 +299,12 @@ const SLOT_HINTS: [RegExp, Slot][] = [
   [/plank|dead bug|bird dog|carry|crunch|hollow|core/i, 'core'],
 ];
 
-function slotOf(name: string): Slot | null {
+function slotOf(name: string, scanned?: ScannedEquipment[]): Slot | null {
   const lower = name.toLowerCase();
+  for (const item of scanned ?? []) {
+    const hit = item.exercises.find((e) => e.name.toLowerCase() === lower);
+    if (hit && hit.slot !== 'other') return hit.slot;
+  }
   for (const eq of Object.keys(LIB) as Equipment[]) {
     for (const slot of Object.keys(LIB[eq]) as Slot[]) {
       if (LIB[eq][slot].some((e) => e.name.toLowerCase() === lower)) return slot;
@@ -281,12 +321,13 @@ function slotOf(name: string): Slot | null {
 export function alternativeFor(
   current: PlanExercise,
   day: PlanDay,
-  answers: Pick<OnboardingAnswers, 'equipment' | 'limitations'>,
+  answers: Pick<OnboardingAnswers, 'equipment' | 'limitations' | 'scannedEquipment'>,
 ): PlanExercise | null {
-  const slot = slotOf(current.name);
+  const slot = slotOf(current.name, answers.scannedEquipment);
   if (!slot) return null;
-  const seen = new Set<string>();
-  const options: LibraryEntry[] = [];
+  // Moves on the person's scanned machines come first, then the library.
+  const options: LibraryEntry[] = scannedFor(slot, answers.scannedEquipment, answers.limitations);
+  const seen = new Set(options.map((o) => o.name.toLowerCase()));
   for (const eq of USABLE[answers.equipment]) {
     for (const e of LIB[eq][slot]) {
       const key = e.name.toLowerCase();
@@ -331,4 +372,62 @@ export function todaysDay(plan: WeeklyPlan, date = new Date()): { day: PlanDay; 
   if (exact) return { day: exact, isToday: true };
   const next = plan.days.find((d) => d.dayOfWeek > dow) ?? plan.days[0];
   return { day: next, isToday: false };
+}
+
+// ---------- Cardio in the starter plan ----------
+
+/** Goals that call for some cardio on top of the lifts. */
+const CARDIO_GOALS: Goal[] = ['fat_loss', 'health', 'event'];
+
+/**
+ * The cardio finisher Val adds to each day of the starter plan, or null when
+ * the person's goals are only strength or muscle.
+ */
+export function ruleCardio(answers: Pick<OnboardingAnswers, 'goals' | 'minutes' | 'equipment' | 'limitations'>): PlanCardio | null {
+  if (!answers.goals.some((g) => CARDIO_GOALS.includes(g))) return null;
+  const minutes = answers.minutes === 30 ? 10 : answers.minutes === 45 ? 12 : 15;
+  if (answers.equipment !== 'gym') {
+    return {
+      machine: 'outdoor',
+      name: 'Brisk walk',
+      minutes,
+      inclinePct: null,
+      cue: 'Walk like you’re running a little late. Breathing harder, but you can still talk.',
+    };
+  }
+  if (answers.limitations.includes('knees')) {
+    return {
+      machine: 'bike',
+      name: 'Easy bike ride',
+      minutes,
+      inclinePct: null,
+      cue: 'Light resistance and smooth circles. Seat high enough that your knee stays a little bent at the bottom.',
+    };
+  }
+  return {
+    machine: 'treadmill',
+    name: 'Incline walk',
+    minutes,
+    inclinePct: answers.limitations.includes('back') ? 3 : 6,
+    cue: 'Brisk walk around 3 mph without holding the rails. Breathing harder, but you can still talk.',
+  };
+}
+
+/**
+ * The starter plan with Val's cardio finisher on each day. On 30 minute days
+ * the last strength move makes room for it.
+ */
+export function withRuleCardio(plan: WeeklyPlan, answers: OnboardingAnswers): WeeklyPlan {
+  const cardio = ruleCardio(answers);
+  if (!cardio) return plan;
+  const why = answers.goals.includes('fat_loss') ? 'burn a little extra' : answers.goals.includes('event') ? 'build your engine' : 'keep your heart healthy';
+  return {
+    ...plan,
+    days: plan.days.map((d) => ({
+      ...d,
+      exercises: answers.minutes === 30 && d.exercises.length > 3 ? d.exercises.slice(0, -1) : d.exercises,
+      cardio: [cardio],
+    })),
+    rationale: `${plan.rationale} Each day ends with ${cardio.minutes} minutes of ${cardio.name.toLowerCase()} to ${why}.`,
+  };
 }

@@ -1,7 +1,7 @@
 // Checks firestore.rules against the sharing promises in the app.
 // Run from functions/: npm run test:rules (starts the Firestore emulator).
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { addDoc, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
+import { addDoc, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
@@ -115,6 +115,56 @@ describe('crew', () => {
     await assertSucceeds(addDoc(collection(cat(), 'groups/C/nudges'), { from: 'cat', to: 'ann' }));
     await assertFails(addDoc(collection(cat(), 'groups/C/nudges'), { from: 'ann', to: 'cat' }));
     await assertFails(addDoc(collection(dan(), 'groups/C/nudges'), { from: 'dan', to: 'ann' }));
+  });
+});
+
+describe('crew logging (opt-in)', () => {
+  const optIn = (uid, ids) => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), `users/${uid}`), { logGroupIds: ids }));
+  // How the app saves a group workout: the workout and its summary in one batch.
+  const saveFor = (db, uid, id, by) => {
+    const b = writeBatch(db);
+    b.set(doc(db, `users/${uid}/sessions/${id}`), workout(by));
+    b.set(doc(db, `users/${uid}/activity/${id}`), { loggedBy: by, startedAt: 'x', finishedAt: 'x' });
+    return b.commit();
+  };
+
+  it('you can turn it on for your own crew, and off again', async () => {
+    await assertSucceeds(updateDoc(doc(cat(), 'users/cat'), { logGroupIds: ['C'] }));
+    await assertSucceeds(updateDoc(doc(cat(), 'users/cat'), { logGroupIds: [] }));
+  });
+  it('you cannot open your log to a group you are not in, or for someone else', async () => {
+    await assertFails(updateDoc(doc(cat(), 'users/cat'), { logGroupIds: ['F'] }));
+    await assertFails(updateDoc(doc(ann(), 'users/cat'), { logGroupIds: ['C'] }));
+    await assertFails(setDoc(doc(env.authenticatedContext('eve').firestore(), 'users/eve'), { displayName: 'Eve', logGroupIds: ['C'] }));
+  });
+  it('once on, a crew mate can log a workout for you, marked with who logged it', async () => {
+    await optIn('cat', ['C']);
+    await assertSucceeds(saveFor(ann(), 'cat', 'g1', 'ann'));
+    await assertFails(saveFor(ann(), 'cat', 'g2', 'cat'));
+  });
+  it('still cannot read your sets or overwrite workouts they did not log', async () => {
+    await optIn('cat', ['C']);
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users/cat/sessions/own'), workout('cat')));
+    await assertFails(getDocs(collection(ann(), 'users/cat/sessions')));
+    await assertFails(setDoc(doc(ann(), 'users/cat/sessions/own'), workout('ann')));
+    await assertFails(deleteDoc(doc(ann(), 'users/cat/sessions/own')));
+  });
+  it('only reaches members of that crew', async () => {
+    await optIn('cat', ['C']);
+    await assertFails(saveFor(ben(), 'cat', 'g3', 'ben'));
+    await assertFails(saveFor(dan(), 'cat', 'g3', 'dan'));
+  });
+  it('stops when either person leaves the crew', async () => {
+    await optIn('cat', ['C']);
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/ann'), { groupIds: ['F'] }));
+    await assertFails(saveFor(ann(), 'cat', 'g4', 'ann'));
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/ann'), { groupIds: ['F', 'C'] }));
+    // A stale opt-in left behind on the leaver's own doc does nothing either.
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/cat'), { groupIds: [] }));
+    await assertFails(saveFor(ann(), 'cat', 'g5', 'ann'));
+  });
+  it('is off by default', async () => {
+    await assertFails(saveFor(ann(), 'cat', 'g6', 'ann'));
   });
 });
 

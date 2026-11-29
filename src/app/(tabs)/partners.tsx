@@ -140,6 +140,54 @@ function StartOrJoin({ kind, onDone }: { kind: GroupKind; onDone: () => void }) 
   );
 }
 
+function TrainTogetherCard({ group }: { group: Group }) {
+  if (group.members.length < 2) return null;
+  return (
+    <Card highlight>
+      <Text style={type.heading}>Training together today?</Text>
+      <Text style={type.body}>
+        Log everyone’s sets from this phone. Pick an exercise and each person’s weights and reps save to their own history.
+      </Text>
+      <Button label="Log a group workout" onPress={() => router.push('/group-log')} />
+    </Card>
+  );
+}
+
+function CrewLoggingCard({ group, onChange }: { group: Group; onChange: () => void }) {
+  const store = useStore();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const on = group.letsMembersLogForMe;
+  return (
+    <Card>
+      <Text style={type.heading}>Let my crew log for me</Text>
+      <Text style={type.small}>
+        {on
+          ? `Anyone in ${group.name} can add workouts to your history when you train together on their phone. They still can’t see your past sets.`
+          : 'Turn this on so a crew mate can log your sets on their phone when you train together. They won’t see your past workouts.'}
+      </Text>
+      <Button
+        label={on ? 'Turn off' : 'Turn on'}
+        variant={on ? 'ghost' : 'outline'}
+        loading={busy}
+        onPress={async () => {
+          setBusy(true);
+          setError(null);
+          try {
+            await store.setCrewLogging(group.id, !on);
+            onChange();
+          } catch (e) {
+            setError(e instanceof Error ? e.message : 'Could not change that. Try again.');
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+      <ErrorText>{error}</ErrorText>
+    </Card>
+  );
+}
+
 function InviteCard({ group }: { group: Group }) {
   return (
     <Card>
@@ -209,6 +257,8 @@ function CrewView({ group, onChange }: { group: Group; onChange: () => void }) {
           );
         })}
       </Card>
+      <TrainTogetherCard group={group} />
+      <CrewLoggingCard group={group} onChange={onChange} />
       <InviteCard group={group} />
       <Button
         label="Leave crew"
@@ -259,6 +309,7 @@ function FamilyView({ group, onChange }: { group: Group; onChange: () => void })
           );
         })}
       </Card>
+      <TrainTogetherCard group={group} />
       <InviteCard group={group} />
       <Button
         label="Leave family and stop sharing"

@@ -16,12 +16,17 @@ import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
-import { buildPrompt, SYSTEM_PROMPT } from './prompt.js';
+import { buildPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT, SYSTEM_PROMPT } from './prompt.js';
 
 initializeApp();
 const db = getFirestore();
 
 const PLAN_MODEL = process.env.VALERE_PLAN_MODEL || 'claude-opus-5-5';
+const SCAN_MODEL = process.env.VALERE_SCAN_MODEL || PLAN_MODEL;
+// Scans per person per day (UTC). Keeps one stuck shutter button from running up the bill.
+const SCANS_PER_DAY = Number(process.env.VALERE_SCANS_PER_DAY) || 40;
+// About 3.7 MB of JPEG. The app sends photos shrunk to 1280 px, which are far smaller.
+const MAX_IMAGE_BASE64 = 5_000_000;
 // The Google service account generatePlan runs as. The Claude Console federation
 // rule matches this account's email and unique ID.
 const FUNCTIONS_SERVICE_ACCOUNT = process.env.VALERE_FUNCTIONS_SA || 'valere-functions@valere-b5411.iam.gserviceaccount.com';
@@ -42,7 +47,9 @@ function newCode(): string {
 
 function membershipUpdate(groupId: string, kind: Kind, add: boolean) {
   const op = add ? FieldValue.arrayUnion(groupId) : FieldValue.arrayRemove(groupId);
-  return kind === 'family' ? { groupIds: op, familyIds: op } : { groupIds: op };
+  // Leaving also takes back "let my crew log for me" for that group.
+  const optIn = add ? {} : { logGroupIds: op };
+  return kind === 'family' ? { groupIds: op, familyIds: op, ...optIn } : { groupIds: op, ...optIn };
 }
 
 export const createGroup = onCall(async (req) => {
@@ -151,6 +158,16 @@ const PlanSchema = z.object({
           cue: z.string(),
         }),
       ),
+      // Cardio after the lifts, or the whole day when exercises is empty.
+      cardio: z.array(
+        z.object({
+          machine: z.enum(['treadmill', 'bike', 'elliptical', 'rower', 'stairs', 'outdoor', 'other']),
+          name: z.string(),
+          minutes: z.number().int(),
+          inclinePct: z.number().nullable(),
+          cue: z.string(),
+        }),
+      ),
     }),
   ),
 });
@@ -224,13 +241,117 @@ export const generatePlan = onCall(
           rationale: plan.rationale,
           days: plan.days
             .filter((d) => d.dayOfWeek >= 0 && d.dayOfWeek <= 6)
-            .map((d) => ({ id: `day-${d.dayOfWeek}`, ...d })),
+            .map((d) => ({
+              id: `day-${d.dayOfWeek}`,
+              ...d,
+              cardio: d.cardio
+                .filter((c) => c.minutes > 0 && c.minutes <= 120)
+                .slice(0, 3)
+                .map((c) => ({ ...c, name: c.name.slice(0, 60), cue: c.cue.slice(0, 200) })),
+            }))
+            .filter((d) => d.exercises.length > 0 || d.cardio.length > 0),
         },
       };
     } catch (err) {
       if (err instanceof HttpsError) throw err;
       if (err instanceof Anthropic.RateLimitError) throw new HttpsError('resource-exhausted', 'Busy, try again shortly.');
       throw new HttpsError('internal', 'Plan service error.');
+    }
+  },
+);
+
+const LIMITS = z.enum(['knees', 'back', 'shoulders']);
+
+const ScanSchema = z.object({
+  message: z.string(),
+  items: z.array(
+    z.object({
+      name: z.string(),
+      kind: z.enum(['machine', 'cable', 'free_weight', 'bench_rack', 'cardio', 'other']),
+      exercises: z.array(
+        z.object({
+          name: z.string(),
+          slot: z.enum(['squat', 'push', 'pull', 'hinge', 'single_leg', 'core', 'press', 'other']),
+          reps: z.number().int(),
+          timed: z.boolean(),
+          startWeightLb: z.number().nullable(),
+          cue: z.string(),
+          hardOn: z.array(LIMITS),
+        }),
+      ),
+    }),
+  ),
+});
+
+/** Counts a scan against today's allowance, or refuses when it's used up. */
+async function takeScan(uid: string): Promise<void> {
+  const ref = db.collection('scanUsage').doc(uid);
+  const day = new Date().toISOString().slice(0, 10);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const count = snap.get('day') === day ? ((snap.get('count') as number | undefined) ?? 0) : 0;
+    if (count >= SCANS_PER_DAY) {
+      throw new HttpsError('resource-exhausted', 'That’s a lot of scans for one day. Try again tomorrow.');
+    }
+    tx.set(ref, { day, count: count + 1, updatedAt: FieldValue.serverTimestamp() });
+  });
+}
+
+/**
+ * Looks at a photo of gym equipment and says what it is and what a beginner
+ * can do on it. The photo is not stored; only the answer goes back.
+ */
+export const identifyEquipment = onCall(
+  { serviceAccount: FUNCTIONS_SERVICE_ACCOUNT, timeoutSeconds: 90, memory: '512MiB' },
+  async (req) => {
+    const uid = uidOf(req);
+    const image = req.data?.imageBase64;
+    const mediaType = req.data?.mediaType ?? 'image/jpeg';
+    if (typeof image !== 'string' || image.length < 100) throw new HttpsError('invalid-argument', 'Send a photo to scan.');
+    if (image.length > MAX_IMAGE_BASE64) throw new HttpsError('invalid-argument', 'That photo is too large. Try again.');
+    if (mediaType !== 'image/jpeg' && mediaType !== 'image/png' && mediaType !== 'image/webp') {
+      throw new HttpsError('invalid-argument', 'Send a JPEG, PNG or WebP photo.');
+    }
+    await takeScan(uid);
+
+    const client = claudeClient();
+    try {
+      const response = await client.beta.messages.parse({
+        model: SCAN_MODEL,
+        max_tokens: 8000,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        output_config: { effort: 'low', format: betaZodOutputFormat(ScanSchema) },
+        system: SCAN_SYSTEM_PROMPT,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'image', source: { type: 'base64', media_type: mediaType, data: image } },
+              { type: 'text', text: SCAN_PROMPT },
+            ],
+          },
+        ],
+      });
+      if (response.stop_reason === 'refusal' || !response.parsed_output) {
+        throw new HttpsError('unavailable', 'Val couldn’t read that photo. Try another angle.');
+      }
+      const out = response.parsed_output;
+      return {
+        message: out.message.slice(0, 400),
+        items: out.items.slice(0, 3).map((i) => ({
+          name: i.name.slice(0, 80),
+          kind: i.kind,
+          exercises: i.exercises
+            .filter((e) => e.reps > 0)
+            .slice(0, 4)
+            .map((e) => ({ ...e, name: e.name.slice(0, 80), cue: e.cue.slice(0, 200) })),
+        })),
+      };
+    } catch (err) {
+      if (err instanceof HttpsError) throw err;
+      if (err instanceof Anthropic.RateLimitError) throw new HttpsError('resource-exhausted', 'Busy, try again shortly.');
+      throw new HttpsError('internal', 'Scan service error.');
     }
   },
 );

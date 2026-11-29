@@ -2,6 +2,8 @@ import './local-storage';
 
 import {
   addDoc,
+  arrayRemove,
+  arrayUnion,
   collection,
   collectionGroup,
   deleteDoc,
@@ -14,6 +16,7 @@ import {
   serverTimestamp,
   setDoc,
   Timestamp,
+  updateDoc,
   where,
   writeBatch,
 } from 'firebase/firestore';
@@ -21,10 +24,12 @@ import { httpsCallable } from 'firebase/functions';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
+import { cleanEntry } from './cardio';
 import type { Backend } from './firebase';
 import { mondayOf } from './plan';
 
 import type {
+  CardioEntry,
   FeedbackItem,
   FeedbackKind,
   Group,
@@ -33,6 +38,7 @@ import type {
   LoggedSet,
   OnboardingAnswers,
   Profile,
+  ScanResult,
   Vote,
   WeeklyPlan,
   WorkoutSession,
@@ -57,11 +63,15 @@ export interface Store {
   joinGroup(code: string, consentToShare: boolean): Promise<Group>;
   leaveGroup(groupId: string): Promise<void>;
   nudge(groupId: string, toUserId: string): Promise<void>;
+  /** Crew opt-in: let this crew's members log workouts for you on their phone. */
+  setCrewLogging(groupId: string, allow: boolean): Promise<void>;
   listFeedback(): Promise<FeedbackItem[]>;
   submitFeedback(kind: FeedbackKind, title: string, body: string): Promise<void>;
   /** 1 up, -1 down, 0 takes the vote back. */
   voteFeedback(id: string, vote: Vote): Promise<void>;
   deleteFeedback(id: string): Promise<void>;
+  /** Ask Val what gym equipment is in a photo (JPEG, base64). Needs an account. */
+  identifyEquipment(imageBase64: string): Promise<ScanResult>;
 }
 
 export class SocialUnavailableError extends Error {
@@ -133,6 +143,9 @@ export class LocalStore implements Store {
   async nudge() {
     throw new SocialUnavailableError();
   }
+  async setCrewLogging() {
+    throw new SocialUnavailableError();
+  }
   async listFeedback(): Promise<FeedbackItem[]> {
     return [];
   }
@@ -145,22 +158,27 @@ export class LocalStore implements Store {
   async deleteFeedback() {
     throw new SocialUnavailableError();
   }
+  async identifyEquipment(): Promise<ScanResult> {
+    throw new Error('Sign in to scan gym equipment. Val needs an account to look at photos.');
+  }
 }
 
 // ---------- Firebase ----------
 //
-// users/{uid}                     name, planned days, group ids (group ids are written only by Cloud Functions)
+// users/{uid}                     name, planned days, group ids (group ids are written only by Cloud Functions),
+//                                 logGroupIds: crews the person lets log workouts for them (their own opt-in)
 // users/{uid}/private/profile     onboarding answers (owner only)
 // users/{uid}/plans/{id}          weekly plans (owner and family)
-// users/{uid}/sessions/{id}       workouts with every set (owner and family)
+// users/{uid}/sessions/{id}       workouts with every set and cardio entry (owner and family)
 // users/{uid}/activity/{id}       when each workout happened, no sets (crew and family)
 // groups/{gid}                    crew or family; members and invite code
 // groups/{gid}/nudges/{id}        "time to train" nudges
 // feedback/{id}                   bugs and ideas from anyone signed in; votes/{uid} under each
+// scanUsage/{uid}                 daily equipment-scan count, written only by Cloud Functions
 // firestore.rules enforces who sees what.
 
 type GroupDoc = { kind: GroupKind; name: string; inviteCode: string; memberIds: string[] };
-type UserDoc = { displayName?: string; plannedPerWeek?: number; groupIds?: string[] };
+type UserDoc = { displayName?: string; plannedPerWeek?: number; groupIds?: string[]; logGroupIds?: string[] };
 
 const MAX_SESSIONS = 200;
 
@@ -250,6 +268,7 @@ export class FirestoreStore implements Store {
         startedAt: x.startedAt,
         finishedAt: x.finishedAt ?? null,
         sets: (x.sets ?? []) as LoggedSet[],
+        cardio: (x.cardio ?? []) as CardioEntry[],
       };
     });
   }
@@ -288,6 +307,7 @@ export class FirestoreStore implements Store {
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
       sets,
+      cardio: (s.cardio ?? []).map(cleanEntry),
     });
     batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
       loggedBy,
@@ -297,7 +317,7 @@ export class FirestoreStore implements Store {
     await batch.commit();
   }
 
-  private async member(userId: string): Promise<GroupMember> {
+  private async member(userId: string, groupId: string, kind: GroupKind): Promise<GroupMember> {
     const weekStart = new Date(`${mondayOf(new Date())}T00:00:00`).toISOString();
     const [user, recent] = await Promise.all([
       getDoc(doc(this.db, 'users', userId)),
@@ -313,16 +333,19 @@ export class FirestoreStore implements Store {
       plannedThisWeek: u.plannedPerWeek ?? 0,
       lastWorkoutAt: done[0]?.startedAt ?? null,
       todayStatus: done.some((a) => new Date(a.startedAt).toDateString() === today) ? 'Trained today' : 'Not logged today',
+      canLogFor: userId === this.userId || kind === 'family' || (u.logGroupIds ?? []).includes(groupId),
     };
   }
 
   private async load(id: string, g: GroupDoc): Promise<Group> {
+    const members = await Promise.all(g.memberIds.map((m) => this.member(m, id, g.kind)));
     return {
       id,
       kind: g.kind,
       name: g.name,
       inviteCode: g.inviteCode,
-      members: await Promise.all(g.memberIds.map((m) => this.member(m))),
+      members,
+      letsMembersLogForMe: members.find((m) => m.userId === this.userId)?.canLogFor ?? false,
     };
   }
 
@@ -364,6 +387,13 @@ export class FirestoreStore implements Store {
       from: this.userId,
       to: toUserId,
       createdAt: serverTimestamp(),
+    });
+  }
+
+  async setCrewLogging(groupId: string, allow: boolean) {
+    // The rules only accept crews the person is in, so this can't reach a stranger's group.
+    await updateDoc(doc(this.db, 'users', this.userId), {
+      logGroupIds: allow ? arrayUnion(groupId) : arrayRemove(groupId),
     });
   }
 
@@ -416,5 +446,19 @@ export class FirestoreStore implements Store {
 
   async deleteFeedback(id: string) {
     await deleteDoc(doc(this.db, 'feedback', id));
+  }
+
+  async identifyEquipment(imageBase64: string): Promise<ScanResult> {
+    try {
+      const call = httpsCallable<{ imageBase64: string; mediaType: string }, ScanResult>(
+        this.fb.functions,
+        'identifyEquipment',
+        { timeout: 90_000 },
+      );
+      const { data } = await call({ imageBase64, mediaType: 'image/jpeg' });
+      return { message: data?.message ?? '', items: Array.isArray(data?.items) ? data.items : [] };
+    } catch (e) {
+      throw friendly(e);
+    }
   }
 }

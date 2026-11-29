@@ -41,6 +41,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-apple-authentication',
     'expo-sqlite',
     [
+      'expo-image-picker',
+      {
+        // iOS shows these in the permission prompt. Android uses its own wording, so the app explains first.
+        cameraPermission: 'Valere uses the camera when you scan gym equipment, so Val can suggest exercises for the machines you have.',
+        photosPermission: 'Valere opens your photos when you choose a picture of gym equipment for Val to look at.',
+        // Scanning takes still photos only; don't ask for the microphone.
+        microphonePermission: false,
+      },
+    ],
+    [
       '@react-native-google-signin/google-signin',
       // The plugin needs a URL scheme to build for iOS; a placeholder keeps Android/web builds working.
       { iosUrlScheme: googleIosUrlScheme ?? 'com.googleusercontent.apps.REPLACE_ME' },

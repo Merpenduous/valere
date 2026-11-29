@@ -1,0 +1,313 @@
+// Cardio: which numbers each machine shows, turning typed values into a
+// saved entry and back, and the summaries the progress screen shows.
+import { mondayOf } from './plan';
+import type { CardioEntry, CardioMachine, PlanCardio, WorkoutSession } from './types';
+
+/** The optional numbers a cardio entry can carry (everything but machine and time). */
+export type CardioField = Exclude<keyof CardioEntry, 'machine' | 'durationSec'>;
+
+export type FieldSpec = {
+  key: CardioField;
+  label: string;
+  unit: string;
+  min: number;
+  max: number;
+  /** Whole numbers only (heart rate, calories, floors...). */
+  integer?: boolean;
+};
+
+const HR: FieldSpec = { key: 'avgHeartRate', label: 'Avg heart rate', unit: 'bpm', min: 30, max: 230, integer: true };
+const MAX_HR: FieldSpec = { key: 'maxHeartRate', label: 'Max heart rate', unit: 'bpm', min: 30, max: 240, integer: true };
+const CAL: FieldSpec = { key: 'calories', label: 'Calories', unit: 'cal', min: 0, max: 5000, integer: true };
+const MILES: FieldSpec = { key: 'distance', label: 'Distance', unit: 'mi', min: 0, max: 100 };
+const LEVEL: FieldSpec = { key: 'level', label: 'Level', unit: '', min: 0, max: 40 };
+
+export type MachineSpec = {
+  id: CardioMachine;
+  label: string;
+  /** Unit for `distance`. */
+  distanceUnit: 'mi' | 'm';
+  fields: FieldSpec[];
+};
+
+export const MACHINES: MachineSpec[] = [
+  {
+    id: 'treadmill',
+    label: 'Treadmill',
+    distanceUnit: 'mi',
+    fields: [
+      { key: 'inclinePct', label: 'Incline', unit: '%', min: -5, max: 40 },
+      MILES,
+      HR,
+      { key: 'speedMph', label: 'Speed', unit: 'mph', min: 0, max: 25 },
+      MAX_HR,
+      CAL,
+    ],
+  },
+  {
+    id: 'bike',
+    label: 'Bike',
+    distanceUnit: 'mi',
+    fields: [MILES, LEVEL, HR, { key: 'cadenceRpm', label: 'Cadence', unit: 'rpm', min: 0, max: 200, integer: true }, MAX_HR, CAL],
+  },
+  {
+    id: 'elliptical',
+    label: 'Elliptical',
+    distanceUnit: 'mi',
+    fields: [MILES, LEVEL, HR, { key: 'inclinePct', label: 'Incline', unit: '%', min: 0, max: 40 }, MAX_HR, CAL],
+  },
+  {
+    id: 'rower',
+    label: 'Rower',
+    distanceUnit: 'm',
+    fields: [
+      { key: 'distance', label: 'Distance', unit: 'm', min: 0, max: 100000, integer: true },
+      { key: 'strokeRate', label: 'Stroke rate', unit: 'spm', min: 0, max: 80, integer: true },
+      HR,
+      { ...LEVEL, label: 'Damper', max: 10 },
+      MAX_HR,
+      CAL,
+    ],
+  },
+  {
+    id: 'stairs',
+    label: 'Stair climber',
+    distanceUnit: 'mi',
+    fields: [{ key: 'floors', label: 'Floors', unit: '', min: 0, max: 2000, integer: true }, LEVEL, HR, MAX_HR, CAL],
+  },
+  { id: 'outdoor', label: 'Walk or run outside', distanceUnit: 'mi', fields: [MILES, HR, MAX_HR, CAL] },
+  { id: 'other', label: 'Other cardio', distanceUnit: 'mi', fields: [MILES, HR, MAX_HR, CAL] },
+];
+
+export function machineSpec(id: CardioMachine | string | undefined): MachineSpec {
+  return MACHINES.find((m) => m.id === id) ?? MACHINES[MACHINES.length - 1];
+}
+
+export function isCardioMachine(id: unknown): id is CardioMachine {
+  return MACHINES.some((m) => m.id === id);
+}
+
+// ---------- Typed values <-> entries ----------
+
+/** What the person has typed for one cardio entry. Strings, so half-typed numbers survive. */
+export type CardioForm = {
+  machine: CardioMachine;
+  /** Minutes ("30") or minutes and seconds ("32:15"). */
+  time: string;
+  values: Partial<Record<CardioField, string>>;
+};
+
+/** "32:15" -> 1935, "30" -> 1800, "22.5" -> 1350. Null when it isn't a time. */
+export function parseDuration(text: string): number | null {
+  const t = text.trim();
+  if (!t) return null;
+  const parts = t.split(':');
+  if (parts.length > 3 || parts.some((p) => !/^\d+(\.\d+)?$/.test(p))) return null;
+  const nums = parts.map(Number);
+  let sec: number;
+  if (nums.length === 1) sec = nums[0] * 60;
+  else if (nums.length === 2) sec = nums[0] * 60 + nums[1];
+  else sec = nums[0] * 3600 + nums[1] * 60 + nums[2];
+  if (nums.length > 1 && nums.slice(1).some((n) => n >= 60)) return null;
+  return Math.round(sec);
+}
+
+/** 1935 -> "32:15", 1800 -> "30". */
+export function formatDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return r ? `${m}:${String(r).padStart(2, '0')}` : String(m);
+}
+
+/** 1935 -> "32 min", 5400 -> "1 h 30 min". Rounded to the minute. */
+export function minutesLabel(sec: number): string {
+  const m = Math.round(sec / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+
+export function emptyForm(machine: CardioMachine = 'treadmill'): CardioForm {
+  return { machine, time: '', values: {} };
+}
+
+/** A form prefilled from Val's plan: the minutes and starting incline. */
+export function formFromPlan(c: PlanCardio): CardioForm {
+  const values: CardioForm['values'] = {};
+  const spec = machineSpec(c.machine);
+  if (c.inclinePct != null && spec.fields.some((f) => f.key === 'inclinePct')) values.inclinePct = String(c.inclinePct);
+  return { machine: spec.id, time: c.minutes > 0 ? String(c.minutes) : '', values };
+}
+
+export function toForm(e: CardioEntry): CardioForm {
+  const values: CardioForm['values'] = {};
+  for (const f of machineSpec(e.machine).fields) {
+    const v = e[f.key];
+    if (typeof v === 'number') values[f.key] = String(v);
+  }
+  return { machine: machineSpec(e.machine).id, time: formatDuration(e.durationSec), values };
+}
+
+/** The entry to save, or a plain-language reason it can't be saved yet. */
+export function fromForm(form: CardioForm): { entry: CardioEntry } | { error: string } {
+  const spec = machineSpec(form.machine);
+  const durationSec = parseDuration(form.time);
+  if (durationSec === null || durationSec <= 0) {
+    return { error: `Add how long you were on the ${spec.label.toLowerCase()}, like 30 or 32:15.` };
+  }
+  if (durationSec > 10 * 3600) return { error: 'That time looks too long. Check it and try again.' };
+  const entry: CardioEntry = { machine: spec.id, durationSec };
+  for (const f of spec.fields) {
+    const raw = (form.values[f.key] ?? '').trim();
+    if (!raw) continue;
+    const n = Number(raw);
+    const bad = !Number.isFinite(n) || n < f.min || n > f.max || (f.integer && !Number.isInteger(n));
+    if (bad) {
+      const range = `${f.min} to ${f.max}${f.unit ? ` ${f.unit}` : ''}`;
+      return { error: `${f.label} on the ${spec.label.toLowerCase()} should be ${f.integer ? 'a whole number from ' : ''}${range}.` };
+    }
+    entry[f.key] = n;
+  }
+  return { entry };
+}
+
+/** Only the numbers that belong to the machine, so stray fields never reach the database. */
+export function cleanEntry(e: CardioEntry): CardioEntry {
+  const spec = machineSpec(e.machine);
+  const out: CardioEntry = { machine: spec.id, durationSec: Math.max(0, Math.round(Number(e.durationSec) || 0)) };
+  for (const f of spec.fields) {
+    const v = e[f.key];
+    if (typeof v === 'number' && Number.isFinite(v)) out[f.key] = v;
+  }
+  return out;
+}
+
+// ---------- Display ----------
+
+function num(n: number): string {
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
+export function distanceLabel(e: Pick<CardioEntry, 'machine' | 'distance'>): string | null {
+  if (e.distance == null) return null;
+  return `${num(e.distance)} ${machineSpec(e.machine).distanceUnit}`;
+}
+
+/** "Treadmill · 30 min · 2.1 mi · 6% incline · 142 bpm" */
+export function entrySummary(e: CardioEntry, withMachine = true): string {
+  const parts: string[] = [];
+  if (withMachine) parts.push(machineSpec(e.machine).label);
+  parts.push(minutesLabel(e.durationSec));
+  const d = distanceLabel(e);
+  if (d) parts.push(d);
+  if (e.inclinePct != null) parts.push(`${num(e.inclinePct)}% incline`);
+  if (e.speedMph != null) parts.push(`${num(e.speedMph)} mph`);
+  if (e.level != null) parts.push(`level ${num(e.level)}`);
+  if (e.floors != null) parts.push(`${e.floors} floors`);
+  if (e.strokeRate != null) parts.push(`${e.strokeRate} spm`);
+  if (e.cadenceRpm != null) parts.push(`${e.cadenceRpm} rpm`);
+  if (e.avgHeartRate != null) parts.push(`${e.avgHeartRate} bpm`);
+  return parts.join(' · ');
+}
+
+/** A workout's one-line summary for history: "12 sets · Treadmill 20 min". */
+export function sessionSummary(s: WorkoutSession): string {
+  const parts: string[] = [];
+  if (s.sets.length) parts.push(`${s.sets.length} sets`);
+  for (const c of s.cardio ?? []) parts.push(`${machineSpec(c.machine).label} ${minutesLabel(c.durationSec)}`);
+  return parts.join(' · ') || 'No sets';
+}
+
+/** Title for a workout that is only cardio: "Treadmill", or "Cardio" for a mix. */
+export function cardioTitle(entries: CardioEntry[]): string {
+  const kinds = [...new Set(entries.map((e) => e.machine))];
+  return kinds.length === 1 ? machineSpec(kinds[0]).label : 'Cardio';
+}
+
+// ---------- Progress ----------
+
+const finished = (s: WorkoutSession) => s.finishedAt !== null;
+
+export function cardioEntries(sessions: WorkoutSession[]): { entry: CardioEntry; at: string }[] {
+  return sessions
+    .filter(finished)
+    .flatMap((s) => (s.cardio ?? []).map((entry) => ({ entry, at: s.startedAt })))
+    .sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** Cardio minutes per week, oldest first, for weeks with any cardio. */
+export function weeklyCardioMinutes(sessions: WorkoutSession[]): { weekStart: string; value: number }[] {
+  const byWeek = new Map<string, number>();
+  for (const { entry, at } of cardioEntries(sessions)) {
+    const wk = mondayOf(new Date(at));
+    byWeek.set(wk, (byWeek.get(wk) ?? 0) + entry.durationSec);
+  }
+  return [...byWeek.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([weekStart, sec]) => ({ weekStart, value: Math.round(sec / 60) }));
+}
+
+export type CardioWeek = { minutes: number; miles: number; sessions: number };
+
+/** This week's cardio. Rower meters count toward miles. */
+export function cardioThisWeek(sessions: WorkoutSession[], now = new Date()): CardioWeek {
+  const wk = mondayOf(now);
+  const week = cardioEntries(sessions).filter((c) => mondayOf(new Date(c.at)) === wk);
+  let sec = 0;
+  let miles = 0;
+  for (const { entry } of week) {
+    sec += entry.durationSec;
+    if (entry.distance != null) miles += machineSpec(entry.machine).distanceUnit === 'm' ? entry.distance / 1609.344 : entry.distance;
+  }
+  return { minutes: Math.round(sec / 60), miles: Math.round(miles * 10) / 10, sessions: new Set(week.map((c) => c.at)).size };
+}
+
+export type CardioBest = { machine: CardioMachine; longestSec: number; farthest: number | null; at: string };
+
+/** Longest time and farthest distance on each machine, most recently used machine first. */
+export function cardioBests(sessions: WorkoutSession[]): CardioBest[] {
+  const best = new Map<CardioMachine, CardioBest>();
+  for (const { entry, at } of cardioEntries(sessions)) {
+    const cur = best.get(entry.machine);
+    if (!cur) {
+      best.set(entry.machine, { machine: entry.machine, longestSec: entry.durationSec, farthest: entry.distance ?? null, at });
+      continue;
+    }
+    cur.longestSec = Math.max(cur.longestSec, entry.durationSec);
+    if (entry.distance != null) cur.farthest = Math.max(cur.farthest ?? 0, entry.distance);
+  }
+  return [...best.values()];
+}
+
+/** The most recent entry on a machine, for "last time" in the logger. */
+export function lastCardioOn(sessions: WorkoutSession[], machine: CardioMachine): CardioEntry | null {
+  return cardioEntries(sessions).find((c) => c.entry.machine === machine)?.entry ?? null;
+}
+
+// ---------- Plans ----------
+
+/** Cardio in a plan that came back from the AI service, with anything odd dropped. */
+export function cleanPlanCardio(list: unknown): PlanCardio[] {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter(
+      (c): c is PlanCardio =>
+        !!c && typeof c === 'object' && isCardioMachine(c.machine) && typeof c.minutes === 'number' && c.minutes > 0 && c.minutes <= 120,
+    )
+    .slice(0, 3)
+    .map((c) => ({
+      machine: c.machine,
+      name: typeof c.name === 'string' && c.name.trim() ? c.name.trim().slice(0, 60) : machineSpec(c.machine).label,
+      minutes: Math.round(c.minutes),
+      inclinePct: typeof c.inclinePct === 'number' ? c.inclinePct : null,
+      cue: typeof c.cue === 'string' ? c.cue.slice(0, 200) : '',
+    }));
+}
+
+/** "Treadmill · 12 min · 6% incline" for the plan screen. */
+export function planCardioLabel(c: PlanCardio): string {
+  const parts = [machineSpec(c.machine).label, `${c.minutes} min`];
+  if (c.inclinePct != null) parts.push(`${num(c.inclinePct)}% incline`);
+  return parts.join(' · ');
+}

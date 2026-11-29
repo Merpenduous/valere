@@ -18,6 +18,8 @@ const ICONS = {
   plus: { ios: 'plus', android: 'add', web: 'add' },
   back: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
   swap: { ios: 'arrow.triangle.2.circlepath', android: 'refresh', web: 'refresh' },
+  camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
+  close: { ios: 'xmark', android: 'close', web: 'close' },
 } satisfies Record<string, SymbolName>;
 
 export type IconName = keyof typeof ICONS;

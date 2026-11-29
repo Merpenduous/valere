@@ -322,13 +322,26 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
   );
 }
 
-function Stepper({ value, label, onMinus, onPlus }: { value: number; label: string; onMinus(): void; onPlus(): void }) {
+export function Stepper({
+  value,
+  label,
+  display,
+  onMinus,
+  onPlus,
+}: {
+  value: number;
+  label: string;
+  /** Shown instead of the number, e.g. "BW" for 0 lb. */
+  display?: string;
+  onMinus(): void;
+  onPlus(): void;
+}) {
   return (
-    <View style={styles.stepper} accessibilityLabel={`${label}: ${value}`}>
+    <View style={styles.stepper} accessibilityLabel={`${label}: ${display ?? value}`}>
       <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${label}`} onPress={onMinus} style={styles.stepBtn} hitSlop={STEP_HIT_SLOP}>
         <Text style={styles.stepText}>−</Text>
       </Pressable>
-      <Text style={styles.big}>{value}</Text>
+      <Text style={styles.big}>{display ?? value}</Text>
       <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${label}`} onPress={onPlus} style={styles.stepBtn} hitSlop={STEP_HIT_SLOP}>
         <Text style={styles.stepText}>+</Text>
       </Pressable>

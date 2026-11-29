@@ -2,16 +2,18 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { CardioFields } from '@/components/cardio-fields';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import { type CardioForm, emptyForm, fromForm, toForm } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
-import type { WorkoutSession } from '@/lib/types';
+import type { CardioEntry, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 type Row = { key: string; exercise: string; setIndex: number; weight: string; reps: string; effort: WorkoutSession['sets'][number]['effort'] };
 
-/** Fix a logged workout: correct a typo'd weight or rep count, drop a set, or delete the whole workout. */
+/** Fix a logged workout: correct a typo'd weight, rep count or cardio number, drop a set or a cardio entry, or delete the whole workout. */
 export default function EditSession() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const store = useStore();
@@ -54,6 +56,7 @@ function toRows(session: WorkoutSession): Row[] {
 function Editor({ session }: { session: WorkoutSession }) {
   const store = useStore();
   const [list, setRows] = useState<Row[]>(() => toRows(session));
+  const [cardio, setCardio] = useState<CardioForm[]>(() => (session.cardio ?? []).map(toForm));
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -70,7 +73,14 @@ function Editor({ session }: { session: WorkoutSession }) {
 
   async function save() {
     if (invalid) return setError(`Check ${invalid.exercise}: reps must be a whole number and weight a number of pounds.`);
-    if (list.length === 0) return remove_();
+    const entries: CardioEntry[] = [];
+    for (const f of cardio) {
+      const res = fromForm(f);
+      if ('error' in res) return setError(res.error);
+      entries.push(res.entry);
+    }
+    // Nothing left to keep: that's deleting the workout.
+    if (list.length === 0 && entries.length === 0) return remove_();
     setBusy('save');
     setError(null);
     try {
@@ -83,6 +93,7 @@ function Editor({ session }: { session: WorkoutSession }) {
           reps: Number(r.reps),
           effort: r.effort,
         })),
+        cardio: entries,
       });
       router.back();
     } catch (e) {
@@ -167,6 +178,21 @@ function Editor({ session }: { session: WorkoutSession }) {
             ))}
         </Card>
       ))}
+
+      {cardio.map((form, i) => (
+        <CardioFields
+          key={`cardio-${i}`}
+          form={form}
+          onChange={(next) => setCardio((all) => all.map((f, j) => (j === i ? next : f)))}
+          onRemove={() => setCardio((all) => all.filter((_, j) => j !== i))}
+        />
+      ))}
+      <Button
+        label="+ Add cardio"
+        variant="ghost"
+        onPress={() => setCardio((all) => [...all, emptyForm(all[all.length - 1]?.machine)])}
+        disabled={busy !== null}
+      />
 
       <ErrorText>{error}</ErrorText>
 

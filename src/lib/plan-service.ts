@@ -1,7 +1,8 @@
 import { httpsCallable } from 'firebase/functions';
 
 import { firebase } from './firebase';
-import { applySchedule, buildRulePlan, isValidPlan, mondayOf } from './plan';
+import { cleanPlanCardio } from './cardio';
+import { applySchedule, buildRulePlan, isValidPlan, mondayOf, withRuleCardio } from './plan';
 import type { OnboardingAnswers, WeeklyPlan } from './types';
 
 /**
@@ -19,11 +20,17 @@ export async function generatePlan(answers: OnboardingAnswers, signedIn: boolean
         { timeout: 120_000 },
       );
       const { data } = await call({ answers, weekStart });
-      const plan = { ...(data?.plan ?? {}), weekStart };
+      const raw = data?.plan;
+      const plan = {
+        ...(raw ?? {}),
+        weekStart,
+        // Cardio is checked here so a stray machine name never reaches the logger.
+        days: Array.isArray(raw?.days) ? raw.days.map((d) => ({ ...d, exercises: d.exercises ?? [], cardio: cleanPlanCardio(d.cardio) })) : [],
+      };
       if (isValidPlan(plan)) return applySchedule(plan, answers);
     } catch {
       // fall through to rules
     }
   }
-  return buildRulePlan(answers);
+  return withRuleCardio(buildRulePlan(answers), answers);
 }
