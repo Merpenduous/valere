@@ -54,3 +54,6 @@ google-services.json
 
 # Cloud Functions config (no secrets)
 !functions/.env
+
+# Google Play service account key for eas submit (never commit)
+play-service-account.json
