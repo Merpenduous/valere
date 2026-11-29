@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { CrewFamilyGrid } from '@/components/crew-family-grid';
 import { Avatar, Button, Card, CoachCard, ErrorText, Loading, ProgressBar, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
@@ -46,9 +47,11 @@ export default function PartnersScreen() {
             <Text style={[styles.segText, { color: tab === k ? colors.ink : colors.muted }]}>
               {k === 'crew' ? 'Crew' : 'Family'}
             </Text>
+            <Text style={styles.segSub}>{k === 'crew' ? 'Workout mates' : 'Shares everything'}</Text>
           </Pressable>
         ))}
       </View>
+      <CrewFamilyGrid selected={tab} initiallyOpen={!groups?.length} />
       <ErrorText>{error}</ErrorText>
       {group ? (
         tab === 'crew' ? (
@@ -107,8 +110,8 @@ function StartOrJoin({ kind, onDone }: { kind: GroupKind; onDone: () => void }) 
     <>
       <CoachCard title={isFamily ? 'Train as a family' : 'Find your crew'}>
         {isFamily
-          ? 'In a family, everyone can see each other’s workouts and log a session for someone who forgot their phone.'
-          : 'A crew is one or more workout partners. You see each other’s weekly progress, cheer each other on, and nudge anyone falling behind.'}
+          ? 'For people you live with. Everyone in a family sees all of each other’s workouts, sets and plans, and can log a session for someone who forgot their phone.'
+          : 'For gym buddies and friends. Your crew sees how many workouts you’ve done this week, never your sets or weights, and can nudge you if you fall behind.'}
       </CoachCard>
       <Card>
         <Text style={type.heading}>Start a {kind}</Text>
@@ -222,6 +225,7 @@ function CrewView({ group, onChange }: { group: Group; onChange: () => void }) {
         <Text style={{ color: '#F0F3FF', fontSize: 13 }}>
           {total} of {planned || '–'} crew workouts done this week
         </Text>
+        <Text style={{ color: '#DCE4FF', fontSize: 12 }}>Your crew sees workout counts, not your sets or weights.</Text>
         <View style={{ height: 8, borderRadius: 4, backgroundColor: '#5E80FF', overflow: 'hidden' }}>
           <View style={{ width: `${planned ? Math.min(100, (total / planned) * 100) : 0}%`, height: 8, backgroundColor: '#FFFFFF' }} />
         </View>
@@ -325,9 +329,10 @@ function FamilyView({ group, onChange }: { group: Group; onChange: () => void })
 
 const styles = StyleSheet.create({
   seg: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: radius.md, backgroundColor: '#E9EDF2' },
-  segBtn: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  segBtn: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingVertical: 6 },
   segOn: { backgroundColor: colors.card },
   segText: { fontSize: 14, fontWeight: '700' },
+  segSub: { fontSize: 11, color: colors.muted, marginTop: 1 },
   input: {
     minHeight: 48,
     borderWidth: 1,

@@ -25,6 +25,10 @@ export default function TabsLayout() {
       }}>
       <Tabs.Screen
         name="index"
+        options={{ title: 'Today', tabBarIcon: ({ color }) => <Icon name="workout" color={color} /> }}
+      />
+      <Tabs.Screen
+        name="plan"
         options={{ title: 'Plan', tabBarIcon: ({ color }) => <Icon name="plan" color={color} /> }}
       />
       <Tabs.Screen

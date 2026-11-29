@@ -1,12 +1,12 @@
 import { router, usePathname } from 'expo-router';
-import { Pressable, StyleSheet, Text } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { colors } from '@/constants/theme';
 import { useAuth } from '@/lib/auth';
 
 /**
- * The "Feedback" pill shown at the top of every screen. Opens the feedback form
+ * The feedback icon shown at the top right of every screen. Opens the feedback form
  * and tells it which screen the person was on. Hidden when signed out (feedback
  * needs an account) and on the feedback screens themselves.
  */
@@ -23,21 +23,18 @@ export function FeedbackButton() {
       onPress={() => router.push({ pathname: '/feedback/new', params: { from: pathname } })}
       hitSlop={8}
       style={({ pressed }) => [styles.pill, pressed && { opacity: 0.85 }]}>
-      <Icon name="feedback" color={colors.blue} size={16} />
-      <Text style={styles.label}>Feedback</Text>
+      <Icon name="feedback" color={colors.blue} size={20} />
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
   pill: {
-    flexDirection: 'row',
+    width: 40,
+    height: 40,
+    borderRadius: 20,
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
+    justifyContent: 'center',
     backgroundColor: colors.blueSoft,
   },
-  label: { color: colors.blue, fontWeight: '700', fontSize: 13 },
 });

@@ -59,6 +59,9 @@ export default function JoinFamily() {
         <Point title="You can leave any time">
           Leaving stops sharing right away. Workouts logged for you stay yours.
         </Point>
+        <Point title="Want to share less?">
+          Join a crew instead. Crew mates only see how many workouts you’ve done each week, never your sets.
+        </Point>
       </Card>
 
       <Pressable
