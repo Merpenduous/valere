@@ -18,6 +18,8 @@ export default function WorkoutScreen() {
   const plan = data.plan;
   const day = plan?.days.find((d) => d.id === dayId) ?? (plan ? todaysDay(plan)?.day : undefined);
   if (!day) return <Redirect href="/" />;
+  // A cardio-only day has no sets to tick off: it goes straight to the cardio log.
+  if (day.exercises.length === 0) return <Redirect href={{ pathname: '/cardio', params: { day: day.id } }} />;
 
   return (
     <WorkoutLogger
@@ -28,7 +30,9 @@ export default function WorkoutScreen() {
       onCancel={() => router.back()}
       onSave={async (session) => {
         await store.saveSession(session);
-        router.replace('/progress');
+        // Val planned cardio after the lifts: log it into the same workout.
+        if (day.cardio?.length) router.replace({ pathname: '/cardio', params: { day: day.id, session: session.id } });
+        else router.replace('/progress');
       }}
     />
   );

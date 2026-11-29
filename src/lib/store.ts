@@ -24,10 +24,12 @@ import { httpsCallable } from 'firebase/functions';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
+import { cleanEntry } from './cardio';
 import type { Backend } from './firebase';
 import { mondayOf } from './plan';
 
 import type {
+  CardioEntry,
   FeedbackItem,
   FeedbackKind,
   Group,
@@ -167,7 +169,7 @@ export class LocalStore implements Store {
 //                                 logGroupIds: crews the person lets log workouts for them (their own opt-in)
 // users/{uid}/private/profile     onboarding answers (owner only)
 // users/{uid}/plans/{id}          weekly plans (owner and family)
-// users/{uid}/sessions/{id}       workouts with every set (owner and family)
+// users/{uid}/sessions/{id}       workouts with every set and cardio entry (owner and family)
 // users/{uid}/activity/{id}       when each workout happened, no sets (crew and family)
 // groups/{gid}                    crew or family; members and invite code
 // groups/{gid}/nudges/{id}        "time to train" nudges
@@ -266,6 +268,7 @@ export class FirestoreStore implements Store {
         startedAt: x.startedAt,
         finishedAt: x.finishedAt ?? null,
         sets: (x.sets ?? []) as LoggedSet[],
+        cardio: (x.cardio ?? []) as CardioEntry[],
       };
     });
   }
@@ -304,6 +307,7 @@ export class FirestoreStore implements Store {
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
       sets,
+      cardio: (s.cardio ?? []).map(cleanEntry),
     });
     batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
       loggedBy,

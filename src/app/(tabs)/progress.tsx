@@ -2,9 +2,20 @@ import { useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Card, Chip, CoachCard, Loading, ProgressBar, Screen } from '@/components/ui';
+import { Button, Card, Chip, CoachCard, Loading, ProgressBar, Screen } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import {
+  cardioBests,
+  cardioEntries,
+  cardioThisWeek,
+  distanceLabel,
+  entrySummary,
+  machineSpec,
+  minutesLabel,
+  sessionSummary,
+  weeklyCardioMinutes,
+} from '@/lib/cardio';
 import { computeStats, weeklyTopWeight } from '@/lib/progress';
 import { useFocusData } from '@/lib/use-async';
 
@@ -36,8 +47,9 @@ export default function ProgressScreen() {
       <Screen>
         <Text style={type.display}>Progress</Text>
         <CoachCard title="Nothing here yet">
-          Finish your first workout and Val will start tracking your records, streaks and strength gains here.
+          Finish your first workout and Val will start tracking your records, streaks, strength gains and cardio here.
         </CoachCard>
+        <Button label="Log cardio" variant="outline" onPress={() => router.push('/cardio')} />
       </Screen>
     );
   }
@@ -46,6 +58,11 @@ export default function ProgressScreen() {
   const max = Math.max(1, ...series.map((p) => p.value));
   const nextMilestone = MILESTONES.find((m) => m > stats.workouts) ?? stats.workouts + 50;
   const prevMilestone = [...MILESTONES].reverse().find((m) => m <= stats.workouts) ?? 0;
+  const cardioWeeks = weeklyCardioMinutes(sessions).slice(-8);
+  const cardioMax = Math.max(1, ...cardioWeeks.map((p) => p.value));
+  const cardioWeek = cardioThisWeek(sessions);
+  const cardioBest = cardioBests(sessions);
+  const latestCardio = cardioEntries(sessions)[0]?.entry;
   const first = series[0]?.value;
   const lastV = series[series.length - 1]?.value;
 
@@ -103,16 +120,76 @@ export default function ProgressScreen() {
             : 'Every workout you log teaches Val more about you. Aim to hit every day on this week’s plan.'}
       </CoachCard>
 
+      {stats.records.length ? (
+        <Card>
+          <Text style={type.heading}>Personal records</Text>
+          {stats.records.slice(0, 8).map((r) => (
+            <View key={r.exercise} style={styles.prRow}>
+              <Text style={[type.body, { fontWeight: '600', flex: 1 }]}>{r.exercise}</Text>
+              <Text style={[type.body, { fontWeight: '700' }]}>
+                {r.weightLb === null ? `${r.reps} reps` : `${r.weightLb} lb × ${r.reps}`}
+              </Text>
+            </View>
+          ))}
+        </Card>
+      ) : null}
+
       <Card>
-        <Text style={type.heading}>Personal records</Text>
-        {stats.records.slice(0, 8).map((r) => (
-          <View key={r.exercise} style={styles.prRow}>
-            <Text style={[type.body, { fontWeight: '600', flex: 1 }]}>{r.exercise}</Text>
-            <Text style={[type.body, { fontWeight: '700' }]}>
-              {r.weightLb === null ? `${r.reps} reps` : `${r.weightLb} lb × ${r.reps}`}
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Text style={type.heading}>Cardio</Text>
+          <Pressable onPress={() => router.push('/cardio')} accessibilityRole="button" accessibilityLabel="Log cardio" hitSlop={8}>
+            <Text style={[type.small, { color: colors.blue, fontWeight: '700' }]}>Log cardio</Text>
+          </Pressable>
+        </View>
+        {latestCardio ? (
+          <>
+            <Text style={type.small}>
+              This week: {cardioWeek.minutes} min{cardioWeek.miles > 0 ? ` · ${cardioWeek.miles} mi` : ''}
             </Text>
-          </View>
-        ))}
+            <View
+              style={styles.chart}
+              accessible
+              accessibilityLabel={`Cardio minutes by week: ${cardioWeeks.map((p) => `${p.value} minutes`).join(', ')}`}>
+              {cardioWeeks.map((p, i) => (
+                <View key={p.weekStart} style={styles.barCol}>
+                  <Text style={[type.small, { fontWeight: '700', color: colors.ink }]}>{p.value}</Text>
+                  <View
+                    style={[
+                      styles.bar,
+                      {
+                        height: Math.max(6, (p.value / cardioMax) * 110),
+                        backgroundColor: i === cardioWeeks.length - 1 ? colors.green : colors.greenSoft,
+                      },
+                    ]}
+                  />
+                  <Text style={type.small}>{p.weekStart.slice(5)}</Text>
+                </View>
+              ))}
+            </View>
+            <Text style={type.small}>Minutes of cardio each week</Text>
+            <Text style={type.body}>
+              <Text style={{ fontWeight: '700' }}>Latest: </Text>
+              {entrySummary(latestCardio)}
+            </Text>
+            {cardioBest.map((b) => {
+              const far = b.farthest ? distanceLabel({ machine: b.machine, distance: b.farthest }) : null;
+              return (
+                <View key={b.machine} style={styles.prRow}>
+                  <Text style={[type.body, { fontWeight: '600', flex: 1 }]}>{machineSpec(b.machine).label}</Text>
+                  <Text style={[type.body, { fontWeight: '700' }]}>
+                    {far ? `${far} · ` : ''}
+                    {minutesLabel(b.longestSec)}
+                  </Text>
+                </View>
+              );
+            })}
+            {cardioBest.length ? <Text style={type.small}>Your farthest and longest on each machine.</Text> : null}
+          </>
+        ) : (
+          <Text style={type.small}>
+            Treadmill, bike, rower or a walk outside. Log it and Val tracks your minutes, distance and heart rate here.
+          </Text>
+        )}
       </Card>
 
       <Card>
@@ -129,7 +206,7 @@ export default function ProgressScreen() {
               <Text style={[type.body, { fontWeight: '600' }]}>{s.title}</Text>
               <Text style={type.small}>
                 {new Date(s.startedAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} ·{' '}
-                {s.sets.length} sets
+                {sessionSummary(s)}
               </Text>
             </View>
             <Text style={[type.small, { color: colors.blue, fontWeight: '700', alignSelf: 'center' }]}>Edit</Text>

@@ -1,8 +1,10 @@
 import type {
   Effort,
   Equipment,
+  Goal,
   Limitation,
   OnboardingAnswers,
+  PlanCardio,
   PlanDay,
   PlanExercise,
   ScannedEquipment,
@@ -261,7 +263,8 @@ export function isValidPlan(plan: unknown): plan is WeeklyPlan {
         d.dayOfWeek >= 0 &&
         d.dayOfWeek <= 6 &&
         Array.isArray(d.exercises) &&
-        d.exercises.length > 0 &&
+        // A day may be cardio only.
+        (d.exercises.length > 0 || (Array.isArray(d.cardio) && d.cardio.length > 0)) &&
         d.exercises.every((e) => typeof e.name === 'string' && e.sets > 0 && e.reps > 0),
     )
   );
@@ -369,4 +372,62 @@ export function todaysDay(plan: WeeklyPlan, date = new Date()): { day: PlanDay; 
   if (exact) return { day: exact, isToday: true };
   const next = plan.days.find((d) => d.dayOfWeek > dow) ?? plan.days[0];
   return { day: next, isToday: false };
+}
+
+// ---------- Cardio in the starter plan ----------
+
+/** Goals that call for some cardio on top of the lifts. */
+const CARDIO_GOALS: Goal[] = ['fat_loss', 'health', 'event'];
+
+/**
+ * The cardio finisher Val adds to each day of the starter plan, or null when
+ * the person's goals are only strength or muscle.
+ */
+export function ruleCardio(answers: Pick<OnboardingAnswers, 'goals' | 'minutes' | 'equipment' | 'limitations'>): PlanCardio | null {
+  if (!answers.goals.some((g) => CARDIO_GOALS.includes(g))) return null;
+  const minutes = answers.minutes === 30 ? 10 : answers.minutes === 45 ? 12 : 15;
+  if (answers.equipment !== 'gym') {
+    return {
+      machine: 'outdoor',
+      name: 'Brisk walk',
+      minutes,
+      inclinePct: null,
+      cue: 'Walk like you’re running a little late. Breathing harder, but you can still talk.',
+    };
+  }
+  if (answers.limitations.includes('knees')) {
+    return {
+      machine: 'bike',
+      name: 'Easy bike ride',
+      minutes,
+      inclinePct: null,
+      cue: 'Light resistance and smooth circles. Seat high enough that your knee stays a little bent at the bottom.',
+    };
+  }
+  return {
+    machine: 'treadmill',
+    name: 'Incline walk',
+    minutes,
+    inclinePct: answers.limitations.includes('back') ? 3 : 6,
+    cue: 'Brisk walk around 3 mph without holding the rails. Breathing harder, but you can still talk.',
+  };
+}
+
+/**
+ * The starter plan with Val's cardio finisher on each day. On 30 minute days
+ * the last strength move makes room for it.
+ */
+export function withRuleCardio(plan: WeeklyPlan, answers: OnboardingAnswers): WeeklyPlan {
+  const cardio = ruleCardio(answers);
+  if (!cardio) return plan;
+  const why = answers.goals.includes('fat_loss') ? 'burn a little extra' : answers.goals.includes('event') ? 'build your engine' : 'keep your heart healthy';
+  return {
+    ...plan,
+    days: plan.days.map((d) => ({
+      ...d,
+      exercises: answers.minutes === 30 && d.exercises.length > 3 ? d.exercises.slice(0, -1) : d.exercises,
+      cardio: [cardio],
+    })),
+    rationale: `${plan.rationale} Each day ends with ${cardio.minutes} minutes of ${cardio.name.toLowerCase()} to ${why}.`,
+  };
 }
