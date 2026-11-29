@@ -23,6 +23,8 @@ export type GroupLogDraft = {
   current: number;
   /** entries[exercise][userId] = that person's sets for it. */
   entries: Record<string, Record<string, GroupRow[]>>;
+  /** off[exercise] = people sitting this exercise out. Their rows are kept in case they're switched back on. */
+  off?: Record<string, string[]>;
   /** Cardio, one machine per person. Absent until someone adds cardio. */
   cardio?: Record<string, CardioForm>;
   /** The cardio card is on screen instead of an exercise. */
@@ -85,8 +87,56 @@ export function exerciseSuggestions(planExercises: string[], histories: WorkoutS
   return out;
 }
 
+/** Whether this person is doing this exercise (everyone is, until switched off). */
+export function isOn(draft: GroupLogDraft, exercise: string, userId: string): boolean {
+  return !(draft.off?.[exercise] ?? []).includes(userId);
+}
+
+/** Switch one person on or off for one exercise. */
+export function toggleOn(draft: GroupLogDraft, exercise: string, userId: string): GroupLogDraft {
+  const cur = draft.off?.[exercise] ?? [];
+  const next = cur.includes(userId) ? cur.filter((u) => u !== userId) : [...cur, userId];
+  return { ...draft, off: { ...(draft.off ?? {}), [exercise]: next } };
+}
+
 export function doneSets(draft: GroupLogDraft, userId: string): number {
-  return draft.exercises.reduce((n, ex) => n + (draft.entries[ex]?.[userId] ?? []).filter((r) => r.done).length, 0);
+  return draft.exercises.reduce(
+    (n, ex) => n + (isOn(draft, ex, userId) ? (draft.entries[ex]?.[userId] ?? []).filter((r) => r.done).length : 0),
+    0,
+  );
+}
+
+/**
+ * A new group session. With a plan day it starts with that day's exercises,
+ * each person's rows set from their own last weights.
+ */
+export function newGroupDraft(opts: {
+  loggedBy: string;
+  people: GroupPerson[];
+  plan?: PlanExercise[];
+  histories: Record<string, WorkoutSession[]>;
+  newId(): string;
+  now?: Date;
+}): GroupLogDraft {
+  const now = (opts.now ?? new Date()).toISOString();
+  const plan = opts.plan ?? [];
+  const exercises = [...new Set(plan.map((p) => p.name))];
+  return {
+    v: 1,
+    loggedBy: opts.loggedBy,
+    startedAt: now,
+    people: opts.people,
+    exercises,
+    current: 0,
+    entries: Object.fromEntries(
+      exercises.map((name) => {
+        const pe = plan.find((p) => p.name === name);
+        return [name, Object.fromEntries(opts.people.map((p) => [p.userId, startingRows(opts.histories[p.userId] ?? [], name, pe)]))];
+      }),
+    ),
+    sessionIds: Object.fromEntries(opts.people.map((p) => [p.userId, opts.newId()])),
+    savedAt: now,
+  };
 }
 
 /** A person's cardio counts once a time is typed in. */
@@ -113,6 +163,7 @@ export function buildSessions(draft: GroupLogDraft, finishedAt: string): { sessi
     }
     const sets: LoggedSet[] = [];
     for (const ex of draft.exercises) {
+      if (!isOn(draft, ex, p.userId)) continue;
       (draft.entries[ex]?.[p.userId] ?? []).forEach((r, j) => {
         if (r.done) sets.push({ exercise: ex, setIndex: j, weightLb: r.weightLb > 0 ? r.weightLb : null, reps: r.reps, effort: null });
       });
@@ -140,6 +191,7 @@ export function isUsableGroupDraft(d: unknown, loggedBy: string, now: number = D
   if (!Array.isArray(x.people) || !x.people.length || !Array.isArray(x.exercises)) return false;
   if (!x.entries || typeof x.entries !== 'object' || !x.sessionIds || typeof x.sessionIds !== 'object') return false;
   if (!x.people.every((p) => p && typeof p.userId === 'string' && typeof x.sessionIds?.[p.userId] === 'string')) return false;
+  if (x.off !== undefined && (typeof x.off !== 'object' || x.off === null)) return false;
   if (x.cardio !== undefined && (typeof x.cardio !== 'object' || x.cardio === null)) return false;
   if (typeof x.current !== 'number' || x.current < 0 || (x.exercises.length > 0 && x.current >= x.exercises.length)) return false;
   const saved = Date.parse(x.savedAt ?? '');

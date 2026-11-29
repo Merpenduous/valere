@@ -177,7 +177,16 @@ export default function PlanScreen() {
                 onPress={() => router.push({ pathname: '/workout', params: { day: day.id } })}
                 style={{ marginTop: space.sm }}
               />
-            ) : (
+            ) : null}
+            {(isNext || paused) && store.social ? (
+              <Button
+                label="Start with family or crew"
+                variant="outline"
+                accessibilityHint="Log everyone’s sets on this phone, and choose who does each exercise."
+                onPress={() => router.push({ pathname: '/group-log', params: { day: day.id } })}
+              />
+            ) : null}
+            {isNext || paused ? null : (
               <Button
                 label="Start this one instead"
                 variant="ghost"
