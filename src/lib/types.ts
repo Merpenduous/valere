@@ -9,6 +9,8 @@ export type OnboardingAnswers = {
   goalNote?: string;
   experience: Experience;
   daysPerWeek: 2 | 3 | 4 | 5;
+  /** Days the person chose to train, 0 = Monday ... 6 = Sunday. Older profiles may not have it. */
+  trainingDays?: number[];
   minutes: 30 | 45 | 60;
   equipment: Equipment;
   limitations: Limitation[];

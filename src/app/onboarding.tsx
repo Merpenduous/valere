@@ -5,6 +5,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button, Chip, ErrorText, ProgressBar, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
+import { DAY_NAMES, SCHEDULES } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import type { Equipment, Experience, Goal, Limitation, OnboardingAnswers } from '@/lib/types';
 
@@ -42,6 +43,7 @@ export default function Onboarding() {
   const [goalNote, setGoalNote] = useState('');
   const [experience, setExperience] = useState<Experience>('new');
   const [days, setDays] = useState<OnboardingAnswers['daysPerWeek']>(3);
+  const [trainingDays, setTrainingDays] = useState<number[]>(SCHEDULES[3]);
   const [minutes, setMinutes] = useState<OnboardingAnswers['minutes']>(45);
   const [equipment, setEquipment] = useState<Equipment>('gym');
   const [limits, setLimits] = useState<Limitation[]>([]);
@@ -50,6 +52,14 @@ export default function Onboarding() {
 
   function toggleGoal(g: Goal) {
     setGoals((cur) => (cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g].slice(-2)));
+  }
+  function chooseDayCount(n: OnboardingAnswers['daysPerWeek']) {
+    setDays(n);
+    setTrainingDays(SCHEDULES[n]);
+  }
+  function toggleTrainingDay(d: number) {
+    // Keep at most `days` picks; a new pick replaces the oldest one.
+    setTrainingDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].slice(-days)));
   }
   function toggleLimit(l: Limitation) {
     setLimits((cur) => (cur.includes(l) ? cur.filter((x) => x !== l) : [...cur, l]));
@@ -63,6 +73,7 @@ export default function Onboarding() {
       goalNote: goalNote.trim() || undefined,
       experience,
       daysPerWeek: days,
+      trainingDays: [...trainingDays].sort((a, b) => a - b),
       minutes,
       equipment,
       limitations: limits,
@@ -110,7 +121,12 @@ export default function Onboarding() {
     <Screen
       footer={
         <>
-          <Button label={busy ? 'Val is building your plan…' : 'Build my plan'} loading={busy} onPress={finish} />
+          <Button
+            label={busy ? 'Val is building your plan…' : 'Build my plan'}
+            loading={busy}
+            disabled={trainingDays.length !== days}
+            onPress={finish}
+          />
           <Button label="Back" variant="ghost" onPress={() => setStep(1)} disabled={busy} />
           <ErrorText>{error}</ErrorText>
         </>
@@ -136,7 +152,26 @@ export default function Onboarding() {
       <Section title="Days per week" sub="Be realistic. Val would rather you beat the plan than miss it.">
         <Row>
           {DAYS.map((d) => (
-            <Chip key={d} label={String(d)} selected={days === d} onPress={() => setDays(d)} style={styles.flex} />
+            <Chip key={d} label={String(d)} selected={days === d} onPress={() => chooseDayCount(d)} style={styles.flex} />
+          ))}
+        </Row>
+      </Section>
+      <Section
+        title="Which days?"
+        sub={
+          trainingDays.length === days
+            ? 'Tap a day to swap it out.'
+            : `Pick ${days - trainingDays.length} more day${days - trainingDays.length === 1 ? '' : 's'}.`
+        }>
+        <Row>
+          {DAY_NAMES.map((name, i) => (
+            <Chip
+              key={name}
+              label={name.slice(0, 2)}
+              selected={trainingDays.includes(i)}
+              onPress={() => toggleTrainingDay(i)}
+              style={styles.dayChip}
+            />
           ))}
         </Row>
       </Section>
@@ -204,4 +239,5 @@ const styles = StyleSheet.create({
     color: colors.ink,
   },
   flex: { flex: 1, alignItems: 'center' },
+  dayChip: { flex: 1, alignItems: 'center', paddingHorizontal: 0 },
 });

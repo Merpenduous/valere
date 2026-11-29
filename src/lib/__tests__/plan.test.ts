@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { buildRulePlan, isValidPlan, mondayOf, nextWeight, SCHEDULES, todaysDay } from '../plan';
+import { applySchedule, buildRulePlan, isValidPlan, mondayOf, nextWeight, SCHEDULES, scheduleFor, todaysDay } from '../plan';
 import type { OnboardingAnswers } from '../types';
 
 const base: OnboardingAnswers = {
@@ -21,6 +21,18 @@ describe('buildRulePlan', () => {
       expect(dows).toEqual(SCHEDULES[n]);
       expect(new Set(dows).size).toBe(n);
     }
+  });
+
+  it('uses the days the person picked', () => {
+    const plan = buildRulePlan({ ...base, daysPerWeek: 3, trainingDays: [5, 1, 3] });
+    expect(plan.days.map((d) => d.dayOfWeek)).toEqual([1, 3, 5]);
+    expect(plan.days.map((d) => d.id)).toEqual(['day-1', 'day-3', 'day-5']);
+  });
+
+  it('falls back to the default spread when the picks do not match the count', () => {
+    expect(scheduleFor({ daysPerWeek: 3, trainingDays: [0, 1] })).toEqual(SCHEDULES[3]);
+    expect(scheduleFor({ daysPerWeek: 2, trainingDays: [9, 1] })).toEqual(SCHEDULES[2]);
+    expect(scheduleFor({ daysPerWeek: 2 })).toEqual(SCHEDULES[2]);
   });
 
   it('fits exercise count to session length', () => {
@@ -84,5 +96,20 @@ describe('dates', () => {
     expect(todaysDay(plan, new Date(2026, 10, 23))).toMatchObject({ isToday: true, day: { dayOfWeek: 0 } });
     expect(todaysDay(plan, new Date(2026, 10, 24))).toMatchObject({ isToday: false, day: { dayOfWeek: 2 } });
     expect(todaysDay(plan, new Date(2026, 10, 28))).toMatchObject({ isToday: false, day: { dayOfWeek: 0 } });
+  });
+});
+
+describe('applySchedule', () => {
+  it('moves AI sessions onto the chosen days in order', () => {
+    const ai = { ...buildRulePlan(base), source: 'ai' as const };
+    const moved = applySchedule(ai, { ...base, trainingDays: [1, 3, 5] });
+    expect(moved.days.map((d) => d.dayOfWeek)).toEqual([1, 3, 5]);
+    expect(moved.days.map((d) => d.title)).toEqual(ai.days.map((d) => d.title));
+  });
+
+  it('leaves the plan alone when no days were picked or counts differ', () => {
+    const plan = buildRulePlan(base);
+    expect(applySchedule(plan, base)).toBe(plan);
+    expect(applySchedule(plan, { ...base, daysPerWeek: 4, trainingDays: [0, 1, 2, 3] })).toBe(plan);
   });
 });
