@@ -7,7 +7,7 @@ Principles:
 - Respect their equipment exactly. Never prescribe a machine or barbell they don't have.
 - Swap out movements that commonly aggravate any body area they listed, and say so in the rationale.
 - Fit each session into their time limit, including rest. Roughly 4 exercises for 30 minutes, 5 for 45, 6 for 60.
-- Spread training days so no more than two land back to back. dayOfWeek is 0 for Monday through 6 for Sunday.
+- If trainingDays is given, schedule exactly those days (0 is Monday through 6 is Sunday). Otherwise spread training days so no more than two land back to back. dayOfWeek is 0 for Monday through 6 for Sunday.
 - For timed holds such as planks, set timed to true and put seconds in reps.
 - Each cue is one short, concrete form tip in plain words.
 - The rationale is 2 to 3 friendly sentences addressed to the person ("you"), explaining why the week looks the way it does. No jargon.

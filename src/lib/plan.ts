@@ -122,6 +122,29 @@ export const SCHEDULES: Record<OnboardingAnswers['daysPerWeek'], number[]> = {
   5: [0, 1, 2, 3, 4],
 };
 
+/**
+ * The days to train: the person's own picks when they match the days per week,
+ * otherwise the default spread for that count.
+ */
+export function scheduleFor(answers: Pick<OnboardingAnswers, 'daysPerWeek' | 'trainingDays'>): number[] {
+  const picked = [...new Set(answers.trainingDays ?? [])]
+    .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    .sort((a, b) => a - b);
+  return picked.length === answers.daysPerWeek ? picked : SCHEDULES[answers.daysPerWeek];
+}
+
+/**
+ * Move a plan's sessions onto the chosen days, keeping their order. Used when
+ * the AI coach returns a plan on different days than the person picked.
+ */
+export function applySchedule(plan: WeeklyPlan, answers: OnboardingAnswers): WeeklyPlan {
+  if (!answers.trainingDays?.length) return plan;
+  const schedule = scheduleFor(answers);
+  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+  if (days.length !== schedule.length) return plan;
+  return { ...plan, days: days.map((d, i) => ({ ...d, id: `day-${schedule[i]}`, dayOfWeek: schedule[i] })) };
+}
+
 export const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
 export function exercisesPerSession(minutes: OnboardingAnswers['minutes']): number {
@@ -155,7 +178,7 @@ export function mondayOf(date: Date): string {
 export function buildRulePlan(answers: OnboardingAnswers, today = new Date()): WeeklyPlan {
   const count = exercisesPerSession(answers.minutes);
   const sets = setsFor(answers);
-  const days: PlanDay[] = SCHEDULES[answers.daysPerWeek].map((dow, i) => {
+  const days: PlanDay[] = scheduleFor(answers).map((dow, i) => {
     const variant = i % 2 === 0 ? 'A' : 'B';
     const slots = (variant === 'A' ? DAY_A : DAY_B).slice(0, count);
     return {

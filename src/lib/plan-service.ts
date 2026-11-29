@@ -1,7 +1,7 @@
 import { httpsCallable } from 'firebase/functions';
 
 import { firebase } from './firebase';
-import { buildRulePlan, isValidPlan, mondayOf } from './plan';
+import { applySchedule, buildRulePlan, isValidPlan, mondayOf } from './plan';
 import type { OnboardingAnswers, WeeklyPlan } from './types';
 
 /**
@@ -20,7 +20,7 @@ export async function generatePlan(answers: OnboardingAnswers, signedIn: boolean
       );
       const { data } = await call({ answers, weekStart });
       const plan = { ...(data?.plan ?? {}), weekStart };
-      if (isValidPlan(plan)) return plan;
+      if (isValidPlan(plan)) return applySchedule(plan, answers);
     } catch {
       // fall through to rules
     }
