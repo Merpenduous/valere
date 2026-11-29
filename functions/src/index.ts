@@ -10,6 +10,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { oidcFederationProvider } from '@anthropic-ai/sdk/lib/credentials/oidc-federation';
 import { initializeApp } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
@@ -124,6 +125,50 @@ export const leaveGroup = onCall(async (req) => {
     else tx.update(ref, { memberIds: members, consented: FieldValue.arrayRemove(uid) });
     // Sharing stops as soon as this lands: the rules read these lists.
     tx.set(db.collection('users').doc(uid), membershipUpdate(groupId, g.get('kind') as Kind, false), { merge: true });
+  });
+  return { ok: true };
+});
+
+// Deletes your account and everything stored about you: profile, plans,
+// workouts, sleep, body measurements, health settings, your feedback posts and
+// votes, nudges you sent or got, and your sign-in. Leaves your crews and
+// families first so nobody keeps a link to you.
+export const deleteAccount = onCall(async (req) => {
+  const uid = uidOf(req);
+  const userRef = db.collection('users').doc(uid);
+  const user = await userRef.get();
+  const groupIds = (user.get('groupIds') as string[] | undefined) ?? [];
+
+  for (const groupId of groupIds) {
+    const ref = db.collection('groups').doc(groupId);
+    // Nudges to or from you in this group.
+    for (const field of ['from', 'to']) {
+      const nudges = await ref.collection('nudges').where(field, '==', uid).get();
+      await Promise.all(nudges.docs.map((d) => d.ref.delete()));
+    }
+    await db.runTransaction(async (tx) => {
+      const g = await tx.get(ref);
+      if (!g.exists) return;
+      const members = ((g.get('memberIds') as string[]) ?? []).filter((m) => m !== uid);
+      if (members.length === 0) tx.delete(ref);
+      else tx.update(ref, { memberIds: members, consented: FieldValue.arrayRemove(uid) });
+    });
+    if ((await ref.get()).exists === false) await db.recursiveDelete(ref);
+  }
+
+  // Votes first, so tallyFeedbackVote takes them off other people's items.
+  const votes = await db.collectionGroup('votes').where('uid', '==', uid).get();
+  await Promise.all(votes.docs.map((d) => d.ref.delete()));
+  const posts = await db.collection('feedback').where('authorId', '==', uid).get();
+  for (const post of posts.docs) await db.recursiveDelete(post.ref);
+
+  // users/{uid} and every subcollection under it (private, coach, plans,
+  // sessions, activity, sleep, biometrics, health).
+  await db.recursiveDelete(userRef);
+  await db.collection('scanUsage').doc(uid).delete();
+
+  await getAuth().deleteUser(uid).catch((e: { code?: string }) => {
+    if (e.code !== 'auth/user-not-found') throw e;
   });
   return { ok: true };
 });

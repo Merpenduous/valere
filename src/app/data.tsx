@@ -4,7 +4,9 @@ import { Text, View } from 'react-native';
 
 import { Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { space, type } from '@/constants/theme';
-import { useStore } from '@/lib/auth';
+import { deleteAccountAndData } from '@/lib/account';
+import { useAuth, useStore } from '@/lib/auth';
+import { confirmDestructive } from '@/lib/confirm';
 import { pickTextFile, shareTextFile } from '@/lib/data-files';
 import {
   buildBackup,
@@ -16,6 +18,7 @@ import {
   sessionsToCsv,
   type WeightUnit,
 } from '@/lib/data-transfer';
+import { deleteAllHealthData } from '@/lib/sleep-store';
 import { useFocusData } from '@/lib/use-async';
 
 type Picked = { name: string; text: string };
@@ -31,11 +34,12 @@ function plural(n: number, word: string, many = `${word}s`) {
 /** Export your history to a file, or bring in workouts from Strong, Hevy, a spreadsheet or a Valere backup. */
 export default function DataScreen() {
   const store = useStore();
+  const { signOut } = useAuth();
   const { data, error, reload } = useFocusData(async () => {
     const [sessions, plan] = await Promise.all([store.listAllSessions(), store.getPlan()]);
     return { sessions, plan };
   });
-  const [busy, setBusy] = useState<'json' | 'csv' | 'pick' | 'import' | null>(null);
+  const [busy, setBusy] = useState<'json' | 'csv' | 'pick' | 'import' | 'health' | 'account' | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [fail, setFail] = useState<string | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
@@ -61,6 +65,45 @@ export default function DataScreen() {
     );
   }
   if (!data) return <Loading />;
+
+  async function deleteHealth() {
+    const ok = await confirmDestructive(
+      'Delete all your health data?',
+      'Every night of sleep and every body measurement you’ve logged will be erased. Your workouts stay. This can’t be undone.',
+    );
+    if (!ok) return;
+    setBusy('health');
+    setFail(null);
+    setMessage(null);
+    try {
+      await deleteAllHealthData(store);
+      setMessage('Your sleep and body measurements are deleted.');
+    } catch (e) {
+      setFail(e instanceof Error ? e.message : 'Could not delete. Try again.');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function deleteAccount() {
+    const ok = await confirmDestructive(
+      store.social ? 'Delete your account?' : 'Erase everything on this phone?',
+      store.social
+        ? 'Your account and everything in it are erased: workouts, plans, sleep, body measurements and feedback. You leave your crews and families. This can’t be undone. Export a backup first if you want one.'
+        : 'Your workouts, plan, sleep and body measurements on this phone are erased. This can’t be undone.',
+      store.social ? 'Delete account' : 'Erase',
+    );
+    if (!ok) return;
+    setBusy('account');
+    setFail(null);
+    try {
+      await deleteAccountAndData(store);
+      await signOut();
+    } catch (e) {
+      setFail(e instanceof Error ? e.message : 'Could not delete your account. Try again.');
+      setBusy(null);
+    }
+  }
 
   async function exportAs(kind: 'json' | 'csv') {
     setBusy(kind);
@@ -223,6 +266,28 @@ export default function DataScreen() {
         The backup brings everything back on a new phone or account. The spreadsheet is for looking at your numbers, and it
         imports back too.
       </Tip>
+
+      <Card>
+        <Text style={type.heading}>Delete your data</Text>
+        <Text style={type.small}>
+          Your health data (sleep and body measurements) is only visible to you, unless you share it with your family. It’s
+          never sold or used for ads.
+        </Text>
+        <Button
+          label="Delete all my health data"
+          variant="outline"
+          loading={busy === 'health'}
+          disabled={busy === 'account'}
+          onPress={deleteHealth}
+        />
+        <Button
+          label={store.social ? 'Delete my account and all data' : 'Erase everything on this phone'}
+          variant="outline"
+          loading={busy === 'account'}
+          disabled={busy === 'health'}
+          onPress={deleteAccount}
+        />
+      </Card>
 
       <Button label="Done" variant="ghost" onPress={() => router.back()} />
     </Screen>

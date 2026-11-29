@@ -212,3 +212,31 @@ describe('feedback', () => {
     await assertFails(getDocs(query(collectionGroup(ben(), 'votes'), where('uid', '==', 'cat'))));
   });
 });
+
+describe('health data (sleep)', () => {
+  const night = (over = {}) => ({ night: '2026-11-20', bedtime: 1, wakeTime: 2, minutes: 470, source: 'phone', phoneDown: 1, phoneUp: 2, wakeUps: 0, rested: 4, updatedAt: serverTimestamp(), ...over });
+  it('is yours to log, fix and delete', async () => {
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/sleep/2026-11-20'), night()));
+    await assertSucceeds(getDoc(doc(ann(), 'users/ann/sleep/2026-11-20')));
+    await assertSucceeds(deleteDoc(doc(ann(), 'users/ann/sleep/2026-11-20')));
+  });
+  it('rejects bad nights', async () => {
+    await assertFails(setDoc(doc(ann(), 'users/ann/sleep/2026-11-21'), night()));
+    await assertFails(setDoc(doc(ann(), 'users/ann/sleep/2026-11-20'), night({ wakeTime: 0 })));
+    await assertFails(setDoc(doc(ann(), 'users/ann/sleep/2026-11-20'), night({ rested: 9 })));
+    await assertFails(setDoc(doc(ann(), 'users/ann/sleep/2026-11-20'), night({ apps: ['x'] })));
+  });
+  it('nobody else can write it', async () => {
+    await assertFails(setDoc(doc(ben(), 'users/ann/sleep/2026-11-20'), night()));
+  });
+  it('family sees it only after you turn on sharing; crews never do', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users/ann/sleep/2026-11-20'), night()));
+    await assertFails(getDoc(doc(ben(), 'users/ann/sleep/2026-11-20')));
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/health/settings'), { shareWithFamily: true, updatedAt: serverTimestamp() }));
+    await assertSucceeds(getDoc(doc(ben(), 'users/ann/sleep/2026-11-20')));
+    await assertFails(getDoc(doc(cat(), 'users/ann/sleep/2026-11-20')));
+    await assertFails(getDoc(doc(dan(), 'users/ann/sleep/2026-11-20')));
+    await assertFails(setDoc(doc(ben(), 'users/ann/health/settings'), { shareWithFamily: false }));
+    await assertFails(setDoc(doc(ann(), 'users/ann/health/settings'), { shareWithFamily: 'yes' }));
+  });
+});
