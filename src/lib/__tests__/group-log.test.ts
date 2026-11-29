@@ -5,9 +5,12 @@ import {
   exerciseSuggestions,
   GROUP_DRAFT_MAX_AGE_MS,
   type GroupLogDraft,
+  isOn,
   isUsableGroupDraft,
+  newGroupDraft,
   partnerCandidates,
   startingRows,
+  toggleOn,
 } from '../group-log';
 import type { Group, GroupMember, WorkoutSession } from '../types';
 
@@ -167,5 +170,39 @@ describe('isUsableGroupDraft', () => {
     expect(isUsableGroupDraft(draft, 'me', Date.parse(draft.savedAt) + GROUP_DRAFT_MAX_AGE_MS + 1)).toBe(false);
     expect(isUsableGroupDraft({ ...draft, sessionIds: { me: 's-me' } }, 'me', now)).toBe(false);
     expect(isUsableGroupDraft({ ...draft, current: 5 }, 'me', now)).toBe(false);
+  });
+});
+
+describe('choosing who does each exercise', () => {
+  it('starts with the plan day’s exercises, everyone on, each at their own weight', () => {
+    let n = 0;
+    const d = newGroupDraft({
+      loggedBy: 'me',
+      people: [
+        { userId: 'me', name: 'You' },
+        { userId: 'ben', name: 'Ben' },
+      ],
+      plan: [
+        { name: 'Bench press', sets: 2, reps: 8, startWeightLb: 45, cue: '' },
+        { name: 'Plank', sets: 1, reps: 30, timed: true, startWeightLb: null, cue: '' },
+      ],
+      histories: { ben: history },
+      newId: () => `id${n++}`,
+      now: new Date('2026-11-29T12:00:00Z'),
+    });
+    expect(d.exercises).toEqual(['Bench press', 'Plank']);
+    expect(d.entries['Bench press'].me[0].weightLb).toBe(45);
+    expect(d.entries['Bench press'].ben[0].weightLb).toBe(95);
+    expect(d.entries['Bench press'].ben).toHaveLength(2);
+    expect(isOn(d, 'Plank', 'ben')).toBe(true);
+    expect(isUsableGroupDraft(d, 'me', Date.parse('2026-11-29T12:05:00Z'))).toBe(true);
+  });
+  it('a person switched off an exercise has none of its sets saved, and switching back keeps them', () => {
+    const off = toggleOn(draft, 'Bench press', 'ben');
+    expect(isOn(off, 'Bench press', 'ben')).toBe(false);
+    expect(isOn(off, 'Push-up', 'ben')).toBe(true);
+    expect(buildSessions(off, '2026-11-29T11:45:00Z').sessions.map((s) => s.userId)).toEqual(['me']);
+    const back = toggleOn(off, 'Bench press', 'ben');
+    expect(buildSessions(back, '2026-11-29T11:45:00Z').sessions.map((s) => s.userId)).toEqual(['me', 'ben']);
   });
 });
