@@ -9,7 +9,7 @@ import { useStore } from '@/lib/auth';
 
 /** Consent screen for joining a family. Joining shares all exercise data with every member. */
 export default function JoinFamily() {
-  const { code } = useLocalSearchParams<{ code: string }>();
+  const { code, wasCrew } = useLocalSearchParams<{ code: string; wasCrew?: string }>();
   const store = useStore();
   const [agreed, setAgreed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -46,6 +46,16 @@ export default function JoinFamily() {
         </Text>
         <Text style={type.small}>Invite code {code}</Text>
       </View>
+
+      {wasCrew ? (
+        <Card highlight>
+          <Text style={type.heading}>This code is for a family, not a crew</Text>
+          <Text style={type.body}>
+            Families share more than crews do, so read what joining means below. If you meant to join a crew, ask your
+            partner for their crew code instead.
+          </Text>
+        </Card>
+      ) : null}
 
       <Card>
         <Text style={type.heading}>When you join a family</Text>

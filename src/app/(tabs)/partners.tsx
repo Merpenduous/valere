@@ -6,6 +6,7 @@ import { CrewFamilyGrid } from '@/components/crew-family-grid';
 import { Avatar, Button, Card, CoachCard, ErrorText, Loading, ProgressBar, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
+import { FamilyConsentNeededError } from '@/lib/store';
 import type { Group, GroupKind } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
@@ -100,6 +101,11 @@ function StartOrJoin({ kind, onDone }: { kind: GroupKind; onDone: () => void }) 
       await store.joinGroup(code, false);
       onDone();
     } catch (e) {
+      if (e instanceof FamilyConsentNeededError) {
+        // A family code typed on the Crew tab: take them to the family consent step instead of a dead end.
+        router.push({ pathname: '/family/join', params: { code: code.trim(), wasCrew: '1' } });
+        return;
+      }
       setError(e instanceof Error ? e.message : 'Could not join.');
     } finally {
       setBusy(false);
