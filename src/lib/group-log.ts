@@ -1,0 +1,153 @@
+// Training together on one phone: one person holds the phone and logs every
+// partner's sets for the same exercise on one screen. When they finish, each
+// person gets their own workout in their own history, marked "logged by" the
+// phone's owner. Kept on the device as it goes, like a solo workout draft.
+import './local-storage';
+
+import { suggestWeight } from './progress';
+import type { Group, LoggedSet, PlanExercise, WorkoutSession } from './types';
+
+/** weightLb 0 means bodyweight. */
+export type GroupRow = { weightLb: number; reps: number; done: boolean };
+export type GroupPerson = { userId: string; name: string };
+
+export type GroupLogDraft = {
+  v: 1;
+  loggedBy: string;
+  startedAt: string;
+  people: GroupPerson[];
+  /** Exercise names in the order they were added. */
+  exercises: string[];
+  /** Index into exercises of the one on screen. */
+  current: number;
+  /** entries[exercise][userId] = that person's sets for it. */
+  entries: Record<string, Record<string, GroupRow[]>>;
+  /** One stable id per person, so saving twice never makes two workouts. */
+  sessionIds: Record<string, string>;
+  savedAt: string;
+};
+
+export const GROUP_DRAFT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
+export const GROUP_WORKOUT_TITLE = 'Partner workout';
+const DEFAULT_SETS = 3;
+const DEFAULT_REPS = 10;
+
+/**
+ * Everyone this phone's owner may log for, across their crews and family, with
+ * the owner first. A crew mate who hasn't opted in is listed as not allowed,
+ * so the screen can say why they can't be picked.
+ */
+export function partnerCandidates(groups: Group[], me: string): (GroupPerson & { allowed: boolean; via: string })[] {
+  const byId = new Map<string, GroupPerson & { allowed: boolean; via: string }>();
+  for (const g of groups) {
+    for (const m of g.members) {
+      const prev = byId.get(m.userId);
+      const allowed = m.userId === me || m.canLogFor;
+      if (!prev) byId.set(m.userId, { userId: m.userId, name: m.displayName, allowed, via: g.name });
+      else if (allowed && !prev.allowed) byId.set(m.userId, { ...prev, allowed: true, via: g.name });
+    }
+  }
+  const all = [...byId.values()];
+  const mine = all.filter((p) => p.userId === me);
+  const others = all.filter((p) => p.userId !== me).sort((a, b) => Number(b.allowed) - Number(a.allowed) || a.name.localeCompare(b.name));
+  return [...mine, ...others];
+}
+
+/** Starting rows for one person on an exercise: their last weight if we can see it, else the plan's. */
+export function startingRows(history: WorkoutSession[], exercise: string, plan?: PlanExercise): GroupRow[] {
+  const { weightLb } = suggestWeight(history, exercise, plan?.startWeightLb ?? null);
+  const sets = plan?.sets ?? DEFAULT_SETS;
+  const reps = plan?.reps ?? DEFAULT_REPS;
+  return Array.from({ length: Math.max(1, sets) }, () => ({ weightLb: weightLb ?? 0, reps, done: false }));
+}
+
+/** Exercises to offer in the picker: today's plan first, then anything anyone here logged lately. */
+export function exerciseSuggestions(planExercises: string[], histories: WorkoutSession[][], taken: string[]): string[] {
+  const recent = histories
+    .flat()
+    .filter((s) => s.finishedAt)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .flatMap((s) => s.sets.map((x) => x.exercise));
+  const seen = new Set(taken.map((t) => t.toLowerCase()));
+  const out: string[] = [];
+  for (const name of [...planExercises, ...recent]) {
+    const key = name.trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name.trim());
+    if (out.length >= 16) break;
+  }
+  return out;
+}
+
+export function doneSets(draft: GroupLogDraft, userId: string): number {
+  return draft.exercises.reduce((n, ex) => n + (draft.entries[ex]?.[userId] ?? []).filter((r) => r.done).length, 0);
+}
+
+/** One finished workout per person who did at least one set. */
+export function buildSessions(draft: GroupLogDraft, finishedAt: string): WorkoutSession[] {
+  const out: WorkoutSession[] = [];
+  for (const p of draft.people) {
+    const sets: LoggedSet[] = [];
+    for (const ex of draft.exercises) {
+      (draft.entries[ex]?.[p.userId] ?? []).forEach((r, j) => {
+        if (r.done) sets.push({ exercise: ex, setIndex: j, weightLb: r.weightLb > 0 ? r.weightLb : null, reps: r.reps, effort: null });
+      });
+    }
+    if (!sets.length) continue;
+    out.push({
+      id: draft.sessionIds[p.userId],
+      userId: p.userId,
+      loggedBy: draft.loggedBy,
+      planDayId: null,
+      title: GROUP_WORKOUT_TITLE,
+      startedAt: draft.startedAt,
+      finishedAt,
+      sets,
+    });
+  }
+  return out;
+}
+
+export function isUsableGroupDraft(d: unknown, loggedBy: string, now: number = Date.now()): d is GroupLogDraft {
+  if (!d || typeof d !== 'object') return false;
+  const x = d as Partial<GroupLogDraft>;
+  if (x.v !== 1 || x.loggedBy !== loggedBy) return false;
+  if (!Array.isArray(x.people) || !x.people.length || !Array.isArray(x.exercises)) return false;
+  if (!x.entries || typeof x.entries !== 'object' || !x.sessionIds || typeof x.sessionIds !== 'object') return false;
+  if (!x.people.every((p) => p && typeof p.userId === 'string' && typeof x.sessionIds?.[p.userId] === 'string')) return false;
+  if (typeof x.current !== 'number' || x.current < 0 || (x.exercises.length > 0 && x.current >= x.exercises.length)) return false;
+  const saved = Date.parse(x.savedAt ?? '');
+  if (!Number.isFinite(saved) || now - saved > GROUP_DRAFT_MAX_AGE_MS) return false;
+  return typeof x.startedAt === 'string';
+}
+
+export function groupDraftKey(loggedBy: string): string {
+  return `valere.groupLogDraft.${loggedBy}`;
+}
+
+export function loadGroupDraft(loggedBy: string): GroupLogDraft | null {
+  try {
+    const raw = localStorage.getItem(groupDraftKey(loggedBy));
+    const d = raw ? JSON.parse(raw) : null;
+    return isUsableGroupDraft(d, loggedBy) ? d : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveGroupDraft(draft: GroupLogDraft): void {
+  try {
+    localStorage.setItem(groupDraftKey(draft.loggedBy), JSON.stringify({ ...draft, savedAt: new Date().toISOString() }));
+  } catch {
+    // Storage full: the session still works, it just won't resume.
+  }
+}
+
+export function clearGroupDraft(loggedBy: string): void {
+  try {
+    localStorage.removeItem(groupDraftKey(loggedBy));
+  } catch {
+    // ignore
+  }
+}

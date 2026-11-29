@@ -42,7 +42,9 @@ function newCode(): string {
 
 function membershipUpdate(groupId: string, kind: Kind, add: boolean) {
   const op = add ? FieldValue.arrayUnion(groupId) : FieldValue.arrayRemove(groupId);
-  return kind === 'family' ? { groupIds: op, familyIds: op } : { groupIds: op };
+  // Leaving also takes back "let my crew log for me" for that group.
+  const optIn = add ? {} : { logGroupIds: op };
+  return kind === 'family' ? { groupIds: op, familyIds: op, ...optIn } : { groupIds: op, ...optIn };
 }
 
 export const createGroup = onCall(async (req) => {

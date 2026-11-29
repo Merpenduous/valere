@@ -1,0 +1,145 @@
+import { describe, expect, it } from '@jest/globals';
+
+import {
+  buildSessions,
+  exerciseSuggestions,
+  GROUP_DRAFT_MAX_AGE_MS,
+  type GroupLogDraft,
+  isUsableGroupDraft,
+  partnerCandidates,
+  startingRows,
+} from '../group-log';
+import type { Group, GroupMember, WorkoutSession } from '../types';
+
+const member = (userId: string, displayName: string, canLogFor: boolean): GroupMember => ({
+  userId,
+  displayName,
+  canLogFor,
+  workoutsThisWeek: 0,
+  plannedThisWeek: 3,
+  lastWorkoutAt: null,
+  todayStatus: '',
+});
+const group = (id: string, kind: Group['kind'], members: GroupMember[]): Group => ({
+  id,
+  kind,
+  name: id,
+  inviteCode: 'X',
+  members,
+  letsMembersLogForMe: true,
+});
+
+describe('partnerCandidates', () => {
+  it('lists me first, then allowed partners, then crew mates who have not opted in', () => {
+    const groups = [
+      group('Crew', 'crew', [member('me', 'Me', true), member('cat', 'Cat', false), member('zed', 'Zed', true)]),
+      group('Family', 'family', [member('me', 'Me', true), member('ben', 'Ben', true)]),
+    ];
+    expect(partnerCandidates(groups, 'me').map((c) => [c.userId, c.allowed])).toEqual([
+      ['me', true],
+      ['ben', true],
+      ['zed', true],
+      ['cat', false],
+    ]);
+  });
+  it('allows someone who is in a family with me even if they have not opted in on our crew', () => {
+    const groups = [
+      group('Crew', 'crew', [member('me', 'Me', true), member('ben', 'Ben', false)]),
+      group('Family', 'family', [member('me', 'Me', true), member('ben', 'Ben', true)]),
+    ];
+    const ben = partnerCandidates(groups, 'me').find((c) => c.userId === 'ben');
+    expect(ben).toMatchObject({ allowed: true, via: 'Family' });
+  });
+});
+
+const history: WorkoutSession[] = [
+  {
+    id: 'a',
+    userId: 'ben',
+    loggedBy: 'ben',
+    planDayId: null,
+    title: 'Full body',
+    startedAt: '2026-11-25T10:00:00Z',
+    finishedAt: '2026-11-25T10:40:00Z',
+    sets: [
+      { exercise: 'Bench press', setIndex: 0, weightLb: 95, reps: 8, effort: 'right' },
+      { exercise: 'Push-up', setIndex: 0, weightLb: null, reps: 12, effort: null },
+    ],
+  },
+];
+
+describe('startingRows', () => {
+  it('starts from the person’s last weight', () => {
+    expect(startingRows(history, 'Bench press')).toEqual([
+      { weightLb: 95, reps: 10, done: false },
+      { weightLb: 95, reps: 10, done: false },
+      { weightLb: 95, reps: 10, done: false },
+    ]);
+  });
+  it('uses the plan when there is no history, and 0 (bodyweight) when there is no weight', () => {
+    expect(startingRows([], 'Goblet squat', { name: 'Goblet squat', sets: 2, reps: 12, startWeightLb: 20, cue: '' })).toHaveLength(2);
+    expect(startingRows([], 'Goblet squat', { name: 'Goblet squat', sets: 2, reps: 12, startWeightLb: 20, cue: '' })[0].weightLb).toBe(20);
+    expect(startingRows([], 'Plank')[0].weightLb).toBe(0);
+  });
+});
+
+describe('exerciseSuggestions', () => {
+  it('puts the plan first, adds recent exercises, and skips ones already added', () => {
+    expect(exerciseSuggestions(['Goblet squat', 'Bench press'], [history], ['bench press'])).toEqual(['Goblet squat', 'Push-up']);
+  });
+});
+
+const draft: GroupLogDraft = {
+  v: 1,
+  loggedBy: 'me',
+  startedAt: '2026-11-29T11:00:00Z',
+  people: [
+    { userId: 'me', name: 'You' },
+    { userId: 'ben', name: 'Ben' },
+    { userId: 'cat', name: 'Cat' },
+  ],
+  exercises: ['Bench press', 'Push-up'],
+  current: 1,
+  entries: {
+    'Bench press': {
+      me: [
+        { weightLb: 135, reps: 5, done: true },
+        { weightLb: 135, reps: 5, done: false },
+      ],
+      ben: [{ weightLb: 95, reps: 8, done: true }],
+      cat: [{ weightLb: 65, reps: 10, done: false }],
+    },
+    'Push-up': { me: [{ weightLb: 0, reps: 20, done: true }], ben: [], cat: [] },
+  },
+  sessionIds: { me: 's-me', ben: 's-ben', cat: 's-cat' },
+  savedAt: '2026-11-29T11:30:00Z',
+};
+
+describe('buildSessions', () => {
+  const sessions = buildSessions(draft, '2026-11-29T11:45:00Z');
+  it('makes one workout per person who did a set, in their own history, logged by the phone owner', () => {
+    expect(sessions.map((s) => [s.id, s.userId, s.loggedBy])).toEqual([
+      ['s-me', 'me', 'me'],
+      ['s-ben', 'ben', 'me'],
+    ]);
+  });
+  it('keeps only done sets and saves 0 lb as bodyweight', () => {
+    expect(sessions[0].sets).toEqual([
+      { exercise: 'Bench press', setIndex: 0, weightLb: 135, reps: 5, effort: null },
+      { exercise: 'Push-up', setIndex: 0, weightLb: null, reps: 20, effort: null },
+    ]);
+  });
+});
+
+describe('isUsableGroupDraft', () => {
+  const now = Date.parse('2026-11-29T12:00:00Z');
+  it('accepts a recent draft from this phone owner', () => {
+    expect(isUsableGroupDraft(draft, 'me', now)).toBe(true);
+  });
+  it('rejects someone else’s draft, an old one, or a broken one', () => {
+    expect(isUsableGroupDraft(draft, 'ben', now)).toBe(false);
+    expect(isUsableGroupDraft(draft, 'me', Date.parse(draft.savedAt) + GROUP_DRAFT_MAX_AGE_MS + 1)).toBe(false);
+    expect(isUsableGroupDraft({ ...draft, sessionIds: { me: 's-me' } }, 'me', now)).toBe(false);
+    expect(isUsableGroupDraft({ ...draft, current: 5 }, 'me', now)).toBe(false);
+  });
+});

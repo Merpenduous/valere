@@ -76,6 +76,8 @@ export type GroupMember = {
   plannedThisWeek: number;
   lastWorkoutAt: string | null;
   todayStatus: string;
+  /** You may log sets for them on a shared phone: family, or a crew mate who turned it on. */
+  canLogFor: boolean;
 };
 
 export type Group = {
@@ -84,6 +86,8 @@ export type Group = {
   name: string;
   inviteCode: string;
   members: GroupMember[];
+  /** Crew only: you let this crew's members log workouts for you. Always true in a family. */
+  letsMembersLogForMe: boolean;
 };
 
 export type FeedbackKind = 'bug' | 'idea' | 'other';
