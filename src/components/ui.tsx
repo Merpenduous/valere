@@ -173,7 +173,7 @@ export function ErrorText({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1, backgroundColor: colors.bg },
-  // Holds the Feedback pill; collapses to a sliver when the pill is hidden.
+  // Holds the feedback icon; collapses to a sliver when the pill is hidden.
   topBar: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: space.xl, paddingTop: space.sm },
   scroll: { padding: space.xl, paddingTop: space.lg, gap: space.lg, paddingBottom: space.xxl },
   footer: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xl, backgroundColor: colors.bg, gap: space.sm },
