@@ -6,8 +6,9 @@ import { Icon } from '@/components/icon';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { DAY_NAMES, mondayOf, todaysDay } from '@/lib/plan';
+import { alternativeFor, DAY_NAMES, mondayOf, replaceExercise, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
+import type { PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -24,6 +25,8 @@ export default function PlanScreen() {
     return { plan, sessions, profile };
   });
   const [rebuilding, setRebuilding] = useState(false);
+  const [swapping, setSwapping] = useState<string | null>(null);
+  const [swapNote, setSwapNote] = useState<{ dayId: string; text: string } | null>(null);
 
   if (loading && !data) return <Loading />;
   const plan = data?.plan;
@@ -55,6 +58,27 @@ export default function PlanScreen() {
       await reload();
     } finally {
       setRebuilding(false);
+    }
+  }
+
+  async function swap(day: PlanDay, index: number) {
+    const answers = data?.profile?.answers;
+    if (!plan || !answers) return;
+    const current = day.exercises[index];
+    const next = alternativeFor(current, day, answers);
+    if (!next) {
+      setSwapNote({ dayId: day.id, text: `No similar move to swap in for ${current.name} yet.` });
+      return;
+    }
+    setSwapping(`${day.id}:${index}`);
+    setSwapNote(null);
+    try {
+      await store.savePlan(replaceExercise(plan, day.id, index, next));
+      await reload();
+    } catch {
+      setSwapNote({ dayId: day.id, text: 'Could not swap that one. Try again.' });
+    } finally {
+      setSwapping(null);
     }
   }
 
@@ -115,8 +139,8 @@ export default function PlanScreen() {
               {done ? ' · DONE' : ''}
             </Text>
             <Text style={type.title}>{day.title}</Text>
-            {day.exercises.map((e) => (
-              <View key={e.name} style={styles.exRow}>
+            {day.exercises.map((e, i) => (
+              <View key={`${i}-${e.name}`} style={styles.exRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={[type.body, { fontWeight: '600' }]}>{e.name}</Text>
                   <Text style={type.small}>{e.startWeightLb === null ? 'Bodyweight' : `Start: ${e.startWeightLb} lb`}</Text>
@@ -125,8 +149,20 @@ export default function PlanScreen() {
                   {e.sets} × {e.reps}
                   {e.timed ? ' s' : ''}
                 </Text>
+                {data?.profile?.answers ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Swap ${e.name} for a similar exercise`}
+                    disabled={swapping !== null}
+                    onPress={() => swap(day, i)}
+                    hitSlop={8}
+                    style={({ pressed }) => [styles.swap, (pressed || swapping === `${day.id}:${i}`) && { opacity: 0.5 }]}>
+                    <Icon name="swap" color={colors.blue} size={18} />
+                  </Pressable>
+                ) : null}
               </View>
             ))}
+            {swapNote?.dayId === day.id ? <Text style={type.small}>{swapNote.text}</Text> : null}
             {isNext ? (
               <Button
                 label={done ? 'Do it again' : 'Start workout'}
@@ -172,6 +208,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: colors.blueSoft,
   },
+  swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft },
   dot: { width: 6, height: 6, borderRadius: 3 },
   exRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },
 });

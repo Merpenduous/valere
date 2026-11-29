@@ -1,6 +1,17 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { applySchedule, buildRulePlan, isValidPlan, mondayOf, nextWeight, SCHEDULES, scheduleFor, todaysDay } from '../plan';
+import {
+  alternativeFor,
+  applySchedule,
+  buildRulePlan,
+  isValidPlan,
+  mondayOf,
+  nextWeight,
+  replaceExercise,
+  SCHEDULES,
+  scheduleFor,
+  todaysDay,
+} from '../plan';
 import type { OnboardingAnswers } from '../types';
 
 const base: OnboardingAnswers = {
@@ -111,5 +122,52 @@ describe('applySchedule', () => {
     const plan = buildRulePlan(base);
     expect(applySchedule(plan, base)).toBe(plan);
     expect(applySchedule(plan, { ...base, daysPerWeek: 4, trainingDays: [0, 1, 2, 3] })).toBe(plan);
+  });
+});
+
+describe('alternativeFor', () => {
+  const plank = { name: 'Plank', sets: 3, reps: 30, timed: true, startWeightLb: null, cue: '' };
+  const day = { id: 'day-0', dayOfWeek: 0, title: 'A', exercises: [plank] };
+
+  it('suggests a similar move and keeps the set count', () => {
+    const next = alternativeFor(plank, day, { equipment: 'gym', limitations: [] });
+    expect(next?.name).toBe('Dead bug');
+    expect(next?.sets).toBe(3);
+    expect(next?.timed).toBeUndefined();
+  });
+
+  it('cycles back after the last option', () => {
+    const deadBug = alternativeFor(plank, day, { equipment: 'bodyweight', limitations: [] })!;
+    const back = alternativeFor(deadBug, { ...day, exercises: [deadBug] }, { equipment: 'bodyweight', limitations: [] });
+    expect(back?.name).toBe('Plank');
+  });
+
+  it('skips moves already in the session and moves that hit a listed limitation', () => {
+    const squat = { name: 'Box goblet squat', sets: 3, reps: 10, startWeightLb: 20, cue: '' };
+    const d = { ...day, exercises: [squat] };
+    const next = alternativeFor(squat, d, { equipment: 'gym', limitations: ['knees'] });
+    expect(next?.name).not.toMatch(/^(Goblet squat|Bodyweight squat)$/);
+    expect(next).not.toBeNull();
+  });
+
+  it('borrows from simpler equipment when the slot has only one option', () => {
+    const row = { name: 'One-arm dumbbell row', sets: 3, reps: 10, startWeightLb: 15, cue: '' };
+    const next = alternativeFor(row, { ...day, exercises: [row] }, { equipment: 'dumbbells', limitations: [] });
+    expect(next?.name).toBe('Towel row');
+  });
+
+  it('guesses the pattern for AI-named moves and returns null when it cannot', () => {
+    const ai = { name: 'Kettlebell front squat', sets: 3, reps: 8, startWeightLb: 25, cue: '' };
+    expect(alternativeFor(ai, { ...day, exercises: [ai] }, { equipment: 'gym', limitations: [] })?.name).toBe('Goblet squat');
+    const odd = { name: 'Sled push', sets: 3, reps: 8, startWeightLb: 50, cue: '' };
+    expect(alternativeFor(odd, { ...day, exercises: [odd] }, { equipment: 'gym', limitations: [] })).toBeNull();
+  });
+
+  it('replaces only the chosen exercise', () => {
+    const plan = buildRulePlan(base);
+    const swapped = replaceExercise(plan, plan.days[0].id, 0, plank);
+    expect(swapped.days[0].exercises[0]).toBe(plank);
+    expect(swapped.days[0].exercises.slice(1)).toEqual(plan.days[0].exercises.slice(1));
+    expect(swapped.days[1]).toBe(plan.days[1]);
   });
 });
