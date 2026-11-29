@@ -175,7 +175,7 @@ service cloud.firestore {
     match /feedback/{feedbackId} {
       allow read: if signedIn();
       allow create: if signedIn()
-        && request.resource.data.keys().hasOnly(['kind', 'title', 'body', 'authorId', 'authorName', 'platform', 'appVersion', 'status', 'up', 'down', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['kind', 'title', 'body', 'authorId', 'authorName', 'platform', 'appVersion', 'status', 'up', 'down', 'hasImage', 'createdAt'])
         && request.resource.data.authorId == request.auth.uid
         && request.resource.data.kind in ['bug', 'idea', 'other']
         && request.resource.data.title is string
@@ -184,8 +184,25 @@ service cloud.firestore {
         && request.resource.data.authorName is string && request.resource.data.authorName.size() <= 60
         && request.resource.data.status == 'open'
         && request.resource.data.up == 0 && request.resource.data.down == 0
+        && request.resource.data.get('hasImage', false) is bool
         && request.resource.data.createdAt == request.time;
       allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
+
+      // An optional screenshot or photo, saved in the same batch as the item.
+      match /attachments/{attachmentId} {
+        allow read: if signedIn();
+        allow create: if signedIn()
+          && attachmentId == 'image'
+          && request.resource.data.keys().hasOnly(['authorId', 'contentType', 'data', 'width', 'height'])
+          && request.resource.data.authorId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/feedback/$(feedbackId)).data.authorId == request.auth.uid
+          && getAfter(/databases/$(database)/documents/feedback/$(feedbackId)).data.hasImage == true
+          && request.resource.data.contentType == 'image/jpeg'
+          && request.resource.data.data is string
+          && request.resource.data.data.size() > 0 && request.resource.data.data.size() <= 900000
+          && request.resource.data.width is int && request.resource.data.height is int;
+        allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
+      }
 
       match /votes/{voterId} {
         allow read, delete: if isSelf(voterId);

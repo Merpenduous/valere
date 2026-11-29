@@ -181,4 +181,13 @@ export interface FeedbackItem {
   /** The signed-in person's vote on this item. */
   myVote: Vote;
   mine: boolean;
+  /** A screenshot or photo is stored at feedback/{id}/attachments/image. */
+  hasImage: boolean;
+}
+
+/** A JPEG attached to a feedback item, as base64 (no data: prefix). */
+export interface FeedbackImage {
+  base64: string;
+  width: number;
+  height: number;
 }

@@ -1,12 +1,13 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { Button, Card, Chip, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import type { FeedbackItem, FeedbackKind, Vote } from '@/lib/types';
+import type { FeedbackImage, FeedbackItem, FeedbackKind, Vote } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 const KIND_LABEL: Record<FeedbackKind, string> = { bug: 'Bug', idea: 'Idea', other: 'Other' };
@@ -113,6 +114,7 @@ export default function FeedbackBoard() {
             <Text style={[type.label, { color: KIND_COLOR[f.kind] }]}>{KIND_LABEL[f.kind].toUpperCase()}</Text>
             <Text style={type.heading}>{f.title}</Text>
             {f.body ? <Text style={type.body}>{f.body}</Text> : null}
+            {f.hasImage ? <FeedbackPicture id={f.id} /> : null}
             <Text style={type.small}>
               {f.mine ? 'You' : f.authorName}
               {f.createdAt ? ` · ${new Date(f.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}
@@ -126,6 +128,40 @@ export default function FeedbackBoard() {
         </Card>
       ))}
     </Screen>
+  );
+}
+
+/** Loads an item's screenshot only when its card is shown, so the list itself stays small. */
+function FeedbackPicture({ id }: { id: string }) {
+  const store = useStore();
+  const [image, setImage] = useState<FeedbackImage | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    store
+      .getFeedbackImage(id)
+      .then((img) => live && setImage(img))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [id, store]);
+
+  if (failed) return <Text style={type.small}>Could not load the picture.</Text>;
+  if (!image) return <Text style={type.small}>Loading picture…</Text>;
+  return (
+    <Pressable
+      accessibilityRole="imagebutton"
+      accessibilityLabel={open ? 'Attached picture. Tap to shrink' : 'Attached picture. Tap to enlarge'}
+      onPress={() => setOpen((o) => !o)}>
+      <Image
+        source={{ uri: `data:image/jpeg;base64,${image.base64}` }}
+        contentFit="contain"
+        style={[styles.picture, { aspectRatio: image.width / Math.max(1, image.height), maxHeight: open ? 640 : 180 }]}
+      />
+    </Pressable>
   );
 }
 
@@ -145,6 +181,7 @@ function VoteButton({ dir, active, label, onPress }: { dir: 'up' | 'down'; activ
 }
 
 const styles = StyleSheet.create({
+  picture: { width: '100%', borderRadius: radius.md, backgroundColor: colors.bg },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, alignItems: 'center' },
   item: { flexDirection: 'row', gap: space.md, alignItems: 'flex-start' },
   votes: { alignItems: 'center', gap: 4, width: 44 },
