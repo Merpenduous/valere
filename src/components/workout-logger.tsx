@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
@@ -6,6 +6,7 @@ import { Button, Card, Chip, ErrorText, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { lastSetsFor, suggestWeight } from '@/lib/progress';
 import type { Effort, LoggedSet, PlanDay, WorkoutSession } from '@/lib/types';
+import { clearDraft, loadDraft, saveDraft } from '@/lib/workout-draft';
 
 type Row = { weightLb: number | null; reps: number; done: boolean };
 type ExState = { rows: Row[]; effort: Effort | null };
@@ -37,8 +38,16 @@ type Props = {
 };
 
 export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, onCancel }: Props) {
-  const startedAt = useRef(new Date().toISOString()).current;
-  const sessionId = useRef(newSessionId()).current;
+  // An unfinished workout for this day, saved when the person backed out earlier.
+  const [boot] = useState(() => {
+    const draft = loadDraft(userId, loggedBy, day.id, day.exercises.map((e) => e.name));
+    return {
+      draft,
+      startedAt: draft?.startedAt ?? new Date().toISOString(),
+      sessionId: draft?.sessionId ?? newSessionId(),
+    };
+  });
+  const { draft, startedAt, sessionId } = boot;
 
   const initial = useMemo<ExState[]>(
     () =>
@@ -51,12 +60,51 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
       }),
     [day, history],
   );
-  const [state, setState] = useState<ExState[]>(initial);
-  const [index, setIndex] = useState(0);
+  const [state, setState] = useState<ExState[]>(draft?.state ?? initial);
+  const [index, setIndex] = useState(draft?.index ?? 0);
   const [restLeft, setRestLeft] = useState(0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [elapsed, setElapsed] = useState(0);
+  const [elapsed, setElapsed] = useState(draft?.elapsedSeconds ?? 0);
+
+  // Keep the workout on the device as it goes, so leaving the screen (the
+  // back button, the progress tab) pauses it instead of losing it.
+  const finished = useRef(false);
+  const touched = useRef(draft !== null);
+  const latest = useRef({ state, index, elapsed });
+  const persist = useCallback(() => {
+    if (finished.current || !touched.current) return;
+    const cur = latest.current;
+    saveDraft(userId, loggedBy, {
+      v: 1,
+      planDayId: day.id,
+      exercises: day.exercises.map((e) => e.name),
+      sessionId,
+      startedAt,
+      elapsedSeconds: cur.elapsed,
+      index: cur.index,
+      state: cur.state,
+      savedAt: new Date().toISOString(),
+    });
+  }, [userId, loggedBy, day, sessionId, startedAt]);
+  useEffect(() => {
+    latest.current.elapsed = elapsed;
+  }, [elapsed]);
+  useEffect(() => {
+    const changed = latest.current.state !== state || latest.current.index !== index;
+    latest.current = { ...latest.current, state, index };
+    if (!changed) return;
+    touched.current = true;
+    persist();
+  }, [state, index, persist]);
+  useEffect(() => {
+    // Save the timer now and then, and once more on the way out.
+    const t = setInterval(persist, 15000);
+    return () => {
+      clearInterval(t);
+      persist();
+    };
+  }, [persist]);
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -109,6 +157,7 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
     setSaving(true);
     setError(null);
     try {
+      finished.current = true;
       await onSave({
         id: sessionId,
         userId,
@@ -119,10 +168,19 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
         finishedAt: new Date().toISOString(),
         sets,
       });
+      clearDraft(userId, loggedBy);
     } catch (e) {
+      finished.current = false;
+      persist();
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
       setSaving(false);
     }
+  }
+
+  function discard() {
+    finished.current = true;
+    clearDraft(userId, loggedBy);
+    onCancel();
   }
 
   const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
@@ -154,8 +212,9 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
             Exercise {index + 1} of {day.exercises.length}
           </Text>
         </View>
-        <Button label="Quit" variant="ghost" onPress={onCancel} style={{ minHeight: 44 }} />
+        <Button label="Pause" variant="ghost" onPress={onCancel} style={{ minHeight: 44 }} />
       </View>
+      {draft ? <Tip>Picked up where you left off.</Tip> : null}
 
       <View style={{ flexDirection: 'row', gap: 6 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
         {day.exercises.map((e, i) => (
@@ -251,6 +310,8 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
         </View>
         <Text style={type.small}>Val uses this to choose next time’s weight.</Text>
       </Card>
+
+      {doneCount > 0 || draft ? <Button label="Discard this workout" variant="ghost" onPress={discard} /> : null}
     </Screen>
   );
 }
