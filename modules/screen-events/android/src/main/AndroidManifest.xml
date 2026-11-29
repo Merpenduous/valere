@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+  xmlns:tools="http://schemas.android.com/tools">
+  <!-- Usage Access, granted by the person in Settings. Valere reads only when the
+       screen turned on or off and when the phone was unlocked, to suggest a sleep
+       window. It never reads which apps were used. -->
+  <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+</manifest>

@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { HealthSharing } from '@/components/health-sharing';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
@@ -97,6 +98,8 @@ export default function BiometricsScreen() {
           setOpen(metric.key);
         }}
       />
+
+      <HealthSharing store={store} />
 
       <Button label="Done" variant="ghost" onPress={() => router.back()} />
     </Screen>

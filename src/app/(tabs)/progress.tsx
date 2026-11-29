@@ -17,6 +17,8 @@ import {
   weeklyCardioMinutes,
 } from '@/lib/cardio';
 import { computeStats, weeklyTopWeight } from '@/lib/progress';
+import { formatDuration, sleepSummary, type SleepEntry } from '@/lib/sleep';
+import { listSleep } from '@/lib/sleep-store';
 import { useFocusData } from '@/lib/use-async';
 
 const MILESTONES = [1, 5, 12, 25, 50, 100];
@@ -24,8 +26,13 @@ const MILESTONES = [1, 5, 12, 25, 50, 100];
 export default function ProgressScreen() {
   const store = useStore();
   const { data, loading } = useFocusData(async () => {
-    const [sessions, plan] = await Promise.all([store.listSessions(), store.getPlan()]);
-    return { sessions, plan };
+    const [sessions, plan, sleep] = await Promise.all([
+      store.listSessions(),
+      store.getPlan(),
+      // Sleep is extra; a failure here shouldn't hide your workouts.
+      listSleep(store).catch(() => [] as SleepEntry[]),
+    ]);
+    return { sessions, plan, sleep };
   });
 
   const sessions = data?.sessions ?? [];
@@ -56,6 +63,7 @@ export default function ProgressScreen() {
           accessibilityHint="Bring your workout history from another app into Valere."
           onPress={() => router.push('/data')}
         />
+        <HealthCard sleep={data?.sleep ?? []} />
       </Screen>
     );
   }
@@ -198,6 +206,8 @@ export default function ProgressScreen() {
         )}
       </Card>
 
+      <HealthCard sleep={data?.sleep ?? []} />
+
       <Card>
         <Text style={type.heading}>Workout history</Text>
         <Text style={type.small}>Tap a workout to fix a typo or delete it.</Text>
@@ -246,6 +256,42 @@ export default function ProgressScreen() {
         onPress={() => router.push('/data')}
       />
     </Screen>
+  );
+}
+
+/** Sleep and body measurements. Each row opens its own screen. */
+function HealthCard({ sleep }: { sleep: SleepEntry[] }) {
+  const summary = sleepSummary(sleep);
+  return (
+    <Card>
+      <Text style={type.heading}>Health</Text>
+      <Pressable
+        onPress={() => router.push('/sleep')}
+        accessibilityRole="button"
+        accessibilityLabel="Sleep"
+        style={({ pressed }) => [styles.prRow, pressed && { opacity: 0.6 }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={[type.body, { fontWeight: '600' }]}>Sleep</Text>
+          <Text style={type.small}>
+            {summary
+              ? `${formatDuration(summary.avgMinutes)} a night, last ${summary.nights} night${summary.nights === 1 ? '' : 's'}`
+              : 'See how much you sleep. Android can suggest it from when you put your phone down.'}
+          </Text>
+        </View>
+        <Text style={[type.small, { color: colors.blue, fontWeight: '700', alignSelf: 'center' }]}>Open</Text>
+      </Pressable>
+      <Pressable
+        onPress={() => router.push('/biometrics')}
+        accessibilityRole="button"
+        accessibilityLabel="Body measurements"
+        style={({ pressed }) => [styles.prRow, pressed && { opacity: 0.6 }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={[type.body, { fontWeight: '600' }]}>Body</Text>
+          <Text style={type.small}>Weight, resting heart rate, blood pressure and more.</Text>
+        </View>
+        <Text style={[type.small, { color: colors.blue, fontWeight: '700', alignSelf: 'center' }]}>Open</Text>
+      </Pressable>
+    </Card>
   );
 }
 
