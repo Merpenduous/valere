@@ -42,8 +42,9 @@
         "ascAppId": "6840499344"
       },
       "android": {
+        "serviceAccountKeyPath": "./play-service-account.json",
         "track": "internal",
-        "releaseStatus": "draft"
+        "releaseStatus": "completed"
       }
     }
   }
