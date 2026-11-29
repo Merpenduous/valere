@@ -1,0 +1,737 @@
+// Import and export of workout history.
+//
+// Export: a Valere backup (JSON, everything, restores exactly) and a
+// spreadsheet (CSV, one row per set or cardio stretch).
+// Import: a Valere backup or CSV, a Strong CSV export, a Hevy CSV export, or
+// any spreadsheet with date, exercise, weight and reps columns.
+//
+// Everything here is pure, so it is tested without a phone.
+import { cleanEntry } from './cardio';
+import type { CardioEntry, CardioMachine, Effort, LoggedSet, Profile, WeeklyPlan, WorkoutSession } from './types';
+
+// ---------- CSV ----------
+
+/** Splits CSV text into rows. Handles quotes, doubled quotes, newlines in quotes, and , ; or tab. */
+export function parseCsv(text: string): string[][] {
+  const src = text.replace(/^﻿/, '');
+  const firstLine = src.slice(0, src.search(/\r?\n/) === -1 ? src.length : src.search(/\r?\n/));
+  const delim = pickDelimiter(firstLine);
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cell = '';
+  let quoted = false;
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i];
+    if (quoted) {
+      if (c === '"') {
+        if (src[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += c;
+    } else if (c === '"' && cell === '') {
+      quoted = true;
+    } else if (c === delim) {
+      row.push(cell);
+      cell = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && src[i + 1] === '\n') i++;
+      row.push(cell);
+      rows.push(row);
+      row = [];
+      cell = '';
+    } else cell += c;
+  }
+  if (cell !== '' || row.length) {
+    row.push(cell);
+    rows.push(row);
+  }
+  return rows.filter((r) => r.some((x) => x.trim() !== ''));
+}
+
+function pickDelimiter(line: string): string {
+  const count = (d: string) => line.split(d).length - 1;
+  const options = [',', ';', '\t'];
+  return options.reduce((best, d) => (count(d) > count(best) ? d : best), ',');
+}
+
+function csvCell(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return '';
+  const s = String(v);
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+export function toCsv(rows: (string | number | null | undefined)[][]): string {
+  return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
+}
+
+// ---------- Export ----------
+
+export const BACKUP_KIND = 'valere-backup';
+
+export type Backup = {
+  kind: typeof BACKUP_KIND;
+  version: 1;
+  exportedAt: string;
+  profile: Profile | null;
+  plan: WeeklyPlan | null;
+  sessions: WorkoutSession[];
+};
+
+export function buildBackup(
+  data: { profile: Profile | null; plan: WeeklyPlan | null; sessions: WorkoutSession[] },
+  now = new Date(),
+): Backup {
+  return {
+    kind: BACKUP_KIND,
+    version: 1,
+    exportedAt: now.toISOString(),
+    profile: data.profile,
+    plan: data.plan,
+    sessions: [...data.sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt)),
+  };
+}
+
+export const CSV_HEADER = [
+  'Date',
+  'Workout',
+  'Type',
+  'Exercise',
+  'Set',
+  'Weight (lb)',
+  'Reps',
+  'Effort',
+  'Minutes',
+  'Distance',
+  'Distance unit',
+  'Incline (%)',
+  'Speed (mph)',
+  'Level',
+  'Avg heart rate',
+  'Max heart rate',
+  'Calories',
+  'Floors',
+  'Stroke rate',
+  'Cadence (rpm)',
+] as const;
+
+const MACHINE_LABEL: Record<CardioMachine, string> = {
+  treadmill: 'Treadmill',
+  bike: 'Bike',
+  elliptical: 'Elliptical',
+  rower: 'Rower',
+  stairs: 'Stairs',
+  outdoor: 'Outdoor',
+  other: 'Other cardio',
+};
+
+/** One row per set and per cardio stretch, oldest first. Opens in any spreadsheet and imports back. */
+export function sessionsToCsv(sessions: WorkoutSession[]): string {
+  const rows: (string | number | null | undefined)[][] = [[...CSV_HEADER]];
+  const sorted = [...sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  for (const s of sorted) {
+    const date = localStamp(s.startedAt);
+    for (const set of s.sets) {
+      rows.push([date, s.title, 'Strength', set.exercise, set.setIndex + 1, set.weightLb, set.reps, set.effort ?? '']);
+    }
+    for (const c of s.cardio ?? []) {
+      rows.push([
+        date,
+        s.title,
+        'Cardio',
+        MACHINE_LABEL[c.machine],
+        '',
+        '',
+        '',
+        '',
+        round(c.durationSec / 60, 2),
+        c.distance,
+        c.distance != null ? (c.machine === 'rower' ? 'm' : 'mi') : '',
+        c.inclinePct,
+        c.speedMph,
+        c.level,
+        c.avgHeartRate,
+        c.maxHeartRate,
+        c.calories,
+        c.floors,
+        c.strokeRate,
+        c.cadenceRpm,
+      ]);
+    }
+  }
+  return toCsv(rows);
+}
+
+/** "2026-11-29 07:30" in the phone's time zone, which spreadsheets read as a date. */
+function localStamp(iso: string): string {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+export function exportFileName(ext: 'json' | 'csv', now = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `valere-${ext === 'json' ? 'backup' : 'workouts'}-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.${ext}`;
+}
+
+// ---------- Import ----------
+
+export type ImportFormat = 'valere-backup' | 'valere-csv' | 'strong' | 'hevy' | 'spreadsheet';
+
+export const FORMAT_LABEL: Record<ImportFormat, string> = {
+  'valere-backup': 'Valere backup',
+  'valere-csv': 'Valere spreadsheet',
+  strong: 'Strong export',
+  hevy: 'Hevy export',
+  spreadsheet: 'Spreadsheet',
+};
+
+export type WeightUnit = 'lb' | 'kg';
+
+export type ImportResult = {
+  format: ImportFormat;
+  sessions: WorkoutSession[];
+  /** Only a Valere backup carries a plan. */
+  plan: WeeklyPlan | null;
+  /** Rows that couldn't be read (no date, no exercise...). */
+  skippedRows: number;
+  /** Warm-up sets left out so they don't skew records and weight suggestions. */
+  skippedWarmups: number;
+  /** True when the file says whether weights are in lb or kg, so the unit choice doesn't matter. */
+  unitKnown: boolean;
+};
+
+export class ImportError extends Error {}
+
+const KG_TO_LB = 2.20462;
+const KM_TO_MI = 0.621371;
+
+function round(n: number, places = 1): number {
+  const f = 10 ** places;
+  return Math.round(n * f) / f;
+}
+
+function num(v: string | undefined): number | null {
+  if (v === undefined) return null;
+  const t = v.trim().replace(/\s/g, '');
+  if (!t) return null;
+  // "62,5" in European exports.
+  const n = Number(/^-?\d+,\d+$/.test(t) ? t.replace(',', '.') : t.replace(/,/g, ''));
+  return Number.isFinite(n) ? n : null;
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
+/**
+ * Reads the dates these apps write, as local time: "2026-11-29 07:30:00",
+ * ISO with a zone, "29 Nov 2026, 07:30" (Hevy), "Nov 29, 2026 7:30 AM",
+ * "11/29/2026" (US order unless the first number is over 12).
+ */
+export function parseDate(raw: string | undefined): Date | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}T.*(Z|[+-]\d{2}:?\d{2})$/.test(s)) {
+    const d = new Date(s);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+  const time = (rest: string) => {
+    const m = rest.match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([ap]\.?m\.?)?/i);
+    if (!m) return [0, 0, 0] as const;
+    let h = Number(m[1]);
+    const ap = m[4]?.toLowerCase().replace(/\./g, '');
+    if (ap === 'pm' && h < 12) h += 12;
+    if (ap === 'am' && h === 12) h = 0;
+    return [h, Number(m[2]), Number(m[3] ?? 0)] as const;
+  };
+  const build = (y: number, mo: number, d: number, rest: string) => {
+    if (y < 100) y += 2000;
+    if (mo < 0 || mo > 11 || d < 1 || d > 31 || y < 1970 || y > 2200) return null;
+    const [h, mi, se] = time(rest);
+    const out = new Date(y, mo, d, h, mi, se);
+    return Number.isNaN(out.getTime()) ? null : out;
+  };
+  let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(.*)$/);
+  if (m) return build(Number(m[1]), Number(m[2]) - 1, Number(m[3]), m[4]);
+  m = s.match(/^(\d{1,2})\s+([A-Za-z]{3,})\.?\s+(\d{4}),?(.*)$/);
+  if (m) return build(Number(m[3]), MONTHS.indexOf(m[2].slice(0, 3).toLowerCase()), Number(m[1]), m[4]);
+  m = s.match(/^([A-Za-z]{3,})\.?\s+(\d{1,2}),?\s+(\d{4}),?(.*)$/);
+  if (m) return build(Number(m[3]), MONTHS.indexOf(m[1].slice(0, 3).toLowerCase()), Number(m[2]), m[4]);
+  m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})(.*)$/);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    // US order by default; day first when the first number can't be a month.
+    const [mo, d] = a > 12 ? [b, a] : [a, b];
+    return build(Number(m[3]), mo - 1, d, m[4]);
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** Strong and Hevy write durations like "1h 5m", "45m", "00:45:00" or seconds. */
+function durationSec(raw: string | undefined): number | null {
+  if (!raw) return null;
+  const s = raw.trim();
+  if (!s) return null;
+  const hms = s.match(/^(\d+):(\d{1,2})(?::(\d{1,2}))?$/);
+  if (hms) {
+    return hms[3] !== undefined
+      ? Number(hms[1]) * 3600 + Number(hms[2]) * 60 + Number(hms[3])
+      : Number(hms[1]) * 60 + Number(hms[2]);
+  }
+  const parts = [...s.matchAll(/(\d+(?:\.\d+)?)\s*(h|m|s)/gi)];
+  if (parts.length) {
+    return Math.round(
+      parts.reduce((t, p) => t + Number(p[1]) * (p[2].toLowerCase() === 'h' ? 3600 : p[2].toLowerCase() === 'm' ? 60 : 1), 0),
+    );
+  }
+  return num(s);
+}
+
+function effortFromRpe(rpe: number | null): Effort | null {
+  if (rpe === null || rpe <= 0) return null;
+  if (rpe >= 9) return 'hard';
+  if (rpe <= 6) return 'easy';
+  return 'right';
+}
+
+function effortFrom(raw: string | undefined): Effort | null {
+  const t = raw?.trim().toLowerCase();
+  if (!t) return null;
+  if (t === 'easy' || t === 'right' || t === 'hard') return t;
+  if (t.startsWith('just')) return 'right';
+  return effortFromRpe(num(t));
+}
+
+const CARDIO_WORDS: [RegExp, CardioMachine][] = [
+  [/treadmill/i, 'treadmill'],
+  [/elliptical|cross ?trainer/i, 'elliptical'],
+  [/rowing|rower|\berg\b|concept ?2|^row$/i, 'rower'],
+  [/stair|stepper|step ?mill|climb/i, 'stairs'],
+  [/bike|cycl|spin|peloton/i, 'bike'],
+  [/\brun|jog|walk|hike|sprint/i, 'outdoor'],
+  [/cardio|aerobic|swim|skierg|jump rope/i, 'other'],
+];
+
+function machineFor(name: string): CardioMachine | null {
+  for (const [re, m] of CARDIO_WORDS) if (re.test(name)) return m;
+  return null;
+}
+
+function machineFromLabel(label: string): CardioMachine {
+  const hit = (Object.entries(MACHINE_LABEL) as [CardioMachine, string][]).find(
+    ([, l]) => l.toLowerCase() === label.trim().toLowerCase(),
+  );
+  return hit?.[0] ?? machineFor(label) ?? 'other';
+}
+
+/** A short, stable id from the workout's start and title, so importing the same file twice adds nothing new. */
+export function importId(startedAt: string, title: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  const s = `${startedAt}|${title.trim().toLowerCase()}`;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ c, 2246822519);
+  }
+  return `imp-${(h1 >>> 0).toString(36)}${(h2 >>> 0).toString(36)}`;
+}
+
+type Header = { names: string[]; find: (...keys: (string | RegExp)[]) => number };
+
+function header(row: string[]): Header {
+  const names = row.map((h) => h.trim().toLowerCase().replace(/\s+/g, ' '));
+  return {
+    names,
+    find: (...keys) => {
+      for (const k of keys) {
+        const i = names.findIndex((n) => (typeof k === 'string' ? n === k : k.test(n)));
+        if (i !== -1) return i;
+      }
+      return -1;
+    },
+  };
+}
+
+export function detectFormat(text: string): ImportFormat {
+  const t = text.replace(/^﻿/, '').trimStart();
+  if (t.startsWith('{')) return 'valere-backup';
+  const first = parseCsv(t.split(/\r?\n/)[0] ?? '')[0] ?? [];
+  const h = header(first);
+  if (h.find('exercise_title') !== -1 && h.find('start_time') !== -1) return 'hevy';
+  if (h.find('exercise name') !== -1 && h.find('set order') !== -1) return 'strong';
+  if (h.find('weight (lb)') !== -1 && h.find('type') !== -1 && h.find('workout') !== -1) return 'valere-csv';
+  return 'spreadsheet';
+}
+
+/** Collects rows into workouts. Rows with the same start and title are one workout. */
+class Builder {
+  private byKey = new Map<string, WorkoutSession>();
+  skippedRows = 0;
+  skippedWarmups = 0;
+
+  constructor(private userId: string) {}
+
+  private session(start: Date, title: string, end: Date | null): WorkoutSession {
+    const startedAt = start.toISOString();
+    const name = title.trim() || 'Imported workout';
+    const key = `${startedAt}|${name.toLowerCase()}`;
+    let s = this.byKey.get(key);
+    if (!s) {
+      s = {
+        id: importId(startedAt, name),
+        userId: this.userId,
+        loggedBy: this.userId,
+        planDayId: null,
+        title: name.slice(0, 80),
+        startedAt,
+        finishedAt: (end && end > start ? end : start).toISOString(),
+        sets: [],
+        cardio: [],
+      };
+      this.byKey.set(key, s);
+    }
+    return s;
+  }
+
+  addSet(start: Date, title: string, end: Date | null, exercise: string, set: Omit<LoggedSet, 'exercise' | 'setIndex'>) {
+    const s = this.session(start, title, end);
+    const name = exercise.trim().slice(0, 80);
+    const setIndex = s.sets.filter((x) => x.exercise === name).length;
+    s.sets.push({ exercise: name, setIndex, ...set });
+  }
+
+  addCardio(start: Date, title: string, end: Date | null, entry: CardioEntry) {
+    this.session(start, title, end).cardio!.push(cleanEntry(entry));
+  }
+
+  done(): WorkoutSession[] {
+    return [...this.byKey.values()]
+      .filter((s) => s.sets.length || s.cardio?.length)
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+  }
+}
+
+function toLb(w: number | null, unit: WeightUnit): number | null {
+  if (w === null || w <= 0) return null;
+  return unit === 'kg' ? Math.round(w * KG_TO_LB * 2) / 2 : round(w, 2);
+}
+
+/** Miles, or meters on a rower. */
+function cardioDistance(machine: CardioMachine, value: number | null, unit: 'mi' | 'km' | 'm'): number | null {
+  if (value === null || value <= 0) return null;
+  const miles = unit === 'mi' ? value : unit === 'km' ? value * KM_TO_MI : value / 1609.344;
+  if (machine === 'rower') return Math.round(unit === 'm' ? value : unit === 'km' ? value * 1000 : value * 1609.344);
+  return round(miles, 2);
+}
+
+/** Strong: "Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds",... */
+function readStrong(rows: string[][], unit: WeightUnit, userId: string, b = new Builder(userId)) {
+  const h = header(rows[0]);
+  const col = {
+    date: h.find('date'),
+    title: h.find('workout name'),
+    duration: h.find('duration', 'workout duration'),
+    exercise: h.find('exercise name'),
+    order: h.find('set order'),
+    weight: h.find('weight', /^weight/),
+    unit: h.find('weight unit'),
+    reps: h.find('reps'),
+    distance: h.find('distance', /^distance/),
+    distUnit: h.find('distance unit'),
+    seconds: h.find('seconds'),
+    rpe: h.find('rpe'),
+  };
+  // Newer Strong exports say the unit per row; older ones use the app's setting.
+  const unitKnown = col.unit !== -1 || /kg|lb/.test(h.names[col.weight] ?? '');
+  const headerUnit: WeightUnit | null = /kg/.test(h.names[col.weight] ?? '') ? 'kg' : /lb/.test(h.names[col.weight] ?? '') ? 'lb' : null;
+  for (const r of rows.slice(1)) {
+    const start = parseDate(r[col.date]);
+    const exercise = r[col.exercise]?.trim();
+    if (!start || !exercise) {
+      b.skippedRows++;
+      continue;
+    }
+    const order = r[col.order]?.trim().toLowerCase() ?? '';
+    // Strong writes "Rest Timer" and "Note" rows; W is a warm-up set.
+    if (order === 'rest timer' || order === 'note') continue;
+    if (order === 'w') {
+      b.skippedWarmups++;
+      continue;
+    }
+    const dur = durationSec(r[col.duration]);
+    const end = dur ? new Date(start.getTime() + dur * 1000) : null;
+    const title = r[col.title] ?? '';
+    const rowUnit: WeightUnit = (r[col.unit]?.trim().toLowerCase() as WeightUnit) || headerUnit || unit;
+    const reps = num(r[col.reps]);
+    const secs = num(r[col.seconds]);
+    const dist = num(r[col.distance]);
+    const machine = machineFor(exercise);
+    if (machine && !reps && (secs || dist)) {
+      const du = (r[col.distUnit]?.trim().toLowerCase() || (unit === 'kg' ? 'km' : 'mi')) as 'mi' | 'km' | 'm';
+      b.addCardio(start, title, end, {
+        machine,
+        durationSec: Math.round(secs ?? 0),
+        distance: cardioDistance(machine, dist, du === 'm' || du === 'km' ? du : 'mi'),
+      });
+      continue;
+    }
+    const repCount = reps ?? secs;
+    if (!repCount || repCount <= 0) {
+      b.skippedRows++;
+      continue;
+    }
+    b.addSet(start, title, end, exercise, {
+      weightLb: toLb(num(r[col.weight]), rowUnit === 'kg' ? 'kg' : 'lb'),
+      reps: Math.round(repCount),
+      effort: effortFromRpe(num(r[col.rpe])),
+    });
+  }
+  return { b, unitKnown };
+}
+
+/** Hevy: "title","start_time","end_time",...,"exercise_title",...,"set_type","weight_lbs|weight_kg","reps","distance_*","duration_seconds","rpe" */
+function readHevy(rows: string[][], unit: WeightUnit, userId: string) {
+  const b = new Builder(userId);
+  const h = header(rows[0]);
+  const weightCol = h.find('weight_lbs', 'weight_kg', 'weight');
+  const weightUnit: WeightUnit | null = h.names[weightCol] === 'weight_kg' ? 'kg' : h.names[weightCol] === 'weight_lbs' ? 'lb' : null;
+  const distCol = h.find('distance_miles', 'distance_km', 'distance_meters', 'distance');
+  const distName = h.names[distCol] ?? '';
+  const distUnit: 'mi' | 'km' | 'm' = distName.endsWith('km') ? 'km' : distName.endsWith('meters') ? 'm' : distName.endsWith('miles') ? 'mi' : unit === 'kg' ? 'km' : 'mi';
+  const col = {
+    title: h.find('title'),
+    start: h.find('start_time'),
+    end: h.find('end_time'),
+    exercise: h.find('exercise_title'),
+    type: h.find('set_type'),
+    reps: h.find('reps'),
+    seconds: h.find('duration_seconds'),
+    rpe: h.find('rpe'),
+  };
+  for (const r of rows.slice(1)) {
+    const start = parseDate(r[col.start]);
+    const exercise = r[col.exercise]?.trim();
+    if (!start || !exercise) {
+      b.skippedRows++;
+      continue;
+    }
+    if (r[col.type]?.trim().toLowerCase() === 'warmup') {
+      b.skippedWarmups++;
+      continue;
+    }
+    const end = parseDate(r[col.end]);
+    const title = r[col.title] ?? '';
+    const reps = num(r[col.reps]);
+    const secs = num(r[col.seconds]);
+    const dist = num(r[distCol]);
+    const machine = machineFor(exercise);
+    if (machine && !reps && (secs || dist)) {
+      b.addCardio(start, title, end, {
+        machine,
+        durationSec: Math.round(secs ?? 0),
+        distance: cardioDistance(machine, dist, distUnit),
+      });
+      continue;
+    }
+    const repCount = reps ?? secs;
+    if (!repCount || repCount <= 0) {
+      b.skippedRows++;
+      continue;
+    }
+    b.addSet(start, title, end, exercise, {
+      weightLb: toLb(num(r[weightCol]), weightUnit ?? unit),
+      reps: Math.round(repCount),
+      effort: effortFromRpe(num(r[col.rpe])),
+    });
+  }
+  return { b, unitKnown: weightUnit !== null };
+}
+
+/** Valere's own CSV, and any spreadsheet with a date, an exercise, and reps or minutes. */
+function readSpreadsheet(rows: string[][], unit: WeightUnit, userId: string) {
+  const b = new Builder(userId);
+  const h = header(rows[0]);
+  const col = {
+    date: h.find('date', 'start_time', 'start', 'day', /date|time/),
+    title: h.find('workout', 'workout name', 'title', 'session', 'routine', /workout/),
+    type: h.find('type'),
+    exercise: h.find('exercise', 'exercise name', 'exercise_title', 'movement', 'lift', 'name', /exercise/),
+    weight: h.find('weight (lb)', 'weight (lbs)', 'weight (kg)', 'weight', 'load', 'lbs', 'lb', 'kg', /weight/),
+    reps: h.find('reps', 'rep', 'repetitions', /reps/),
+    sets: h.find('sets'),
+    effort: h.find('effort', 'rpe'),
+    minutes: h.find('minutes', 'duration (min)', 'time (min)', /minutes/),
+    duration: h.find('duration', 'time', 'seconds'),
+    distance: h.find('distance', /^distance/),
+    distUnit: h.find('distance unit'),
+    incline: h.find('incline (%)', 'incline'),
+    speed: h.find('speed (mph)', 'speed'),
+    level: h.find('level', 'resistance'),
+    avgHr: h.find('avg heart rate', 'heart rate', 'avg hr', 'hr'),
+    maxHr: h.find('max heart rate', 'max hr'),
+    calories: h.find('calories', 'cal', 'kcal'),
+    floors: h.find('floors'),
+    stroke: h.find('stroke rate', 'spm'),
+    cadence: h.find('cadence (rpm)', 'cadence', 'rpm'),
+  };
+  if (col.date === -1 || col.exercise === -1) {
+    throw new ImportError(
+      'Val couldn’t find a date and an exercise column in that file. The first row should name the columns, like Date, Exercise, Weight, Reps.',
+    );
+  }
+  const weightName = h.names[col.weight] ?? '';
+  const headerUnit: WeightUnit | null = /kg/.test(weightName) ? 'kg' : /lb/.test(weightName) ? 'lb' : null;
+  const distName = h.names[col.distance] ?? '';
+  for (const r of rows.slice(1)) {
+    const start = parseDate(r[col.date]);
+    const exercise = r[col.exercise]?.trim();
+    if (!start || !exercise) {
+      b.skippedRows++;
+      continue;
+    }
+    const title = (col.title !== -1 ? r[col.title] : '') || 'Imported workout';
+    const reps = num(r[col.reps]);
+    const minutes = num(r[col.minutes]);
+    const secs = minutes !== null ? minutes * 60 : durationSec(r[col.duration]);
+    const isCardio =
+      r[col.type]?.trim().toLowerCase() === 'cardio' || (!reps && (secs || num(r[col.distance])) && machineFor(exercise) !== null);
+    if (isCardio) {
+      const machine = r[col.type]?.trim().toLowerCase() === 'cardio' ? machineFromLabel(exercise) : machineFor(exercise)!;
+      const du = (r[col.distUnit]?.trim().toLowerCase() ||
+        (/km/.test(distName) ? 'km' : /\bm\b|meters/.test(distName) ? 'm' : machine === 'rower' && col.distUnit !== -1 ? 'm' : unit === 'kg' ? 'km' : 'mi')) as string;
+      const int = (i: number) => {
+        const v = num(r[i]);
+        return v === null ? null : Math.round(v);
+      };
+      b.addCardio(start, title, null, {
+        machine,
+        durationSec: Math.round(secs ?? 0),
+        distance: cardioDistance(machine, num(r[col.distance]), du === 'km' || du === 'm' ? du : 'mi'),
+        inclinePct: num(r[col.incline]),
+        speedMph: num(r[col.speed]),
+        level: num(r[col.level]),
+        avgHeartRate: int(col.avgHr),
+        maxHeartRate: int(col.maxHr),
+        calories: int(col.calories),
+        floors: int(col.floors),
+        strokeRate: int(col.stroke),
+        cadenceRpm: int(col.cadence),
+      });
+      continue;
+    }
+    if (!reps || reps <= 0) {
+      b.skippedRows++;
+      continue;
+    }
+    // "3 sets of 10" on one row becomes three sets.
+    const count = Math.min(20, Math.max(1, Math.round(num(r[col.sets]) ?? 1)));
+    for (let i = 0; i < count; i++) {
+      b.addSet(start, title, null, exercise, {
+        weightLb: toLb(num(r[col.weight]), headerUnit ?? unit),
+        reps: Math.round(reps),
+        effort: effortFrom(r[col.effort]),
+      });
+    }
+  }
+  return { b, unitKnown: headerUnit !== null };
+}
+
+function readBackup(text: string, userId: string): ImportResult {
+  let data: Partial<Backup>;
+  try {
+    data = JSON.parse(text.replace(/^﻿/, ''));
+  } catch {
+    throw new ImportError('That file isn’t a Valere backup Val can read.');
+  }
+  if (data.kind !== BACKUP_KIND || !Array.isArray(data.sessions)) {
+    throw new ImportError('That file isn’t a Valere backup. Export one from Valere, or pick a CSV file.');
+  }
+  let skipped = 0;
+  const sessions: WorkoutSession[] = [];
+  for (const s of data.sessions) {
+    if (!s || typeof s.startedAt !== 'string' || Number.isNaN(new Date(s.startedAt).getTime()) || !Array.isArray(s.sets)) {
+      skipped++;
+      continue;
+    }
+    sessions.push({
+      id: typeof s.id === 'string' && /^[\w-]{1,64}$/.test(s.id) ? s.id : importId(s.startedAt, s.title ?? ''),
+      userId,
+      // Restored workouts are yours now, whoever logged them first.
+      loggedBy: userId,
+      planDayId: s.planDayId ?? null,
+      title: String(s.title ?? 'Workout').slice(0, 80),
+      startedAt: s.startedAt,
+      finishedAt: s.finishedAt ?? s.startedAt,
+      sets: s.sets
+        .filter((x) => x && typeof x.exercise === 'string' && typeof x.reps === 'number')
+        .map((x) => ({
+          exercise: x.exercise,
+          setIndex: Number(x.setIndex) || 0,
+          weightLb: typeof x.weightLb === 'number' ? x.weightLb : null,
+          reps: x.reps,
+          effort: x.effort ?? null,
+        })),
+      cardio: (s.cardio ?? []).filter((c) => c && typeof c.durationSec === 'number').map(cleanEntry),
+    });
+  }
+  const plan = data.plan && Array.isArray(data.plan.days) ? data.plan : null;
+  return { format: 'valere-backup', sessions, plan, skippedRows: skipped, skippedWarmups: 0, unitKnown: true };
+}
+
+/** Reads any supported file into workouts for this person. Throws ImportError with a plain message. */
+export function parseImport(text: string, opts: { userId: string; unit: WeightUnit }): ImportResult {
+  if (!text.trim()) throw new ImportError('That file is empty.');
+  const format = detectFormat(text);
+  if (format === 'valere-backup') return readBackup(text, opts.userId);
+  const rows = parseCsv(text);
+  if (rows.length < 2) throw new ImportError('That file has no workouts in it. The first row should name the columns.');
+  const { b, unitKnown } =
+    format === 'strong'
+      ? readStrong(rows, opts.unit, opts.userId)
+      : format === 'hevy'
+        ? readHevy(rows, opts.unit, opts.userId)
+        : readSpreadsheet(rows, opts.unit, opts.userId);
+  const sessions = b.done();
+  if (!sessions.length) {
+    throw new ImportError('Val read that file but found no sets or cardio with a date. Check it has Date, Exercise and Reps columns.');
+  }
+  return {
+    format,
+    sessions,
+    plan: null,
+    skippedRows: b.skippedRows,
+    skippedWarmups: b.skippedWarmups,
+    unitKnown: format === 'valere-csv' || unitKnown,
+  };
+}
+
+export type ImportSummary = {
+  workouts: number;
+  sets: number;
+  cardio: number;
+  /** Already in your history (same workout imported before). */
+  duplicates: number;
+  first: string | null;
+  last: string | null;
+};
+
+/** What a confirmed import would add, leaving out workouts already in the history. */
+export function newSessions(result: ImportResult, existing: WorkoutSession[]): { fresh: WorkoutSession[]; summary: ImportSummary } {
+  const ids = new Set(existing.map((s) => s.id));
+  const keys = new Set(existing.map((s) => `${s.startedAt}|${s.title.trim().toLowerCase()}`));
+  const fresh = result.sessions.filter((s) => !ids.has(s.id) && !keys.has(`${s.startedAt}|${s.title.trim().toLowerCase()}`));
+  return {
+    fresh,
+    summary: {
+      workouts: fresh.length,
+      sets: fresh.reduce((t, s) => t + s.sets.length, 0),
+      cardio: fresh.reduce((t, s) => t + (s.cardio?.length ?? 0), 0),
+      duplicates: result.sessions.length - fresh.length,
+      first: fresh[0]?.startedAt ?? null,
+      last: fresh[fresh.length - 1]?.startedAt ?? null,
+    },
+  };
+}

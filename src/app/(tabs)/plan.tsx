@@ -217,6 +217,12 @@ export default function PlanScreen() {
         accessibilityHint="Add a treadmill, bike, rower or other cardio session."
         onPress={() => router.push('/cardio')}
       />
+      <Button
+        label="Import or export workouts"
+        variant="outline"
+        accessibilityHint="Bring in history from Strong, Hevy or a spreadsheet, or save a copy of yours."
+        onPress={() => router.push('/data')}
+      />
     </Screen>
   );
 }
