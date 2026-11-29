@@ -49,7 +49,7 @@ src/lib/            plan builder, progress maths, auth, storage
 firestore.rules     who can see what (per-group sharing)
 functions/src       Cloud Functions: groups, invites and the Claude-powered plan builder
 functions/test      sharing-rule tests
-design/bicep_icon.py  renders every app icon/splash asset (marble bicep)
+design/tile_icon.py   builds every app icon/splash asset from design/src (marble Spartan-helmet tile)
 ```
 
 Setup for Firebase, Apple, Google and Claude: [SETUP.md](SETUP.md).
