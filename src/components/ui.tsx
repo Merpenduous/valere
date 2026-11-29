@@ -13,6 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { FeedbackButton } from '@/components/feedback-button';
 import { colors, radius, space, type } from '@/constants/theme';
 
 export function Screen({ children, footer, scroll = true }: { children: ReactNode; footer?: ReactNode; scroll?: boolean }) {
@@ -20,6 +21,9 @@ export function Screen({ children, footer, scroll = true }: { children: ReactNod
   // keyboard. Pad the screen ourselves so focused fields and the footer stay visible.
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
+      <View style={styles.topBar}>
+        <FeedbackButton />
+      </View>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
         {scroll ? (
           <ScrollView
@@ -169,6 +173,8 @@ export function ErrorText({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1, backgroundColor: colors.bg },
+  // Holds the Feedback pill; collapses to a sliver when the pill is hidden.
+  topBar: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: space.xl, paddingTop: space.sm },
   scroll: { padding: space.xl, paddingTop: space.lg, gap: space.lg, paddingBottom: space.xxl },
   footer: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xl, backgroundColor: colors.bg, gap: space.sm },
   button: {
