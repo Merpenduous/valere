@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { Button, Card, Chip, ErrorText, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
-import { lastSetsFor, suggestWeight } from '@/lib/progress';
+import { type CoachProfile, progressionFor, suggestLoad } from '@/lib/coach';
+import { lastSetsFor } from '@/lib/progress';
 import type { Effort, LoggedSet, PlanDay, WorkoutSession } from '@/lib/types';
 import { clearDraft, loadDraft, saveDraft } from '@/lib/workout-draft';
 
@@ -32,6 +34,10 @@ export function newSessionId(): string {
 type Props = {
   day: PlanDay;
   history: WorkoutSession[];
+  /** Age, experience and sore spots of the person training, for weight suggestions. */
+  coach?: CoachProfile | null;
+  /** First name when logging for someone else, so the age hint can name them. */
+  forName?: string;
   userId: string;
   loggedBy: string;
   /** Shown above the workout, e.g. "Logging for Sam". */
@@ -40,7 +46,7 @@ type Props = {
   onCancel(): void;
 };
 
-export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, onCancel }: Props) {
+export function WorkoutLogger({ day, history, coach = null, forName, userId, loggedBy, banner, onSave, onCancel }: Props) {
   // An unfinished workout for this day, saved when the person backed out earlier.
   const [boot] = useState(() => {
     const draft = loadDraft(userId, loggedBy, day.id, day.exercises.map((e) => e.name));
@@ -55,13 +61,13 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
   const initial = useMemo<ExState[]>(
     () =>
       day.exercises.map((e) => {
-        const { weightLb } = suggestWeight(history, e.name, e.startWeightLb);
+        const { weightLb, reps } = suggestLoad(history, e.name, e, coach);
         return {
           effort: null,
-          rows: Array.from({ length: e.sets }, () => ({ weightLb, reps: e.reps, done: false })),
+          rows: Array.from({ length: e.sets }, () => ({ weightLb, reps, done: false })),
         };
       }),
-    [day, history],
+    [day, history, coach],
   );
   const [state, setState] = useState<ExState[]>(draft?.state ?? initial);
   const [index, setIndex] = useState(draft?.index ?? 0);
@@ -119,7 +125,7 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
 
   const ex = day.exercises[index];
   const cur = state[index];
-  const suggestion = suggestWeight(history, ex.name, ex.startWeightLb);
+  const suggestion = suggestLoad(history, ex.name, ex, coach);
   const last = lastSetsFor(history, ex.name);
   const doneCount = state.reduce((n, s) => n + s.rows.filter((r) => r.done).length, 0);
 
@@ -188,7 +194,9 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
 
   const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
   const ss = String(elapsed % 60).padStart(2, '0');
-  const step = ex.startWeightLb !== null && ex.startWeightLb < 15 ? 2.5 : 5;
+  const base = suggestion.weightLb ?? ex.startWeightLb;
+  const step = base === null ? 5 : Math.min(5, progressionFor(coach, ex.name, base).step);
+  const needsAge = !coach?.birthYear;
 
   return (
     <Screen
@@ -231,7 +239,16 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
           <Text style={{ fontWeight: '700' }}>Cue: </Text>
           {ex.cue}
         </Text>
-        <Tip>{suggestion.reason}</Tip>
+        <Tip>
+          {suggestion.reason} {suggestion.plan}
+        </Tip>
+        {needsAge && index === 0 ? (
+          forName ? (
+            <Text style={type.small}>Ask {forName} to add their age in Valere so Val can pace their weights.</Text>
+          ) : (
+            <Button label="Add your age so Val can pace your weights" variant="ghost" onPress={() => router.push('/about-you')} />
+          )
+        ) : null}
 
         <View style={styles.headerRow}>
           <Text style={[styles.colSet, type.label]}>SET</Text>

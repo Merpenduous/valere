@@ -8,6 +8,7 @@ import { Avatar, Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip 
 import { newSessionId, Stepper } from '@/components/workout-logger';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import { type CoachProfile, type Suggestion, suggestLoad } from '@/lib/coach';
 import { emptyForm, formFromPlan, lastCardioOn } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
 import {
@@ -24,12 +25,13 @@ import {
   newGroupDraft,
   partnerCandidates,
   saveGroupDraft,
+  setEffort,
   startingRows,
   toggleOn,
 } from '@/lib/group-log';
 import { lastSetsFor } from '@/lib/progress';
 import { todaysDay } from '@/lib/plan';
-import type { PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
+import type { Effort, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 const STEP_LB = 5;
@@ -44,6 +46,7 @@ export default function GroupLogScreen() {
   const store = useStore();
   const [draft, setDraft] = useState<GroupLogDraft | null>(() => loadGroupDraft(store.userId));
   const [histories, setHistories] = useState<Record<string, WorkoutSession[]>>({});
+  const [profiles, setProfiles] = useState<Record<string, CoachProfile | null>>({});
   const { data, error } = useFocusData(async () => {
     const [groups, plan] = await Promise.all([store.listGroups(), store.getPlan().catch(() => null)]);
     return { groups, plan };
@@ -58,6 +61,10 @@ export default function GroupLogScreen() {
     const ids = peopleKey.split(',');
     Promise.all(ids.map((id) => store.listSessions(id).catch(() => [] as WorkoutSession[]))).then((lists) => {
       if (live) setHistories(Object.fromEntries(ids.map((id, i) => [id, lists[i]])));
+    });
+    // Age and experience, for each person's suggested weights. Only family share these.
+    Promise.all(ids.map((id) => store.getCoachProfile(id).catch(() => null))).then((list) => {
+      if (live) setProfiles(Object.fromEntries(ids.map((id, i) => [id, list[i]])));
     });
     return () => {
       live = false;
@@ -89,10 +96,22 @@ export default function GroupLogScreen() {
         planDay={planDay}
         onStart={async (people) => {
           // Load everyone's history first, so each person's rows start at their own weights.
-          const lists = await Promise.all(people.map((p) => store.listSessions(p.userId).catch(() => [] as WorkoutSession[])));
+          const [lists, coaches] = await Promise.all([
+            Promise.all(people.map((p) => store.listSessions(p.userId).catch(() => [] as WorkoutSession[]))),
+            Promise.all(people.map((p) => store.getCoachProfile(p.userId).catch(() => null))),
+          ]);
           const loaded = Object.fromEntries(people.map((p, i) => [p.userId, lists[i]]));
+          const coached = Object.fromEntries(people.map((p, i) => [p.userId, coaches[i]]));
           setHistories(loaded);
-          const next = newGroupDraft({ loggedBy: store.userId, people, plan: planExercises, histories: loaded, newId: newSessionId });
+          setProfiles(coached);
+          const next = newGroupDraft({
+            loggedBy: store.userId,
+            people,
+            plan: planExercises,
+            histories: loaded,
+            profiles: coached,
+            newId: newSessionId,
+          });
           const plannedCardio = planDay?.cardio?.[0];
           setDraft(
             plannedCardio
@@ -109,6 +128,7 @@ export default function GroupLogScreen() {
       draft={draft}
       setDraft={setDraft}
       histories={histories}
+      profiles={profiles}
       planExercises={planExercises}
       me={store.userId}
       onSave={async (sessions) => {
@@ -232,6 +252,7 @@ function GroupLogger({
   draft,
   setDraft,
   histories,
+  profiles,
   planExercises,
   me,
   onSave,
@@ -241,6 +262,7 @@ function GroupLogger({
   draft: GroupLogDraft;
   setDraft(update: (d: GroupLogDraft | null) => GroupLogDraft | null): void;
   histories: Record<string, WorkoutSession[]>;
+  profiles: Record<string, CoachProfile | null>;
   planExercises: PlanExercise[];
   me: string;
   /** Returns the people whose workouts didn't save. */
@@ -252,6 +274,15 @@ function GroupLogger({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const exercise = draft.exercises[draft.current];
+  const planEx = exercise ? planExercises.find((p) => p.name.toLowerCase() === exercise.toLowerCase()) : undefined;
+  function suggestFor(userId: string): Suggestion {
+    return suggestLoad(
+      histories[userId] ?? [],
+      exercise,
+      planEx ?? null,
+      profiles[userId] ?? null,
+    );
+  }
 
   function patch(fn: (d: GroupLogDraft) => GroupLogDraft) {
     setDraft((d) => (d ? fn(d) : d));
@@ -274,7 +305,7 @@ function GroupLogger({
       onCardio: false,
       entries: {
         ...d.entries,
-        [name]: Object.fromEntries(d.people.map((p) => [p.userId, startingRows(histories[p.userId] ?? [], name, plan)])),
+        [name]: Object.fromEntries(d.people.map((p) => [p.userId, startingRows(histories[p.userId] ?? [], name, plan, profiles[p.userId] ?? null)])),
       },
     }));
   }
@@ -484,6 +515,9 @@ function GroupLogger({
                 isMe={p.userId === me}
                 rows={draft.entries[exercise]?.[p.userId] ?? []}
                 last={lastSetsFor(histories[p.userId] ?? [], exercise)}
+                suggestion={suggestFor(p.userId)}
+                effort={draft.efforts?.[exercise]?.[p.userId] ?? null}
+                onEffort={(e) => patch((d) => setEffort(d, exercise, p.userId, e))}
                 total={totals[p.userId] ?? 0}
                 onChange={(fn) => updateRows(p.userId, fn)}
               />
@@ -541,6 +575,9 @@ function PersonCard({
   isMe,
   rows,
   last,
+  suggestion,
+  effort,
+  onEffort,
   total,
   onChange,
 }: {
@@ -549,6 +586,9 @@ function PersonCard({
   isMe: boolean;
   rows: GroupRow[];
   last: WorkoutSession['sets'];
+  suggestion: Suggestion;
+  effort: Effort | null;
+  onEffort(e: Effort): void;
   total: number;
   onChange(fn: (rows: GroupRow[]) => GroupRow[]): void;
 }) {
@@ -565,6 +605,9 @@ function PersonCard({
           </Text>
         </View>
       </View>
+      <Tip>
+        {suggestion.reason} {suggestion.plan}
+      </Tip>
       <View style={styles.row}>
         <Text style={[styles.colSet, type.label]}>SET</Text>
         <Text style={[styles.colNum, type.label]}>LB</Text>
@@ -624,9 +667,27 @@ function PersonCard({
           })
         }
       />
+      <Text style={type.small}>How did {isMe ? 'your' : `${first}’s`} last set feel?</Text>
+      <View style={{ flexDirection: 'row', gap: space.sm }}>
+        {EFFORTS.map((e) => (
+          <Chip
+            key={e.id}
+            label={e.label}
+            selected={effort === e.id}
+            onPress={() => onEffort(e.id)}
+            style={{ flex: 1, alignItems: 'center', paddingHorizontal: 4 }}
+          />
+        ))}
+      </View>
     </Card>
   );
 }
+
+const EFFORTS: { id: Effort; label: string }[] = [
+  { id: 'easy', label: 'Easy' },
+  { id: 'right', label: 'Just right' },
+  { id: 'hard', label: 'Hard' },
+];
 
 const styles = StyleSheet.create({
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.sm },

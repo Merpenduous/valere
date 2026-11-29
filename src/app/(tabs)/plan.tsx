@@ -204,6 +204,12 @@ export default function PlanScreen() {
         accessibilityHint="Point your camera at equipment so Val can plan around it."
         onPress={() => router.push('/equipment')}
       />
+      <Button
+        label="Your age and experience"
+        variant="outline"
+        accessibilityHint="Val uses these to pick your weights and how fast to add more."
+        onPress={() => router.push('/about-you')}
+      />
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
       <Button
         label="Log cardio"

@@ -14,8 +14,12 @@ export default function LogForMember() {
   const store = useStore();
   const first = (name ?? 'them').split(' ')[0];
   const { data, error } = useFocusData(async () => {
-    const [plan, history] = await Promise.all([store.getPlan(userId), store.listSessions(userId)]);
-    return { plan, history };
+    const [plan, history, coach] = await Promise.all([
+      store.getPlan(userId),
+      store.listSessions(userId),
+      store.getCoachProfile(userId).catch(() => null),
+    ]);
+    return { plan, history, coach };
   });
 
   if (error) {
@@ -46,6 +50,8 @@ export default function LogForMember() {
     <WorkoutLogger
       day={day}
       history={data.history}
+      coach={data.coach}
+      forName={first}
       userId={userId}
       loggedBy={store.userId}
       banner={
