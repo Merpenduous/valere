@@ -1,6 +1,6 @@
 # Setting up Valere's sign-in, database and AI coach
 
-This follows the same Firebase, Apple and Google setup as Life Ring. The steps below are only what Valere needs. The public config values (Firebase web config, Google client IDs, bundle ID) are already in `eas.json` for cloud builds. For local builds, copy them into `.env` (see `.env.example`). None of them are secrets; the only secret is the Claude API key, which lives in Firebase Secret Manager.
+This follows the same Firebase, Apple and Google setup as Life Ring. The steps below are only what Valere needs. The public config values (Firebase web config, Google client IDs, bundle ID) are already in `eas.json` for cloud builds. For local builds, copy them into `.env` (see `.env.example`). None of them are secrets, and there is no Claude API key either: the Claude API is reached through Workload Identity Federation (step 4).
 
 | Thing | Value |
 | --- | --- |
@@ -17,7 +17,6 @@ This follows the same Firebase, Apple and Google setup as Life Ring. The steps b
    npm install -g firebase-tools   # or use npx firebase
    firebase login
    cd functions && npm install && cd ..
-   firebase functions:secrets:set ANTHROPIC_API_KEY   # paste the Claude API key when asked
    firebase deploy --only firestore,functions
    ```
 
@@ -38,9 +37,18 @@ In Google Cloud Console for the Firebase project, under **APIs & Services → Cr
 | iOS client (created when you registered the iOS app) | `EXPO_PUBLIC_GOOGLE_IOS_CLIENT_ID`, and its reversed form (`com.googleusercontent.apps.…`) in `GOOGLE_IOS_URL_SCHEME` |
 | Android | Add the SHA-1 of the signing key to the Firebase Android app (`npx eas-cli@latest credentials` shows it, and Play Console → App signing shows the Play key). Nothing goes in `.env`. |
 
-## 4. The AI coach (Claude)
+## 4. The AI coach (Claude), with no API key
 
-The `generatePlan` function uses Claude Opus 5.5 (`claude-opus-5-5`) at low effort with structured output, so plans always come back in the shape the app expects. It also turns on the API's automatic fallback, so if a request is declined, a fallback model writes the plan in the same call. To use another model, set `VALERE_PLAN_MODEL` in `functions/.env`. If the function fails for any reason, the app uses its built-in starter plan, so onboarding never gets stuck.
+The `generatePlan` function signs in to the Claude API with Workload Identity Federation: Google vouches for the function's service account, and Claude trusts that instead of a stored key.
+
+1. In Google Cloud (project `valere-b5411`), **IAM & Admin → Service Accounts → Create**: `valere-functions`, no roles. Note its email (`valere-functions@valere-b5411.iam.gserviceaccount.com`) and its 21-digit **Unique ID**.
+2. In the Claude Console, **Workload identity → Connect workload**:
+   - Issuer: **Google Cloud** (`https://accounts.google.com`).
+   - Federation rule: GCP service account email and unique ID from step 1, project ID `valere-b5411`. Audience is `https://api.anthropic.com`.
+   - Target: a Claude service account for Valere (create one, e.g. `valere-functions`) in the workspace that should be billed.
+3. Copy the rule ID (`fdrl_…`), organization ID, Claude service account ID (`svac_…`) and workspace ID (`wrkspc_…`) into `functions/.env`, then deploy: `firebase deploy --only functions`.
+
+The function uses Claude Opus 5.5 (`claude-opus-5-5`) at low effort with structured output, so plans always come back in the shape the app expects. It also turns on the API's automatic fallback, so if a request is declined, a fallback model writes the plan in the same call. To use another model, change `VALERE_PLAN_MODEL` in `functions/.env`. Until the IDs are filled in, or if the function fails for any reason, the app uses its built-in starter plan, so onboarding never gets stuck.
 
 ## 5. Build and run
 

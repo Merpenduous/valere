@@ -51,3 +51,6 @@ GoogleService-Info.plist
 google-services.json
 .firebase/
 *-debug.log
+
+# Cloud Functions config (no secrets)
+!functions/.env

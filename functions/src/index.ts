@@ -2,13 +2,15 @@
 // the database rules can trust users/{uid}.groupIds and familyIds.
 //
 // Deploy:  firebase deploy --only functions
-// Secret:  firebase functions:secrets:set ANTHROPIC_API_KEY
+// Claude:  no API key. generatePlan runs as the valere-functions service account
+//          and signs in to the Claude API with Workload Identity Federation
+//          (see SETUP.md). Its IDs go in functions/.env.
 
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
+import { oidcFederationProvider } from '@anthropic-ai/sdk/lib/credentials/oidc-federation';
 import { initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
-import { defineSecret, defineString } from 'firebase-functions/params';
 import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { randomBytes } from 'node:crypto';
@@ -19,8 +21,11 @@ import { buildPrompt, SYSTEM_PROMPT } from './prompt.js';
 initializeApp();
 const db = getFirestore();
 
-const anthropicKey = defineSecret('ANTHROPIC_API_KEY');
-const planModel = defineString('VALERE_PLAN_MODEL', { default: 'claude-opus-5-5' });
+const PLAN_MODEL = process.env.VALERE_PLAN_MODEL || 'claude-opus-5-5';
+// The Google service account generatePlan runs as. The Claude Console federation
+// rule matches this account's email and unique ID.
+const FUNCTIONS_SERVICE_ACCOUNT = process.env.VALERE_FUNCTIONS_SA || 'valere-functions@valere-b5411.iam.gserviceaccount.com';
+const ANTHROPIC_AUDIENCE = 'https://api.anthropic.com';
 
 type Kind = 'crew' | 'family';
 
@@ -150,41 +155,82 @@ const PlanSchema = z.object({
   ),
 });
 
-export const generatePlan = onCall({ secrets: [anthropicKey], timeoutSeconds: 120, memory: '512MiB' }, async (req) => {
-  uidOf(req);
-  const answers = req.data?.answers;
-  if (!answers || typeof answers !== 'object') throw new HttpsError('invalid-argument', 'answers is required.');
+/**
+ * A fresh Google-signed ID token for this function's service account, from the
+ * metadata server. Google tokens carry a jti, so each exchange needs a new one.
+ */
+async function googleIdentityToken(): Promise<string> {
+  const url =
+    'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity' +
+    `?audience=${encodeURIComponent(ANTHROPIC_AUDIENCE)}&format=full`;
+  const res = await fetch(url, { headers: { 'Metadata-Flavor': 'Google' } });
+  if (!res.ok) throw new Error(`Metadata server returned ${res.status}`);
+  return res.text();
+}
 
-  const client = new Anthropic({ apiKey: anthropicKey.value() });
-  try {
-    const response = await client.beta.messages.parse({
-      model: planModel.value(),
-      max_tokens: 16000,
-      // If the model declines, the API retries on a fallback model in the same call.
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
-      output_config: { effort: 'low', format: betaZodOutputFormat(PlanSchema) },
-      system: SYSTEM_PROMPT,
-      messages: [{ role: 'user', content: buildPrompt(answers) }],
-    });
-    if (response.stop_reason === 'refusal' || !response.parsed_output) {
-      // The app falls back to its built-in starter plan.
-      throw new HttpsError('unavailable', 'No plan produced.');
-    }
-    const plan = response.parsed_output;
-    return {
-      plan: {
-        weekStart: typeof req.data?.weekStart === 'string' ? req.data.weekStart : null,
-        source: 'ai',
-        rationale: plan.rationale,
-        days: plan.days
-          .filter((d) => d.dayOfWeek >= 0 && d.dayOfWeek <= 6)
-          .map((d) => ({ id: `day-${d.dayOfWeek}`, ...d })),
-      },
-    };
-  } catch (err) {
-    if (err instanceof HttpsError) throw err;
-    if (err instanceof Anthropic.RateLimitError) throw new HttpsError('resource-exhausted', 'Busy, try again shortly.');
-    throw new HttpsError('internal', 'Plan service error.');
+let claude: Anthropic | null = null;
+
+/** Claude API client signed in with Workload Identity Federation, made once per instance. */
+function claudeClient(): Anthropic {
+  if (claude) return claude;
+  const federationRuleId = process.env.ANTHROPIC_FEDERATION_RULE_ID;
+  const organizationId = process.env.ANTHROPIC_ORGANIZATION_ID;
+  if (!federationRuleId || !organizationId) {
+    throw new HttpsError('unavailable', 'The AI coach is not connected yet.');
   }
-});
+  claude = new Anthropic({
+    // The SDK caches the Claude token and exchanges a new Google token before it expires.
+    credentials: oidcFederationProvider({
+      identityTokenProvider: googleIdentityToken,
+      federationRuleId,
+      organizationId,
+      serviceAccountId: process.env.ANTHROPIC_SERVICE_ACCOUNT_ID || undefined,
+      workspaceId: process.env.ANTHROPIC_WORKSPACE_ID || undefined,
+      baseURL: 'https://api.anthropic.com',
+      fetch,
+    }),
+  });
+  return claude;
+}
+
+export const generatePlan = onCall(
+  { serviceAccount: FUNCTIONS_SERVICE_ACCOUNT, timeoutSeconds: 120, memory: '512MiB' },
+  async (req) => {
+    uidOf(req);
+    const answers = req.data?.answers;
+    if (!answers || typeof answers !== 'object') throw new HttpsError('invalid-argument', 'answers is required.');
+
+    const client = claudeClient();
+    try {
+      const response = await client.beta.messages.parse({
+        model: PLAN_MODEL,
+        max_tokens: 16000,
+        // If the model declines, the API retries on a fallback model in the same call.
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        output_config: { effort: 'low', format: betaZodOutputFormat(PlanSchema) },
+        system: SYSTEM_PROMPT,
+        messages: [{ role: 'user', content: buildPrompt(answers) }],
+      });
+      if (response.stop_reason === 'refusal' || !response.parsed_output) {
+        // The app falls back to its built-in starter plan.
+        throw new HttpsError('unavailable', 'No plan produced.');
+      }
+      const plan = response.parsed_output;
+      return {
+        plan: {
+          weekStart: typeof req.data?.weekStart === 'string' ? req.data.weekStart : null,
+          source: 'ai',
+          rationale: plan.rationale,
+          days: plan.days
+            .filter((d) => d.dayOfWeek >= 0 && d.dayOfWeek <= 6)
+            .map((d) => ({ id: `day-${d.dayOfWeek}`, ...d })),
+        },
+      };
+    } catch (err) {
+      if (err instanceof HttpsError) throw err;
+      if (err instanceof Anthropic.RateLimitError) throw new HttpsError('resource-exhausted', 'Busy, try again shortly.');
+      throw new HttpsError('internal', 'Plan service error.');
+    }
+  },
+);
