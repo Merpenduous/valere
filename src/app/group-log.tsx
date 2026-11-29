@@ -2,11 +2,13 @@ import { router } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { CardioFields } from '@/components/cardio-fields';
 import { Icon } from '@/components/icon';
 import { Avatar, Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { newSessionId, Stepper } from '@/components/workout-logger';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import { emptyForm, lastCardioOn } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
 import {
   buildSessions,
@@ -16,6 +18,7 @@ import {
   type GroupLogDraft,
   type GroupPerson,
   type GroupRow,
+  hasCardio,
   loadGroupDraft,
   partnerCandidates,
   saveGroupDraft,
@@ -236,7 +239,7 @@ function GroupLogger({
     const existing = draft.exercises.findIndex((e) => e.toLowerCase() === name.toLowerCase());
     setPicking(false);
     if (existing >= 0) {
-      patch((d) => ({ ...d, current: existing }));
+      patch((d) => ({ ...d, current: existing, onCardio: false }));
       return;
     }
     const plan = planExercises.find((p) => p.name.toLowerCase() === name.toLowerCase());
@@ -244,11 +247,26 @@ function GroupLogger({
       ...d,
       exercises: [...d.exercises, name],
       current: d.exercises.length,
+      onCardio: false,
       entries: {
         ...d.entries,
         [name]: Object.fromEntries(d.people.map((p) => [p.userId, startingRows(histories[p.userId] ?? [], name, plan)])),
       },
     }));
+  }
+
+  function openCardio() {
+    setPicking(false);
+    patch((d) => ({
+      ...d,
+      onCardio: true,
+      cardio: d.cardio ?? Object.fromEntries(d.people.map((p) => [p.userId, emptyForm()])),
+    }));
+  }
+
+  function removeCardio() {
+    patch((d) => ({ ...d, cardio: undefined, onCardio: false }));
+    if (!draft.exercises.length) setPicking(true);
   }
 
   function removeExercise() {
@@ -270,13 +288,19 @@ function GroupLogger({
   }
 
   const totals = useMemo(() => Object.fromEntries(draft.people.map((p) => [p.userId, doneSets(draft, p.userId)])), [draft]);
-  const anyDone = Object.values(totals).some((n) => n > 0);
+  const anyDone = draft.people.some((p) => (totals[p.userId] ?? 0) > 0 || hasCardio(draft, p.userId));
+  const showCardio = !picking && Boolean(draft.onCardio && draft.cardio);
   const nothingDoneHere = exercise ? draft.people.every((p) => !(draft.entries[exercise]?.[p.userId] ?? []).some((r) => r.done)) : true;
 
   async function finish() {
-    const sessions = buildSessions(draft, new Date().toISOString());
+    const { sessions, errors } = buildSessions(draft, new Date().toISOString());
+    if (errors.length) {
+      patch((d) => ({ ...d, onCardio: true }));
+      setError(errors.join('\n'));
+      return;
+    }
     if (!sessions.length) {
-      setError('Tick off at least one set before finishing.');
+      setError('Tick off at least one set or add some cardio before finishing.');
       return;
     }
     setSaving(true);
@@ -340,23 +364,68 @@ function GroupLogger({
         <Button label="Pause" variant="ghost" onPress={() => router.back()} style={{ minHeight: 40 }} />
       </View>
 
-      {draft.exercises.length ? (
+      {draft.exercises.length || draft.cardio ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
           {draft.exercises.map((e, i) => (
-            <Chip key={e} label={e} selected={!picking && i === draft.current} onPress={() => { setPicking(false); patch((d) => ({ ...d, current: i })); }} />
+            <Chip
+              key={e}
+              label={e}
+              selected={!picking && !showCardio && i === draft.current}
+              onPress={() => {
+                setPicking(false);
+                patch((d) => ({ ...d, current: i, onCardio: false }));
+              }}
+            />
           ))}
+          {draft.cardio ? <Chip label="Cardio" selected={showCardio} onPress={openCardio} /> : null}
         </ScrollView>
       ) : null}
 
-      {picking || !exercise ? (
+      {showCardio ? (
+        <>
+          <View style={styles.top}>
+            <Text style={[type.display, { fontSize: 24, flex: 1 }]} accessibilityRole="header">
+              Cardio
+            </Text>
+            {draft.people.every((p) => !hasCardio(draft, p.userId)) ? (
+              <Button label="Remove" variant="ghost" onPress={removeCardio} style={{ minHeight: 40 }} />
+            ) : null}
+          </View>
+          <Text style={type.small}>Fill in a time for everyone who did cardio. Leave it blank for anyone who skipped it.</Text>
+          {draft.people.map((p, i) => {
+            const form = draft.cardio?.[p.userId] ?? emptyForm();
+            return (
+              <View key={p.userId} style={{ gap: space.sm }}>
+                <View style={styles.person}>
+                  <Avatar name={p.name} index={i} size={32} />
+                  <Text style={[type.heading, { flex: 1 }]}>{p.name}</Text>
+                </View>
+                <CardioFields
+                  form={form}
+                  last={lastCardioOn(histories[p.userId] ?? [], form.machine)}
+                  onChange={(next) => patch((d) => ({ ...d, cardio: { ...(d.cardio ?? {}), [p.userId]: next } }))}
+                />
+              </View>
+            );
+          })}
+        </>
+      ) : picking || !exercise ? (
         <ExercisePicker
+          onCardio={draft.cardio ? undefined : openCardio}
           suggestions={exerciseSuggestions(
             planExercises.map((p) => p.name),
             draft.people.map((p) => histories[p.userId] ?? []),
             draft.exercises,
           )}
           onPick={addExercise}
-          onCancel={draft.exercises.length ? () => setPicking(false) : undefined}
+          onCancel={
+            draft.exercises.length || draft.cardio
+              ? () => {
+                  setPicking(false);
+                  if (!draft.exercises.length) patch((d) => ({ ...d, onCardio: true }));
+                }
+              : undefined
+          }
         />
       ) : (
         <>
@@ -386,12 +455,24 @@ function GroupLogger({
   );
 }
 
-function ExercisePicker({ suggestions, onPick, onCancel }: { suggestions: string[]; onPick(name: string): void; onCancel?: () => void }) {
+function ExercisePicker({
+  suggestions,
+  onPick,
+  onCancel,
+  onCardio,
+}: {
+  suggestions: string[];
+  onPick(name: string): void;
+  onCancel?: () => void;
+  /** Offered until cardio is added. */
+  onCardio?: () => void;
+}) {
   const [name, setName] = useState('');
   return (
     <Card>
       <Text style={type.heading}>Pick an exercise</Text>
       <View style={styles.wrap}>
+        {onCardio ? <Chip label="Cardio (treadmill, bike…)" selected={false} onPress={onCardio} /> : null}
         {suggestions.map((s) => (
           <Chip key={s} label={s} selected={false} onPress={() => onPick(s)} />
         ))}

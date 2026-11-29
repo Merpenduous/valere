@@ -1,3 +1,5 @@
+import { describe, expect, it } from '@jest/globals';
+
 import { mergeEquipment, toSaved } from '../equipment';
 import { alternativeFor, buildRulePlan } from '../plan';
 import type { OnboardingAnswers, ScannedEquipment } from '../types';

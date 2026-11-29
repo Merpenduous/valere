@@ -4,8 +4,9 @@
 // phone's owner. Kept on the device as it goes, like a solo workout draft.
 import './local-storage';
 
+import { type CardioForm, cardioTitle, fromForm } from './cardio';
 import { suggestWeight } from './progress';
-import type { Group, LoggedSet, PlanExercise, WorkoutSession } from './types';
+import type { CardioEntry, Group, LoggedSet, PlanExercise, WorkoutSession } from './types';
 
 /** weightLb 0 means bodyweight. */
 export type GroupRow = { weightLb: number; reps: number; done: boolean };
@@ -22,6 +23,10 @@ export type GroupLogDraft = {
   current: number;
   /** entries[exercise][userId] = that person's sets for it. */
   entries: Record<string, Record<string, GroupRow[]>>;
+  /** Cardio, one machine per person. Absent until someone adds cardio. */
+  cardio?: Record<string, CardioForm>;
+  /** The cardio card is on screen instead of an exercise. */
+  onCardio?: boolean;
   /** One stable id per person, so saving twice never makes two workouts. */
   sessionIds: Record<string, string>;
   savedAt: string;
@@ -84,29 +89,48 @@ export function doneSets(draft: GroupLogDraft, userId: string): number {
   return draft.exercises.reduce((n, ex) => n + (draft.entries[ex]?.[userId] ?? []).filter((r) => r.done).length, 0);
 }
 
-/** One finished workout per person who did at least one set. */
-export function buildSessions(draft: GroupLogDraft, finishedAt: string): WorkoutSession[] {
+/** A person's cardio counts once a time is typed in. */
+export function hasCardio(draft: GroupLogDraft, userId: string): boolean {
+  return Boolean(draft.cardio?.[userId]?.time.trim());
+}
+
+/**
+ * One finished workout per person who did at least one set or some cardio.
+ * Errors name whose cardio needs fixing before anything is saved.
+ */
+export function buildSessions(draft: GroupLogDraft, finishedAt: string): { sessions: WorkoutSession[]; errors: string[] } {
   const out: WorkoutSession[] = [];
+  const errors: string[] = [];
   for (const p of draft.people) {
+    let cardio: CardioEntry[] = [];
+    if (hasCardio(draft, p.userId)) {
+      const res = fromForm(draft.cardio![p.userId]);
+      if ('error' in res) {
+        errors.push(`${p.name}: ${res.error}`);
+        continue;
+      }
+      cardio = [res.entry];
+    }
     const sets: LoggedSet[] = [];
     for (const ex of draft.exercises) {
       (draft.entries[ex]?.[p.userId] ?? []).forEach((r, j) => {
         if (r.done) sets.push({ exercise: ex, setIndex: j, weightLb: r.weightLb > 0 ? r.weightLb : null, reps: r.reps, effort: null });
       });
     }
-    if (!sets.length) continue;
+    if (!sets.length && !cardio.length) continue;
     out.push({
       id: draft.sessionIds[p.userId],
       userId: p.userId,
       loggedBy: draft.loggedBy,
       planDayId: null,
-      title: GROUP_WORKOUT_TITLE,
+      title: sets.length ? GROUP_WORKOUT_TITLE : cardioTitle(cardio),
       startedAt: draft.startedAt,
       finishedAt,
       sets,
+      cardio,
     });
   }
-  return out;
+  return { sessions: errors.length ? [] : out, errors };
 }
 
 export function isUsableGroupDraft(d: unknown, loggedBy: string, now: number = Date.now()): d is GroupLogDraft {
@@ -116,6 +140,7 @@ export function isUsableGroupDraft(d: unknown, loggedBy: string, now: number = D
   if (!Array.isArray(x.people) || !x.people.length || !Array.isArray(x.exercises)) return false;
   if (!x.entries || typeof x.entries !== 'object' || !x.sessionIds || typeof x.sessionIds !== 'object') return false;
   if (!x.people.every((p) => p && typeof p.userId === 'string' && typeof x.sessionIds?.[p.userId] === 'string')) return false;
+  if (x.cardio !== undefined && (typeof x.cardio !== 'object' || x.cardio === null)) return false;
   if (typeof x.current !== 'number' || x.current < 0 || (x.exercises.length > 0 && x.current >= x.exercises.length)) return false;
   const saved = Date.parse(x.savedAt ?? '');
   if (!Number.isFinite(saved) || now - saved > GROUP_DRAFT_MAX_AGE_MS) return false;

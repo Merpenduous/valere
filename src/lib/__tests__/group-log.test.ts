@@ -116,7 +116,7 @@ const draft: GroupLogDraft = {
 };
 
 describe('buildSessions', () => {
-  const sessions = buildSessions(draft, '2026-11-29T11:45:00Z');
+  const { sessions } = buildSessions(draft, '2026-11-29T11:45:00Z');
   it('makes one workout per person who did a set, in their own history, logged by the phone owner', () => {
     expect(sessions.map((s) => [s.id, s.userId, s.loggedBy])).toEqual([
       ['s-me', 'me', 'me'],
@@ -128,6 +128,32 @@ describe('buildSessions', () => {
       { exercise: 'Bench press', setIndex: 0, weightLb: 135, reps: 5, effort: null },
       { exercise: 'Push-up', setIndex: 0, weightLb: null, reps: 20, effort: null },
     ]);
+    expect(sessions[0].cardio).toEqual([]);
+  });
+  it('adds each person’s cardio, and saves cardio-only partners too', () => {
+    const withCardio: GroupLogDraft = {
+      ...draft,
+      cardio: {
+        ben: { machine: 'treadmill', time: '20', values: { inclinePct: '8', avgHeartRate: '130' } },
+        cat: { machine: 'bike', time: '15', values: {} },
+        me: { machine: 'treadmill', time: '', values: {} },
+      },
+    };
+    const res = buildSessions(withCardio, '2026-11-29T11:45:00Z');
+    expect(res.errors).toEqual([]);
+    expect(res.sessions.map((s) => [s.userId, s.cardio?.length ?? 0])).toEqual([
+      ['me', 0],
+      ['ben', 1],
+      ['cat', 1],
+    ]);
+    expect(res.sessions[1].cardio?.[0]).toEqual({ machine: 'treadmill', durationSec: 1200, inclinePct: 8, avgHeartRate: 130 });
+    expect(res.sessions[2].sets).toEqual([]);
+  });
+  it('saves nothing while someone’s cardio needs fixing, and says whose', () => {
+    const bad: GroupLogDraft = { ...draft, cardio: { ben: { machine: 'treadmill', time: 'abc', values: {} } } };
+    const res = buildSessions(bad, '2026-11-29T11:45:00Z');
+    expect(res.sessions).toEqual([]);
+    expect(res.errors[0]).toMatch(/^Ben: /);
   });
 });
 
