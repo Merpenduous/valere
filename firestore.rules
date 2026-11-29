@@ -12,6 +12,8 @@ rules_version = '2';
 //     on a shared phone. That does not let the crew read their sets.
 //   - Family can also read each other's coach/basics (birth year, experience,
 //     goals, sore spots) so a shared phone suggests the right weights.
+//   - Health data (sleep, body measurements) is yours alone. Family can read it
+//     only if you turn on sharing (users/{uid}/health/settings). Crews never can.
 //   - Feedback (bugs and ideas) is open to everyone signed in. Each person
 //     gets one vote per item; the totals are kept by a Cloud Function.
 // Group membership (groupIds, familyIds, groups/*) is written only by Cloud
@@ -53,6 +55,26 @@ service cloud.firestore {
       return canLogFor(uid)
         && request.resource.data.loggedBy == request.auth.uid
         && (resource == null || resource.data.loggedBy == request.auth.uid);
+    }
+
+    // Health data (sleep, body measurements): yours only, unless you turn on
+    // sharing with family in users/{uid}/health/settings. Crews never see it.
+    function healthReadable(uid) {
+      let settings = /databases/$(database)/documents/users/$(uid)/health/settings;
+      return isSelf(uid) || (sharesFamily(uid) && exists(settings)
+        && get(settings).data.get('shareWithFamily', false) == true);
+    }
+    function optNum(d, k) {
+      return !(k in d) || d[k] == null || d[k] is number;
+    }
+    function validSleep(night, d) {
+      return d.keys().hasOnly(['night', 'bedtime', 'wakeTime', 'minutes', 'source', 'phoneDown', 'phoneUp', 'wakeUps', 'rested', 'updatedAt'])
+        && d.night == night && night.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && d.bedtime is number && d.wakeTime is number && d.wakeTime > d.bedtime
+        && d.minutes is int && d.minutes >= 0 && d.minutes <= 1440
+        && d.source in ['phone', 'manual']
+        && optNum(d, 'phoneDown') && optNum(d, 'phoneUp') && optNum(d, 'wakeUps')
+        && (!('rested' in d) || d.rested == null || (d.rested is int && d.rested >= 1 && d.rested <= 5));
     }
 
     // The owner may fix any of their own workouts (typos), but cannot change who logged it.
@@ -100,6 +122,20 @@ service cloud.firestore {
         allow create: if canWriteWorkout(uid);
         allow update: if canWriteWorkout(uid) || ownerFix(uid);
         allow delete: if isSelf(uid);
+      }
+      // Health sharing switch and your own body-measurement names.
+      match /health/{docId} {
+        allow read: if healthReadable(uid);
+        allow delete: if isSelf(uid);
+        allow write: if isSelf(uid) && docId in ['settings', 'biometrics']
+          && (docId != 'settings' || (request.resource.data.keys().hasOnly(['shareWithFamily', 'updatedAt'])
+            && request.resource.data.shareWithFamily is bool));
+      }
+      // One night of sleep, keyed by the evening's date.
+      match /sleep/{night} {
+        allow read: if healthReadable(uid);
+        allow delete: if isSelf(uid);
+        allow create, update: if isSelf(uid) && validSleep(night, request.resource.data);
       }
     }
 
