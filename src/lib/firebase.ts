@@ -1,5 +1,5 @@
 import { getApp, getApps, initializeApp, type FirebaseApp } from 'firebase/app';
-import { getFirestore, type Firestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, type Firestore } from 'firebase/firestore';
 import { getFunctions, type Functions } from 'firebase/functions';
 import type { Auth } from 'firebase/auth';
 
@@ -27,7 +27,8 @@ function init(): Backend | null {
   return {
     app,
     auth: createAuth(app, existing),
-    db: getFirestore(app),
+    // Optional fields (like a blank goal note) are left out instead of failing the write.
+    db: existing ? getFirestore(app) : initializeFirestore(app, { ignoreUndefinedProperties: true }),
     functions: getFunctions(app, process.env.EXPO_PUBLIC_FIREBASE_FUNCTIONS_REGION ?? 'us-central1'),
   };
 }
