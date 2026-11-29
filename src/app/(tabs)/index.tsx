@@ -6,6 +6,7 @@ import { Icon } from '@/components/icon';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import { planCardioLabel } from '@/lib/cardio';
 import { alternativeFor, DAY_NAMES, mondayOf, replaceExercise, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import type { PlanDay } from '@/lib/types';
@@ -42,8 +43,9 @@ export default function PlanScreen() {
   }
 
   const thisWeek = mondayOf(new Date());
+  // Cardio logged on its own (a walk on a rest day) is extra, not one of the plan's days.
   const doneThisWeek = (data?.sessions ?? []).filter(
-    (s) => s.finishedAt && mondayOf(new Date(s.startedAt)) === thisWeek,
+    (s) => s.finishedAt && mondayOf(new Date(s.startedAt)) === thisWeek && (s.sets.length > 0 || s.planDayId !== null),
   );
   const doneDayIds = new Set(doneThisWeek.map((s) => s.planDayId));
   const today = todaysDay(plan);
@@ -166,6 +168,15 @@ export default function PlanScreen() {
                 ) : null}
               </View>
             ))}
+            {(day.cardio ?? []).map((c, i) => (
+              <View key={`cardio-${i}`} style={styles.exRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[type.body, { fontWeight: '600' }]}>{c.name}</Text>
+                  <Text style={type.small}>{planCardioLabel(c)}</Text>
+                </View>
+                <Text style={[type.small, { fontWeight: '700' }]}>CARDIO</Text>
+              </View>
+            ))}
             {swapNote?.dayId === day.id ? <Text style={type.small}>{swapNote.text}</Text> : null}
             {isNext || paused ? (
               <Button
@@ -186,6 +197,12 @@ export default function PlanScreen() {
       })}
 
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
+      <Button
+        label="Log cardio"
+        variant="outline"
+        accessibilityHint="Add a treadmill, bike, rower or other cardio session."
+        onPress={() => router.push('/cardio')}
+      />
     </Screen>
   );
 }

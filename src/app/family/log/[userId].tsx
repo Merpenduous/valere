@@ -1,4 +1,4 @@
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { Text, View } from 'react-native';
 
 import { Avatar, Button, CoachCard, Loading, Screen } from '@/components/ui';
@@ -38,6 +38,9 @@ export default function LogForMember() {
       </Screen>
     );
   }
+  if (day.exercises.length === 0) {
+    return <Redirect href={{ pathname: '/cardio', params: { day: day.id, userId, name: name ?? '' } }} />;
+  }
 
   return (
     <WorkoutLogger
@@ -67,7 +70,9 @@ export default function LogForMember() {
       onCancel={() => router.back()}
       onSave={async (session) => {
         await store.saveSession(session);
-        router.back();
+        if (day.cardio?.length) {
+          router.replace({ pathname: '/cardio', params: { day: day.id, session: session.id, userId, name: name ?? '' } });
+        } else router.back();
       }}
     />
   );

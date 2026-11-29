@@ -27,12 +27,29 @@ export type PlanExercise = {
   cue: string;
 };
 
+export type CardioMachine = 'treadmill' | 'bike' | 'elliptical' | 'rower' | 'stairs' | 'outdoor' | 'other';
+
+/** Cardio Val put on a plan day, e.g. a 12 minute incline walk after the lifts. */
+export type PlanCardio = {
+  machine: CardioMachine;
+  /** What to do, e.g. "Incline walk". */
+  name: string;
+  minutes: number;
+  /** Treadmill or elliptical incline to start at, in percent. */
+  inclinePct?: number | null;
+  /** One plain tip on pace or effort. */
+  cue: string;
+};
+
 export type PlanDay = {
   id: string;
   /** 0 = Monday ... 6 = Sunday */
   dayOfWeek: number;
   title: string;
+  /** Strength moves. Empty on a cardio-only day. */
   exercises: PlanExercise[];
+  /** Cardio after the strength moves, or the whole day when there are none. Older plans don't have it. */
+  cardio?: PlanCardio[];
 };
 
 export type WeeklyPlan = {
@@ -50,6 +67,27 @@ export type LoggedSet = {
   effort?: Effort | null;
 };
 
+/**
+ * One stretch on a cardio machine. Only the numbers that fit the machine are
+ * set: a treadmill has incline and distance, a rower has stroke rate, and so on.
+ */
+export type CardioEntry = {
+  machine: CardioMachine;
+  durationSec: number;
+  /** Miles, or meters on a rower. */
+  distance?: number | null;
+  inclinePct?: number | null;
+  speedMph?: number | null;
+  /** Resistance or level on the machine's console. */
+  level?: number | null;
+  avgHeartRate?: number | null;
+  maxHeartRate?: number | null;
+  calories?: number | null;
+  floors?: number | null;
+  strokeRate?: number | null;
+  cadenceRpm?: number | null;
+};
+
 export type WorkoutSession = {
   id: string;
   userId: string;
@@ -59,6 +97,8 @@ export type WorkoutSession = {
   startedAt: string;
   finishedAt: string | null;
   sets: LoggedSet[];
+  /** Cardio done in this workout. Older workouts don't have it. */
+  cardio?: CardioEntry[];
 };
 
 export type Profile = {

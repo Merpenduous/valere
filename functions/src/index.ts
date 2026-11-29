@@ -151,6 +151,16 @@ const PlanSchema = z.object({
           cue: z.string(),
         }),
       ),
+      // Cardio after the lifts, or the whole day when exercises is empty.
+      cardio: z.array(
+        z.object({
+          machine: z.enum(['treadmill', 'bike', 'elliptical', 'rower', 'stairs', 'outdoor', 'other']),
+          name: z.string(),
+          minutes: z.number().int(),
+          inclinePct: z.number().nullable(),
+          cue: z.string(),
+        }),
+      ),
     }),
   ),
 });
@@ -224,7 +234,15 @@ export const generatePlan = onCall(
           rationale: plan.rationale,
           days: plan.days
             .filter((d) => d.dayOfWeek >= 0 && d.dayOfWeek <= 6)
-            .map((d) => ({ id: `day-${d.dayOfWeek}`, ...d })),
+            .map((d) => ({
+              id: `day-${d.dayOfWeek}`,
+              ...d,
+              cardio: d.cardio
+                .filter((c) => c.minutes > 0 && c.minutes <= 120)
+                .slice(0, 3)
+                .map((c) => ({ ...c, name: c.name.slice(0, 60), cue: c.cue.slice(0, 200) })),
+            }))
+            .filter((d) => d.exercises.length > 0 || d.cardio.length > 0),
         },
       };
     } catch (err) {
