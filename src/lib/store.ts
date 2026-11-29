@@ -1,0 +1,420 @@
+import './local-storage';
+
+import {
+  addDoc,
+  collection,
+  collectionGroup,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
+
+import type { Backend } from './firebase';
+import { mondayOf } from './plan';
+
+import type {
+  FeedbackItem,
+  FeedbackKind,
+  Group,
+  GroupKind,
+  GroupMember,
+  LoggedSet,
+  OnboardingAnswers,
+  Profile,
+  Vote,
+  WeeklyPlan,
+  WorkoutSession,
+} from './types';
+
+/** Everything the screens need from storage, so screens don't care whether data is local or in Firebase. */
+export interface Store {
+  readonly userId: string;
+  readonly social: boolean;
+  getProfile(): Promise<Profile | null>;
+  saveProfile(displayName: string, answers: OnboardingAnswers): Promise<void>;
+  getPlan(userId?: string): Promise<WeeklyPlan | null>;
+  savePlan(plan: WeeklyPlan): Promise<void>;
+  listSessions(userId?: string): Promise<WorkoutSession[]>;
+  /** Saves a finished workout. `session.userId` may be a family member when logging for them. */
+  saveSession(session: WorkoutSession): Promise<void>;
+  /** Fixes a logged workout (typos in weight or reps). Keeps who logged it. */
+  updateSession(session: WorkoutSession): Promise<void>;
+  deleteSession(sessionId: string): Promise<void>;
+  listGroups(): Promise<Group[]>;
+  createGroup(kind: GroupKind, name: string): Promise<Group>;
+  joinGroup(code: string, consentToShare: boolean): Promise<Group>;
+  leaveGroup(groupId: string): Promise<void>;
+  nudge(groupId: string, toUserId: string): Promise<void>;
+  listFeedback(): Promise<FeedbackItem[]>;
+  submitFeedback(kind: FeedbackKind, title: string, body: string): Promise<void>;
+  /** 1 up, -1 down, 0 takes the vote back. */
+  voteFeedback(id: string, vote: Vote): Promise<void>;
+  deleteFeedback(id: string): Promise<void>;
+}
+
+export class SocialUnavailableError extends Error {
+  constructor() {
+    super('Sign in to train with a crew or family.');
+  }
+}
+
+// ---------- Local (demo mode, no account) ----------
+
+const LS = {
+  profile: 'valere.profile',
+  plan: 'valere.plan',
+  sessions: 'valere.sessions',
+};
+
+function read<T>(k: string, fallback: T): T {
+  const raw = localStorage.getItem(k);
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export class LocalStore implements Store {
+  readonly userId = 'local';
+  readonly social = false;
+
+  async getProfile() {
+    return read<Profile | null>(LS.profile, null);
+  }
+  async saveProfile(displayName: string, answers: OnboardingAnswers) {
+    localStorage.setItem(LS.profile, JSON.stringify({ id: this.userId, displayName, answers }));
+  }
+  async getPlan() {
+    return read<WeeklyPlan | null>(LS.plan, null);
+  }
+  async savePlan(plan: WeeklyPlan) {
+    localStorage.setItem(LS.plan, JSON.stringify(plan));
+  }
+  async listSessions() {
+    return read<WorkoutSession[]>(LS.sessions, []);
+  }
+  async saveSession(session: WorkoutSession) {
+    const all = await this.listSessions();
+    localStorage.setItem(LS.sessions, JSON.stringify([...all.filter((s) => s.id !== session.id), session]));
+  }
+  async updateSession(session: WorkoutSession) {
+    await this.saveSession(session);
+  }
+  async deleteSession(sessionId: string) {
+    const all = await this.listSessions();
+    localStorage.setItem(LS.sessions, JSON.stringify(all.filter((s) => s.id !== sessionId)));
+  }
+  async listGroups() {
+    return [];
+  }
+  async createGroup(): Promise<Group> {
+    throw new SocialUnavailableError();
+  }
+  async joinGroup(): Promise<Group> {
+    throw new SocialUnavailableError();
+  }
+  async leaveGroup() {
+    throw new SocialUnavailableError();
+  }
+  async nudge() {
+    throw new SocialUnavailableError();
+  }
+  async listFeedback(): Promise<FeedbackItem[]> {
+    return [];
+  }
+  async submitFeedback() {
+    throw new SocialUnavailableError();
+  }
+  async voteFeedback() {
+    throw new SocialUnavailableError();
+  }
+  async deleteFeedback() {
+    throw new SocialUnavailableError();
+  }
+}
+
+// ---------- Firebase ----------
+//
+// users/{uid}                     name, planned days, group ids (group ids are written only by Cloud Functions)
+// users/{uid}/private/profile     onboarding answers (owner only)
+// users/{uid}/plans/{id}          weekly plans (owner and family)
+// users/{uid}/sessions/{id}       workouts with every set (owner and family)
+// users/{uid}/activity/{id}       when each workout happened, no sets (crew and family)
+// groups/{gid}                    crew or family; members and invite code
+// groups/{gid}/nudges/{id}        "time to train" nudges
+// feedback/{id}                   bugs and ideas from anyone signed in; votes/{uid} under each
+// firestore.rules enforces who sees what.
+
+type GroupDoc = { kind: GroupKind; name: string; inviteCode: string; memberIds: string[] };
+type UserDoc = { displayName?: string; plannedPerWeek?: number; groupIds?: string[] };
+
+const MAX_SESSIONS = 200;
+
+function friendly(e: unknown): Error {
+  const err = e as { code?: string; message?: string };
+  const code = err.code?.replace(/^functions\//, '');
+  if (code === 'not-found') return new Error('No group found for that code.');
+  if (code === 'permission-denied') return new Error('You don’t have access to that.');
+  if (code === 'failed-precondition' || code === 'invalid-argument') return new Error(err.message ?? 'Check that and try again.');
+  return e instanceof Error ? e : new Error('Something went wrong. Try again.');
+}
+
+export class FirestoreStore implements Store {
+  readonly social = true;
+  constructor(
+    private fb: Backend,
+    readonly userId: string,
+  ) {}
+
+  private get db() {
+    return this.fb.db;
+  }
+
+  private async call<In, Out>(name: string, data: In): Promise<Out> {
+    try {
+      const res = await httpsCallable<In, Out>(this.fb.functions, name)(data);
+      return res.data;
+    } catch (e) {
+      throw friendly(e);
+    }
+  }
+
+  async getProfile(): Promise<Profile | null> {
+    const [user, priv] = await Promise.all([
+      getDoc(doc(this.db, 'users', this.userId)),
+      getDoc(doc(this.db, 'users', this.userId, 'private', 'profile')),
+    ]);
+    if (!priv.exists()) return null;
+    return {
+      id: this.userId,
+      displayName: (user.data() as UserDoc | undefined)?.displayName ?? '',
+      answers: priv.data().answers as OnboardingAnswers,
+    };
+  }
+
+  async saveProfile(displayName: string, answers: OnboardingAnswers) {
+    const batch = writeBatch(this.db);
+    batch.set(
+      doc(this.db, 'users', this.userId),
+      { displayName, plannedPerWeek: answers.daysPerWeek },
+      { merge: true },
+    );
+    batch.set(doc(this.db, 'users', this.userId, 'private', 'profile'), { answers, updatedAt: serverTimestamp() });
+    await batch.commit();
+  }
+
+  async getPlan(userId = this.userId): Promise<WeeklyPlan | null> {
+    const snap = await getDocs(
+      query(collection(this.db, 'users', userId, 'plans'), orderBy('createdAt', 'desc'), limit(1)),
+    );
+    return (snap.docs[0]?.data().plan as WeeklyPlan | undefined) ?? null;
+  }
+
+  async savePlan(plan: WeeklyPlan) {
+    const batch = writeBatch(this.db);
+    batch.set(doc(collection(this.db, 'users', this.userId, 'plans')), {
+      plan,
+      weekStart: plan.weekStart,
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(this.db, 'users', this.userId), { plannedPerWeek: plan.days.length }, { merge: true });
+    await batch.commit();
+  }
+
+  async listSessions(userId = this.userId): Promise<WorkoutSession[]> {
+    const snap = await getDocs(
+      query(collection(this.db, 'users', userId, 'sessions'), orderBy('startedAt', 'desc'), limit(MAX_SESSIONS)),
+    );
+    return snap.docs.map((d) => {
+      const x = d.data();
+      return {
+        id: d.id,
+        userId,
+        loggedBy: x.loggedBy,
+        planDayId: x.planDayId ?? null,
+        title: x.title,
+        startedAt: x.startedAt,
+        finishedAt: x.finishedAt ?? null,
+        sets: (x.sets ?? []) as LoggedSet[],
+      };
+    });
+  }
+
+  async saveSession(s: WorkoutSession) {
+    await this.writeSession(s, this.userId);
+  }
+
+  async updateSession(s: WorkoutSession) {
+    // Editing your own workout keeps the original logger, so a workout a
+    // family member logged for you still shows who logged it.
+    await this.writeSession(s, s.loggedBy || this.userId);
+  }
+
+  async deleteSession(sessionId: string) {
+    const batch = writeBatch(this.db);
+    batch.delete(doc(this.db, 'users', this.userId, 'sessions', sessionId));
+    batch.delete(doc(this.db, 'users', this.userId, 'activity', sessionId));
+    await batch.commit();
+  }
+
+  private async writeSession(s: WorkoutSession, loggedBy: string) {
+    // The workout and its shareable summary are written together.
+    const batch = writeBatch(this.db);
+    const sets = s.sets.map((x) => ({
+      exercise: x.exercise,
+      setIndex: x.setIndex,
+      weightLb: x.weightLb,
+      reps: x.reps,
+      effort: x.effort ?? null,
+    }));
+    batch.set(doc(this.db, 'users', s.userId, 'sessions', s.id), {
+      loggedBy,
+      planDayId: s.planDayId,
+      title: s.title,
+      startedAt: s.startedAt,
+      finishedAt: s.finishedAt,
+      sets,
+    });
+    batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
+      loggedBy,
+      startedAt: s.startedAt,
+      finishedAt: s.finishedAt,
+    });
+    await batch.commit();
+  }
+
+  private async member(userId: string): Promise<GroupMember> {
+    const weekStart = new Date(`${mondayOf(new Date())}T00:00:00`).toISOString();
+    const [user, recent] = await Promise.all([
+      getDoc(doc(this.db, 'users', userId)),
+      getDocs(query(collection(this.db, 'users', userId, 'activity'), orderBy('startedAt', 'desc'), limit(20))),
+    ]);
+    const u = (user.data() ?? {}) as UserDoc;
+    const done = recent.docs.map((d) => d.data()).filter((a) => a.finishedAt);
+    const today = new Date().toDateString();
+    return {
+      userId,
+      displayName: u.displayName || 'Member',
+      workoutsThisWeek: done.filter((a) => a.startedAt >= weekStart).length,
+      plannedThisWeek: u.plannedPerWeek ?? 0,
+      lastWorkoutAt: done[0]?.startedAt ?? null,
+      todayStatus: done.some((a) => new Date(a.startedAt).toDateString() === today) ? 'Trained today' : 'Not logged today',
+    };
+  }
+
+  private async load(id: string, g: GroupDoc): Promise<Group> {
+    return {
+      id,
+      kind: g.kind,
+      name: g.name,
+      inviteCode: g.inviteCode,
+      members: await Promise.all(g.memberIds.map((m) => this.member(m))),
+    };
+  }
+
+  async listGroups(): Promise<Group[]> {
+    const snap = await getDocs(
+      query(collection(this.db, 'groups'), where('memberIds', 'array-contains', this.userId)),
+    );
+    return Promise.all(snap.docs.map((d) => this.load(d.id, d.data() as GroupDoc)));
+  }
+
+  private async byId(id: string): Promise<Group> {
+    const snap = await getDoc(doc(this.db, 'groups', id));
+    if (!snap.exists()) throw new Error('That group could not be loaded.');
+    return this.load(id, snap.data() as GroupDoc);
+  }
+
+  async createGroup(kind: GroupKind, name: string): Promise<Group> {
+    const { groupId } = await this.call<{ kind: GroupKind; name: string }, { groupId: string }>('createGroup', {
+      kind,
+      name,
+    });
+    return this.byId(groupId);
+  }
+
+  async joinGroup(code: string, consentToShare: boolean): Promise<Group> {
+    const { groupId } = await this.call<{ code: string; consent: boolean }, { groupId: string }>('joinGroup', {
+      code: code.trim().toUpperCase(),
+      consent: consentToShare,
+    });
+    return this.byId(groupId);
+  }
+
+  async leaveGroup(groupId: string) {
+    await this.call<{ groupId: string }, { ok: boolean }>('leaveGroup', { groupId });
+  }
+
+  async nudge(groupId: string, toUserId: string) {
+    await addDoc(collection(this.db, 'groups', groupId, 'nudges'), {
+      from: this.userId,
+      to: toUserId,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  async listFeedback(): Promise<FeedbackItem[]> {
+    const [items, votes] = await Promise.all([
+      getDocs(query(collection(this.db, 'feedback'), orderBy('createdAt', 'desc'), limit(200))),
+      getDocs(query(collectionGroup(this.db, 'votes'), where('uid', '==', this.userId))),
+    ]);
+    const mine = new Map(votes.docs.map((v) => [v.ref.parent.parent?.id, v.data().value as Vote]));
+    return items.docs.map((d) => {
+      const x = d.data();
+      return {
+        id: d.id,
+        kind: x.kind,
+        title: x.title,
+        body: x.body ?? '',
+        authorName: x.authorName || 'Someone',
+        createdAt: x.createdAt instanceof Timestamp ? x.createdAt.toDate().toISOString() : null,
+        up: x.up ?? 0,
+        down: x.down ?? 0,
+        myVote: mine.get(d.id) ?? 0,
+        mine: x.authorId === this.userId,
+      };
+    });
+  }
+
+  async submitFeedback(kind: FeedbackKind, title: string, body: string) {
+    const me = await getDoc(doc(this.db, 'users', this.userId));
+    await addDoc(collection(this.db, 'feedback'), {
+      kind,
+      title: title.trim().slice(0, 120),
+      body: body.trim().slice(0, 2000),
+      authorId: this.userId,
+      authorName: ((me.data() as UserDoc | undefined)?.displayName ?? '').slice(0, 60),
+      platform: Platform.OS,
+      appVersion: Constants.expoConfig?.version ?? 'unknown',
+      status: 'open',
+      up: 0,
+      down: 0,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  async voteFeedback(id: string, vote: Vote) {
+    // A Cloud Function keeps the up and down totals in step with these.
+    const ref = doc(this.db, 'feedback', id, 'votes', this.userId);
+    if (vote === 0) await deleteDoc(ref);
+    else await setDoc(ref, { uid: this.userId, value: vote });
+  }
+
+  async deleteFeedback(id: string) {
+    await deleteDoc(doc(this.db, 'feedback', id));
+  }
+}

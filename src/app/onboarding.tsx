@@ -1,0 +1,243 @@
+import { router } from 'expo-router';
+import { useState } from 'react';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { Button, Chip, ErrorText, ProgressBar, Screen } from '@/components/ui';
+import { colors, radius, space, type } from '@/constants/theme';
+import { useAuth, useStore } from '@/lib/auth';
+import { DAY_NAMES, SCHEDULES } from '@/lib/plan';
+import { generatePlan } from '@/lib/plan-service';
+import type { Equipment, Experience, Goal, Limitation, OnboardingAnswers } from '@/lib/types';
+
+const GOALS: { id: Goal; label: string; desc: string }[] = [
+  { id: 'strength', label: 'Get stronger', desc: 'Lift more, feel capable every day' },
+  { id: 'muscle', label: 'Build muscle', desc: 'Add size and shape' },
+  { id: 'fat_loss', label: 'Lose fat', desc: 'Pair lifting with simple habits' },
+  { id: 'health', label: 'Feel healthier', desc: 'Energy, sleep, mood, mobility' },
+  { id: 'event', label: 'Train for something', desc: 'A hike, a race, a sport season' },
+];
+const EXPERIENCE: { id: Experience; label: string }[] = [
+  { id: 'new', label: 'Brand new: I have never really lifted' },
+  { id: 'tried', label: 'I have tried, but never stuck with it' },
+  { id: 'returning', label: 'I used to train and want to restart' },
+];
+const DAYS = [2, 3, 4, 5] as const;
+const MINUTES = [30, 45, 60] as const;
+const EQUIPMENT: { id: Equipment; label: string }[] = [
+  { id: 'gym', label: 'A gym' },
+  { id: 'dumbbells', label: 'Home, with dumbbells' },
+  { id: 'bodyweight', label: 'Anywhere, bodyweight only' },
+];
+const LIMITS: { id: Limitation; label: string }[] = [
+  { id: 'knees', label: 'Knees' },
+  { id: 'back', label: 'Back' },
+  { id: 'shoulders', label: 'Shoulders' },
+];
+
+export default function Onboarding() {
+  const store = useStore();
+  const { user } = useAuth();
+  const [step, setStep] = useState<1 | 2>(1);
+  const [name, setName] = useState<string>(user?.displayName ?? '');
+  const [goals, setGoals] = useState<Goal[]>([]);
+  const [goalNote, setGoalNote] = useState('');
+  const [experience, setExperience] = useState<Experience>('new');
+  const [days, setDays] = useState<OnboardingAnswers['daysPerWeek']>(3);
+  const [trainingDays, setTrainingDays] = useState<number[]>(SCHEDULES[3]);
+  const [minutes, setMinutes] = useState<OnboardingAnswers['minutes']>(45);
+  const [equipment, setEquipment] = useState<Equipment>('gym');
+  const [limits, setLimits] = useState<Limitation[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function toggleGoal(g: Goal) {
+    setGoals((cur) => (cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g].slice(-2)));
+  }
+  function chooseDayCount(n: OnboardingAnswers['daysPerWeek']) {
+    setDays(n);
+    setTrainingDays(SCHEDULES[n]);
+  }
+  function toggleTrainingDay(d: number) {
+    // Keep at most `days` picks; a new pick replaces the oldest one.
+    setTrainingDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].slice(-days)));
+  }
+  function toggleLimit(l: Limitation) {
+    setLimits((cur) => (cur.includes(l) ? cur.filter((x) => x !== l) : [...cur, l]));
+  }
+
+  async function finish() {
+    setBusy(true);
+    setError(null);
+    const answers: OnboardingAnswers = {
+      goals,
+      goalNote: goalNote.trim() || undefined,
+      experience,
+      daysPerWeek: days,
+      trainingDays: [...trainingDays].sort((a, b) => a - b),
+      minutes,
+      equipment,
+      limitations: limits,
+    };
+    try {
+      await store.saveProfile(name.trim(), answers);
+      const plan = await generatePlan(answers, store.social);
+      await store.savePlan(plan);
+      router.replace('/');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Something went wrong. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (step === 1) {
+    return (
+      <Screen
+        footer={<Button label="Continue" disabled={goals.length === 0 && !goalNote.trim()} onPress={() => setStep(2)} />}>
+        <Header step={1} />
+        <Text style={type.display}>What brings you here?</Text>
+        <Text style={type.small}>Pick up to two. Val, your AI coach, uses this to build your first week.</Text>
+        <View style={{ gap: 10 }}>
+          {GOALS.map((g) => (
+            <Chip key={g.id} label={g.label} description={g.desc} selected={goals.includes(g.id)} onPress={() => toggleGoal(g.id)} />
+          ))}
+        </View>
+        <Text style={styles.label} nativeID="goalNoteLabel">
+          Or tell Val in your own words
+        </Text>
+        <TextInput
+          accessibilityLabelledBy="goalNoteLabel"
+          value={goalNote}
+          onChangeText={setGoalNote}
+          placeholder="e.g. I want to carry groceries without my back hurting"
+          placeholderTextColor={colors.placeholder}
+          style={styles.input}
+        />
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen
+      footer={
+        <>
+          <Button
+            label={busy ? 'Val is building your plan…' : 'Build my plan'}
+            loading={busy}
+            disabled={trainingDays.length !== days}
+            onPress={finish}
+          />
+          <Button label="Back" variant="ghost" onPress={() => setStep(1)} disabled={busy} />
+          <ErrorText>{error}</ErrorText>
+        </>
+      }>
+      <Header step={2} />
+      <Text style={type.display}>Tell Val about you</Text>
+
+      <Section title="What should we call you?">
+        <TextInput
+          accessibilityLabel="Your name"
+          value={name}
+          onChangeText={setName}
+          placeholder="Your first name"
+          placeholderTextColor={colors.placeholder}
+          style={styles.input}
+        />
+      </Section>
+      <Section title="How much have you trained?">
+        {EXPERIENCE.map((x) => (
+          <Chip key={x.id} label={x.label} selected={experience === x.id} onPress={() => setExperience(x.id)} />
+        ))}
+      </Section>
+      <Section title="Days per week" sub="Be realistic. Val would rather you beat the plan than miss it.">
+        <Row>
+          {DAYS.map((d) => (
+            <Chip key={d} label={String(d)} selected={days === d} onPress={() => chooseDayCount(d)} style={styles.flex} />
+          ))}
+        </Row>
+      </Section>
+      <Section
+        title="Which days?"
+        sub={
+          trainingDays.length === days
+            ? 'Tap a day to swap it out.'
+            : `Pick ${days - trainingDays.length} more day${days - trainingDays.length === 1 ? '' : 's'}.`
+        }>
+        <Row>
+          {DAY_NAMES.map((name, i) => (
+            <Chip
+              key={name}
+              label={name.slice(0, 2)}
+              selected={trainingDays.includes(i)}
+              onPress={() => toggleTrainingDay(i)}
+              style={styles.dayChip}
+            />
+          ))}
+        </Row>
+      </Section>
+      <Section title="Time per workout">
+        <Row>
+          {MINUTES.map((m) => (
+            <Chip key={m} label={`${m} min`} selected={minutes === m} onPress={() => setMinutes(m)} style={styles.flex} />
+          ))}
+        </Row>
+      </Section>
+      <Section title="Where will you train?">
+        {EQUIPMENT.map((x) => (
+          <Chip key={x.id} label={x.label} selected={equipment === x.id} onPress={() => setEquipment(x.id)} />
+        ))}
+      </Section>
+      <Section title="Anything to work around?" sub="Pick any that apply.">
+        <Row>
+          {LIMITS.map((l) => (
+            <Chip key={l.id} label={l.label} selected={limits.includes(l.id)} onPress={() => toggleLimit(l.id)} style={styles.flex} />
+          ))}
+        </Row>
+      </Section>
+    </Screen>
+  );
+}
+
+function Header({ step }: { step: 1 | 2 }) {
+  return (
+    <View style={{ gap: space.md }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+        <Text style={{ fontSize: 22, fontWeight: '700', color: colors.blue }}>Valere</Text>
+        <Text style={type.small}>Step {step} of 2</Text>
+      </View>
+      <ProgressBar value={step / 2} />
+    </View>
+  );
+}
+
+function Section({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+  return (
+    <View style={{ gap: space.sm }}>
+      <Text style={type.heading} accessibilityRole="header">
+        {title}
+      </Text>
+      {sub ? <Text style={type.small}>{sub}</Text> : null}
+      {children}
+    </View>
+  );
+}
+
+function Row({ children }: { children: React.ReactNode }) {
+  return <View style={{ flexDirection: 'row', gap: space.sm }}>{children}</View>;
+}
+
+const styles = StyleSheet.create({
+  label: { ...type.small, fontWeight: '600', marginBottom: -8 },
+  input: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: radius.md,
+    paddingHorizontal: 14,
+    fontSize: 15,
+    backgroundColor: colors.card,
+    color: colors.ink,
+  },
+  flex: { flex: 1, alignItems: 'center' },
+  dayChip: { flex: 1, alignItems: 'center', paddingHorizontal: 0 },
+});
