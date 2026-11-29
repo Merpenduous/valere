@@ -5,8 +5,8 @@
 import './local-storage';
 
 import { type CardioForm, cardioTitle, fromForm } from './cardio';
-import { suggestWeight } from './progress';
-import type { CardioEntry, Group, LoggedSet, PlanExercise, WorkoutSession } from './types';
+import { type CoachProfile, suggestLoad } from './coach';
+import type { CardioEntry, Effort, Group, LoggedSet, PlanExercise, WorkoutSession } from './types';
 
 /** weightLb 0 means bodyweight. */
 export type GroupRow = { weightLb: number; reps: number; done: boolean };
@@ -23,6 +23,8 @@ export type GroupLogDraft = {
   current: number;
   /** entries[exercise][userId] = that person's sets for it. */
   entries: Record<string, Record<string, GroupRow[]>>;
+  /** efforts[exercise][userId] = how hard that person's last set felt. Saved with their sets. */
+  efforts?: Record<string, Record<string, Effort>>;
   /** off[exercise] = people sitting this exercise out. Their rows are kept in case they're switched back on. */
   off?: Record<string, string[]>;
   /** Cardio, one machine per person. Absent until someone adds cardio. */
@@ -60,12 +62,28 @@ export function partnerCandidates(groups: Group[], me: string): (GroupPerson & {
   return [...mine, ...others];
 }
 
-/** Starting rows for one person on an exercise: their last weight if we can see it, else the plan's. */
-export function startingRows(history: WorkoutSession[], exercise: string, plan?: PlanExercise): GroupRow[] {
-  const { weightLb } = suggestWeight(history, exercise, plan?.startWeightLb ?? null);
+/** Starting rows for one person on an exercise: Val's suggestion from their history, age and effort, else the plan's. */
+export function startingRows(
+  history: WorkoutSession[],
+  exercise: string,
+  plan?: PlanExercise,
+  profile: CoachProfile | null = null,
+): GroupRow[] {
+  const s = suggestLoad(
+    history,
+    exercise,
+    plan ?? null,
+    profile,
+  );
   const sets = plan?.sets ?? DEFAULT_SETS;
-  const reps = plan?.reps ?? DEFAULT_REPS;
-  return Array.from({ length: Math.max(1, sets) }, () => ({ weightLb: weightLb ?? 0, reps, done: false }));
+  if (!plan && s.change === 'start') s.reps = DEFAULT_REPS;
+  return Array.from({ length: Math.max(1, sets) }, () => ({ weightLb: s.weightLb ?? 0, reps: s.reps, done: false }));
+}
+
+/** Record how one person's last set on an exercise felt. */
+export function setEffort(draft: GroupLogDraft, exercise: string, userId: string, effort: Effort): GroupLogDraft {
+  const forEx = draft.efforts?.[exercise] ?? {};
+  return { ...draft, efforts: { ...(draft.efforts ?? {}), [exercise]: { ...forEx, [userId]: effort } } };
 }
 
 /** Exercises to offer in the picker: today's plan first, then anything anyone here logged lately. */
@@ -115,6 +133,8 @@ export function newGroupDraft(opts: {
   people: GroupPerson[];
   plan?: PlanExercise[];
   histories: Record<string, WorkoutSession[]>;
+  /** Age and experience per person, when they've shared it. */
+  profiles?: Record<string, CoachProfile | null>;
   newId(): string;
   now?: Date;
 }): GroupLogDraft {
@@ -131,7 +151,7 @@ export function newGroupDraft(opts: {
     entries: Object.fromEntries(
       exercises.map((name) => {
         const pe = plan.find((p) => p.name === name);
-        return [name, Object.fromEntries(opts.people.map((p) => [p.userId, startingRows(opts.histories[p.userId] ?? [], name, pe)]))];
+        return [name, Object.fromEntries(opts.people.map((p) => [p.userId, startingRows(opts.histories[p.userId] ?? [], name, pe, opts.profiles?.[p.userId] ?? null)]))];
       }),
     ),
     sessionIds: Object.fromEntries(opts.people.map((p) => [p.userId, opts.newId()])),
@@ -164,8 +184,9 @@ export function buildSessions(draft: GroupLogDraft, finishedAt: string): { sessi
     const sets: LoggedSet[] = [];
     for (const ex of draft.exercises) {
       if (!isOn(draft, ex, p.userId)) continue;
+      const effort = draft.efforts?.[ex]?.[p.userId] ?? null;
       (draft.entries[ex]?.[p.userId] ?? []).forEach((r, j) => {
-        if (r.done) sets.push({ exercise: ex, setIndex: j, weightLb: r.weightLb > 0 ? r.weightLb : null, reps: r.reps, effort: null });
+        if (r.done) sets.push({ exercise: ex, setIndex: j, weightLb: r.weightLb > 0 ? r.weightLb : null, reps: r.reps, effort });
       });
     }
     if (!sets.length && !cardio.length) continue;
@@ -191,6 +212,7 @@ export function isUsableGroupDraft(d: unknown, loggedBy: string, now: number = D
   if (!Array.isArray(x.people) || !x.people.length || !Array.isArray(x.exercises)) return false;
   if (!x.entries || typeof x.entries !== 'object' || !x.sessionIds || typeof x.sessionIds !== 'object') return false;
   if (!x.people.every((p) => p && typeof p.userId === 'string' && typeof x.sessionIds?.[p.userId] === 'string')) return false;
+  if (x.efforts !== undefined && (typeof x.efforts !== 'object' || x.efforts === null)) return false;
   if (x.off !== undefined && (typeof x.off !== 'object' || x.off === null)) return false;
   if (x.cardio !== undefined && (typeof x.cardio !== 'object' || x.cardio === null)) return false;
   if (typeof x.current !== 'number' || x.current < 0 || (x.exercises.length > 0 && x.current >= x.exercises.length)) return false;

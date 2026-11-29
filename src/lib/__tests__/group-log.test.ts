@@ -72,12 +72,16 @@ const history: WorkoutSession[] = [
 ];
 
 describe('startingRows', () => {
-  it('starts from the person’s last weight', () => {
-    expect(startingRows(history, 'Bench press')).toEqual([
-      { weightLb: 95, reps: 10, done: false },
-      { weightLb: 95, reps: 10, done: false },
-      { weightLb: 95, reps: 10, done: false },
-    ]);
+  it('starts from the person’s last weight and reps, or one step up once it’s due', () => {
+    const rows = startingRows(history, 'Bench press');
+    expect(rows).toHaveLength(3);
+    // Held at 95 until enough days pass since Nov 25, then Val adds 5.
+    expect([95, 100]).toContain(rows[0].weightLb);
+    expect(rows.every((r) => r.reps === 8 && !r.done && r.weightLb === rows[0].weightLb)).toBe(true);
+  });
+  it('uses the person’s age when it’s shared', () => {
+    const plan = { name: 'Goblet squat', sets: 3, reps: 10, startWeightLb: 20, cue: '' };
+    expect(startingRows([], 'Goblet squat', plan, { birthYear: 1950 })[0].weightLb).toBe(15);
   });
   it('uses the plan when there is no history, and 0 (bodyweight) when there is no weight', () => {
     expect(startingRows([], 'Goblet squat', { name: 'Goblet squat', sets: 2, reps: 12, startWeightLb: 20, cue: '' })).toHaveLength(2);

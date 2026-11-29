@@ -10,8 +10,12 @@ export default function WorkoutScreen() {
   const { day: dayId } = useLocalSearchParams<{ day?: string }>();
   const store = useStore();
   const { data } = useFocusData(async () => {
-    const [plan, history] = await Promise.all([store.getPlan(), store.listSessions()]);
-    return { plan, history };
+    const [plan, history, coach] = await Promise.all([
+      store.getPlan(),
+      store.listSessions(),
+      store.getCoachProfile().catch(() => null),
+    ]);
+    return { plan, history, coach };
   });
 
   if (!data) return <Loading />;
@@ -25,6 +29,7 @@ export default function WorkoutScreen() {
     <WorkoutLogger
       day={day}
       history={data.history}
+      coach={data.coach}
       userId={store.userId}
       loggedBy={store.userId}
       onCancel={() => router.back()}

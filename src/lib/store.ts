@@ -25,6 +25,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 import { cleanEntry } from './cardio';
+import type { CoachProfile } from './coach';
 import type { Backend } from './firebase';
 import { mondayOf } from './plan';
 
@@ -50,6 +51,8 @@ export interface Store {
   readonly social: boolean;
   getProfile(): Promise<Profile | null>;
   saveProfile(displayName: string, answers: OnboardingAnswers): Promise<void>;
+  /** Age, experience, goals and sore spots, for weight suggestions. Family can read each other's. */
+  getCoachProfile(userId?: string): Promise<CoachProfile | null>;
   getPlan(userId?: string): Promise<WeeklyPlan | null>;
   savePlan(plan: WeeklyPlan): Promise<void>;
   listSessions(userId?: string): Promise<WorkoutSession[]>;
@@ -72,6 +75,17 @@ export interface Store {
   deleteFeedback(id: string): Promise<void>;
   /** Ask Val what gym equipment is in a photo (JPEG, base64). Needs an account. */
   identifyEquipment(imageBase64: string): Promise<ScanResult>;
+}
+
+/** The coaching facts from someone's onboarding answers. */
+export function coachFrom(answers: OnboardingAnswers | null | undefined): CoachProfile | null {
+  if (!answers) return null;
+  return {
+    birthYear: answers.birthYear ?? null,
+    experience: answers.experience,
+    goals: answers.goals ?? [],
+    limitations: answers.limitations ?? [],
+  };
 }
 
 export class SocialUnavailableError extends Error {
@@ -107,6 +121,9 @@ export class LocalStore implements Store {
   }
   async saveProfile(displayName: string, answers: OnboardingAnswers) {
     localStorage.setItem(LS.profile, JSON.stringify({ id: this.userId, displayName, answers }));
+  }
+  async getCoachProfile() {
+    return coachFrom(read<Profile | null>(LS.profile, null)?.answers ?? null);
   }
   async getPlan() {
     return read<WeeklyPlan | null>(LS.plan, null);
@@ -168,6 +185,8 @@ export class LocalStore implements Store {
 // users/{uid}                     name, planned days, group ids (group ids are written only by Cloud Functions),
 //                                 logGroupIds: crews the person lets log workouts for them (their own opt-in)
 // users/{uid}/private/profile     onboarding answers (owner only)
+// users/{uid}/coach/basics        birth year, experience, goals, sore spots (owner writes, family reads),
+//                                 so a shared phone can suggest weights for each person
 // users/{uid}/plans/{id}          weekly plans (owner and family)
 // users/{uid}/sessions/{id}       workouts with every set and cardio entry (owner and family)
 // users/{uid}/activity/{id}       when each workout happened, no sets (crew and family)
@@ -233,6 +252,34 @@ export class FirestoreStore implements Store {
     );
     batch.set(doc(this.db, 'users', this.userId, 'private', 'profile'), { answers, updatedAt: serverTimestamp() });
     await batch.commit();
+    // Written on its own so an older rules deploy without coach/ can't block onboarding.
+    const coach = coachFrom(answers);
+    if (coach) {
+      await setDoc(doc(this.db, 'users', this.userId, 'coach', 'basics'), { ...coach, updatedAt: serverTimestamp() }).catch(
+        () => undefined,
+      );
+    }
+  }
+
+  async getCoachProfile(userId = this.userId): Promise<CoachProfile | null> {
+    if (userId === this.userId) {
+      const priv = await getDoc(doc(this.db, 'users', this.userId, 'private', 'profile')).catch(() => null);
+      return coachFrom((priv?.data()?.answers as OnboardingAnswers | undefined) ?? null);
+    }
+    try {
+      const snap = await getDoc(doc(this.db, 'users', userId, 'coach', 'basics'));
+      if (!snap.exists()) return null;
+      const x = snap.data();
+      return {
+        birthYear: typeof x.birthYear === 'number' ? x.birthYear : null,
+        experience: x.experience,
+        goals: Array.isArray(x.goals) ? x.goals : [],
+        limitations: Array.isArray(x.limitations) ? x.limitations : [],
+      };
+    } catch {
+      // Not family, or not shared yet: suggest from their history alone.
+      return null;
+    }
   }
 
   async getPlan(userId = this.userId): Promise<WeeklyPlan | null> {

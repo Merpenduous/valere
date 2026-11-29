@@ -5,6 +5,7 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { Button, Chip, ErrorText, ProgressBar, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
+import { parseBirthYear } from '@/lib/coach';
 import { DAY_NAMES, SCHEDULES } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import type { Equipment, Experience, Goal, Limitation, OnboardingAnswers } from '@/lib/types';
@@ -42,6 +43,7 @@ export default function Onboarding() {
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalNote, setGoalNote] = useState('');
   const [experience, setExperience] = useState<Experience>('new');
+  const [birthYear, setBirthYear] = useState('');
   const [days, setDays] = useState<OnboardingAnswers['daysPerWeek']>(3);
   const [trainingDays, setTrainingDays] = useState<number[]>(SCHEDULES[3]);
   const [minutes, setMinutes] = useState<OnboardingAnswers['minutes']>(45);
@@ -72,6 +74,7 @@ export default function Onboarding() {
       goals,
       goalNote: goalNote.trim() || undefined,
       experience,
+      birthYear: parseBirthYear(birthYear),
       daysPerWeek: days,
       trainingDays: [...trainingDays].sort((a, b) => a - b),
       minutes,
@@ -141,6 +144,18 @@ export default function Onboarding() {
           onChangeText={setName}
           placeholder="Your first name"
           placeholderTextColor={colors.placeholder}
+          style={styles.input}
+        />
+      </Section>
+      <Section title="What year were you born?" sub="Optional. Val uses it to pick your starting weights and how fast to add more.">
+        <TextInput
+          accessibilityLabel="Birth year"
+          value={birthYear}
+          onChangeText={(t) => setBirthYear(t.replace(/[^0-9]/g, '').slice(0, 4))}
+          placeholder="e.g. 1985"
+          placeholderTextColor={colors.placeholder}
+          keyboardType="number-pad"
+          maxLength={4}
           style={styles.input}
         />
       </Section>

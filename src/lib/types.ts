@@ -8,6 +8,8 @@ export type OnboardingAnswers = {
   goals: Goal[];
   goalNote?: string;
   experience: Experience;
+  /** Used to pace weight increases and starting loads. Older profiles may not have it. */
+  birthYear?: number | null;
   daysPerWeek: 2 | 3 | 4 | 5;
   /** Days the person chose to train, 0 = Monday ... 6 = Sunday. Older profiles may not have it. */
   trainingDays?: number[];

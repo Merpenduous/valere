@@ -10,6 +10,8 @@ rules_version = '2';
 //   - A crew member can turn on "let my crew log for me" (logGroupIds on their
 //     own user doc). Then the crew's members can add workouts to their history
 //     on a shared phone. That does not let the crew read their sets.
+//   - Family can also read each other's coach/basics (birth year, experience,
+//     goals, sore spots) so a shared phone suggests the right weights.
 //   - Feedback (bugs and ideas) is open to everyone signed in. Each person
 //     gets one vote per item; the totals are kept by a Cloud Function.
 // Group membership (groupIds, familyIds, groups/*) is written only by Cloud
@@ -71,6 +73,17 @@ service cloud.firestore {
 
       match /private/{docId} {
         allow read, write: if isSelf(uid);
+      }
+      // Age, experience, goals and sore spots, so a family member's phone can
+      // suggest the right weights for them. Nothing else from the profile.
+      match /coach/{docId} {
+        allow read: if sharesFamily(uid);
+        allow write: if isSelf(uid) && docId == 'basics'
+          && request.resource.data.keys().hasOnly(['birthYear', 'experience', 'goals', 'limitations', 'updatedAt'])
+          && (request.resource.data.get('birthYear', null) == null
+            || (request.resource.data.birthYear is int && request.resource.data.birthYear >= 1900 && request.resource.data.birthYear <= 2100))
+          && (!('goals' in request.resource.data) || (request.resource.data.goals is list && request.resource.data.goals.size() <= 5))
+          && (!('limitations' in request.resource.data) || (request.resource.data.limitations is list && request.resource.data.limitations.size() <= 5));
       }
       match /plans/{planId} {
         allow read: if sharesFamily(uid);
