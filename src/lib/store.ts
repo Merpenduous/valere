@@ -49,6 +49,9 @@ export interface Store {
   listSessions(userId?: string): Promise<WorkoutSession[]>;
   /** Saves a finished workout. `session.userId` may be a family member when logging for them. */
   saveSession(session: WorkoutSession): Promise<void>;
+  /** Fixes a logged workout (typos in weight or reps). Keeps who logged it. */
+  updateSession(session: WorkoutSession): Promise<void>;
+  deleteSession(sessionId: string): Promise<void>;
   listGroups(): Promise<Group[]>;
   createGroup(kind: GroupKind, name: string): Promise<Group>;
   joinGroup(code: string, consentToShare: boolean): Promise<Group>;
@@ -107,6 +110,13 @@ export class LocalStore implements Store {
   async saveSession(session: WorkoutSession) {
     const all = await this.listSessions();
     localStorage.setItem(LS.sessions, JSON.stringify([...all.filter((s) => s.id !== session.id), session]));
+  }
+  async updateSession(session: WorkoutSession) {
+    await this.saveSession(session);
+  }
+  async deleteSession(sessionId: string) {
+    const all = await this.listSessions();
+    localStorage.setItem(LS.sessions, JSON.stringify(all.filter((s) => s.id !== sessionId)));
   }
   async listGroups() {
     return [];
@@ -245,6 +255,23 @@ export class FirestoreStore implements Store {
   }
 
   async saveSession(s: WorkoutSession) {
+    await this.writeSession(s, this.userId);
+  }
+
+  async updateSession(s: WorkoutSession) {
+    // Editing your own workout keeps the original logger, so a workout a
+    // family member logged for you still shows who logged it.
+    await this.writeSession(s, s.loggedBy || this.userId);
+  }
+
+  async deleteSession(sessionId: string) {
+    const batch = writeBatch(this.db);
+    batch.delete(doc(this.db, 'users', this.userId, 'sessions', sessionId));
+    batch.delete(doc(this.db, 'users', this.userId, 'activity', sessionId));
+    await batch.commit();
+  }
+
+  private async writeSession(s: WorkoutSession, loggedBy: string) {
     // The workout and its shareable summary are written together.
     const batch = writeBatch(this.db);
     const sets = s.sets.map((x) => ({
@@ -255,7 +282,7 @@ export class FirestoreStore implements Store {
       effort: x.effort ?? null,
     }));
     batch.set(doc(this.db, 'users', s.userId, 'sessions', s.id), {
-      loggedBy: this.userId,
+      loggedBy,
       planDayId: s.planDayId,
       title: s.title,
       startedAt: s.startedAt,
@@ -263,7 +290,7 @@ export class FirestoreStore implements Store {
       sets,
     });
     batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
-      loggedBy: this.userId,
+      loggedBy,
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
     });

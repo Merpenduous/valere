@@ -32,6 +32,7 @@ function RootNavigator() {
         <Stack.Screen name="family/log/[userId]" />
         <Stack.Screen name="feedback/index" />
         <Stack.Screen name="feedback/new" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="session/[id]" />
       </Stack.Protected>
     </Stack>
   );

@@ -41,6 +41,11 @@ service cloud.firestore {
         && (resource == null || resource.data.loggedBy == request.auth.uid);
     }
 
+    // The owner may fix any of their own workouts (typos), but cannot change who logged it.
+    function ownerFix(uid) {
+      return isSelf(uid) && request.resource.data.loggedBy == resource.data.loggedBy;
+    }
+
     match /users/{uid} {
       allow read: if sharesGroup(uid);
       allow create: if isSelf(uid) && validUser(request.resource.data)
@@ -57,12 +62,14 @@ service cloud.firestore {
       }
       match /sessions/{sessionId} {
         allow read: if sharesFamily(uid);
-        allow create, update: if canWriteWorkout(uid);
+        allow create: if canWriteWorkout(uid);
+        allow update: if canWriteWorkout(uid) || ownerFix(uid);
         allow delete: if isSelf(uid);
       }
       match /activity/{sessionId} {
         allow read: if sharesGroup(uid);
-        allow create, update: if canWriteWorkout(uid);
+        allow create: if canWriteWorkout(uid);
+        allow update: if canWriteWorkout(uid) || ownerFix(uid);
         allow delete: if isSelf(uid);
       }
     }

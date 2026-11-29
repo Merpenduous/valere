@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Card, Chip, CoachCard, Loading, ProgressBar, Screen } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
@@ -23,6 +24,9 @@ export default function ProgressScreen() {
   const planOrder = (data?.plan?.days ?? []).flatMap((d) => d.exercises.map((e) => e.name));
   const options = [...new Set([...planOrder.filter((n) => logged.includes(n)), ...logged])];
   const [picked, setPicked] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const byDate = [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const recent = showAll ? byDate : byDate.slice(0, 5);
   const exercise = picked && options.includes(picked) ? picked : options[0];
 
   if (loading && !data) return <Loading />;
@@ -109,6 +113,33 @@ export default function ProgressScreen() {
             </Text>
           </View>
         ))}
+      </Card>
+
+      <Card>
+        <Text style={type.heading}>Workout history</Text>
+        <Text style={type.small}>Tap a workout to fix a typo or delete it.</Text>
+        {recent.map((s) => (
+          <Pressable
+            key={s.id}
+            onPress={() => router.push({ pathname: '/session/[id]', params: { id: s.id } })}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${s.title} from ${new Date(s.startedAt).toLocaleDateString()}`}
+            style={({ pressed }) => [styles.prRow, pressed && { opacity: 0.6 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={[type.body, { fontWeight: '600' }]}>{s.title}</Text>
+              <Text style={type.small}>
+                {new Date(s.startedAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} ·{' '}
+                {s.sets.length} sets
+              </Text>
+            </View>
+            <Text style={[type.small, { color: colors.blue, fontWeight: '700', alignSelf: 'center' }]}>Edit</Text>
+          </Pressable>
+        ))}
+        {sessions.length > recent.length ? (
+          <Pressable onPress={() => setShowAll(true)} accessibilityRole="button" style={styles.prRow}>
+            <Text style={[type.small, { color: colors.blue, fontWeight: '700' }]}>Show all {sessions.length} workouts</Text>
+          </Pressable>
+        ) : null}
       </Card>
 
       <Card>

@@ -55,6 +55,29 @@ describe('your own data', () => {
   });
 });
 
+describe('fixing logged workouts', () => {
+  const fixed = (by) => ({ ...workout(by), sets: [{ exercise: 'Goblet squat', setIndex: 0, weightLb: 25, reps: 10, effort: null }] });
+  it('you can fix a typo in your own workout and its summary', async () => {
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/sessions/s1'), fixed('ann')));
+    await assertSucceeds(updateDoc(doc(ann(), 'users/ann/activity/s1'), { finishedAt: '2026-11-24T10:45:00.000Z' }));
+  });
+  it('you can fix a workout family logged for you, keeping who logged it', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users/ann/sessions/s9'), workout('ben')));
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/sessions/s9'), fixed('ben')));
+    await assertFails(setDoc(doc(ann(), 'users/ann/sessions/s9'), fixed('cat')));
+  });
+  it('you can delete your own workout and its summary', async () => {
+    await assertSucceeds(deleteDoc(doc(ann(), 'users/ann/sessions/s1')));
+    await assertSucceeds(deleteDoc(doc(ann(), 'users/ann/activity/s1')));
+  });
+  it('nobody else can delete or rewrite your workouts', async () => {
+    await assertFails(deleteDoc(doc(ben(), 'users/ann/sessions/s1')));
+    await assertFails(deleteDoc(doc(cat(), 'users/ann/activity/s1')));
+    await assertFails(deleteDoc(doc(dan(), 'users/ann/sessions/s1')));
+    await assertFails(setDoc(doc(cat(), 'users/ann/sessions/s1'), fixed('ann')));
+  });
+});
+
 describe('family', () => {
   it('sees plans and every set', async () => {
     await assertSucceeds(getDocs(collection(ben(), 'users/ann/plans')));
