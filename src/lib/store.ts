@@ -36,6 +36,7 @@ import type {
   LoggedSet,
   OnboardingAnswers,
   Profile,
+  ScanResult,
   Vote,
   WeeklyPlan,
   WorkoutSession,
@@ -67,6 +68,8 @@ export interface Store {
   /** 1 up, -1 down, 0 takes the vote back. */
   voteFeedback(id: string, vote: Vote): Promise<void>;
   deleteFeedback(id: string): Promise<void>;
+  /** Ask Val what gym equipment is in a photo (JPEG, base64). Needs an account. */
+  identifyEquipment(imageBase64: string): Promise<ScanResult>;
 }
 
 export class SocialUnavailableError extends Error {
@@ -153,6 +156,9 @@ export class LocalStore implements Store {
   async deleteFeedback() {
     throw new SocialUnavailableError();
   }
+  async identifyEquipment(): Promise<ScanResult> {
+    throw new Error('Sign in to scan gym equipment. Val needs an account to look at photos.');
+  }
 }
 
 // ---------- Firebase ----------
@@ -166,6 +172,7 @@ export class LocalStore implements Store {
 // groups/{gid}                    crew or family; members and invite code
 // groups/{gid}/nudges/{id}        "time to train" nudges
 // feedback/{id}                   bugs and ideas from anyone signed in; votes/{uid} under each
+// scanUsage/{uid}                 daily equipment-scan count, written only by Cloud Functions
 // firestore.rules enforces who sees what.
 
 type GroupDoc = { kind: GroupKind; name: string; inviteCode: string; memberIds: string[] };
@@ -435,5 +442,19 @@ export class FirestoreStore implements Store {
 
   async deleteFeedback(id: string) {
     await deleteDoc(doc(this.db, 'feedback', id));
+  }
+
+  async identifyEquipment(imageBase64: string): Promise<ScanResult> {
+    try {
+      const call = httpsCallable<{ imageBase64: string; mediaType: string }, ScanResult>(
+        this.fb.functions,
+        'identifyEquipment',
+        { timeout: 90_000 },
+      );
+      const { data } = await call({ imageBase64, mediaType: 'image/jpeg' });
+      return { message: data?.message ?? '', items: Array.isArray(data?.items) ? data.items : [] };
+    } catch (e) {
+      throw friendly(e);
+    }
   }
 }

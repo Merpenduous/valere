@@ -14,6 +14,40 @@ export type OnboardingAnswers = {
   minutes: 30 | 45 | 60;
   equipment: Equipment;
   limitations: Limitation[];
+  /** Machines and gear the person scanned with the camera. Val plans around them. */
+  scannedEquipment?: ScannedEquipment[];
+};
+
+/** Movement pattern an exercise trains. Matches the slots the plan builder fills. */
+export type MovementSlot = 'squat' | 'push' | 'pull' | 'hinge' | 'single_leg' | 'core' | 'press' | 'other';
+
+export type EquipmentKind = 'machine' | 'cable' | 'free_weight' | 'bench_rack' | 'cardio' | 'other';
+
+/** An exercise Val suggested for a scanned machine. */
+export type ScannedExercise = {
+  name: string;
+  slot: MovementSlot;
+  reps: number;
+  timed?: boolean;
+  startWeightLb: number | null;
+  cue: string;
+  /** Body areas this move commonly aggravates, so it is skipped for people who listed them. */
+  hardOn: Limitation[];
+};
+
+export type ScannedEquipment = {
+  id: string;
+  name: string;
+  kind: EquipmentKind;
+  exercises: ScannedExercise[];
+  scannedAt: string;
+};
+
+/** What Val saw in one photo. */
+export type ScanResult = {
+  /** One or two plain sentences for the person, e.g. what it is or why nothing was found. */
+  message: string;
+  items: Omit<ScannedEquipment, 'id' | 'scannedAt'>[];
 };
 
 export type PlanExercise = {
