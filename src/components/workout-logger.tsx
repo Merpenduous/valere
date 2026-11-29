@@ -11,6 +11,9 @@ type Row = { weightLb: number | null; reps: number; done: boolean };
 type ExState = { rows: Row[]; effort: Effort | null };
 
 const REST_SECONDS = 90;
+// Extra touch area above and below only: sideways slop made the weight "+"
+// and the reps "−" overlap on narrow phones.
+const STEP_HIT_SLOP = { top: 6, bottom: 6, left: 0, right: 0 };
 const EFFORTS: { id: Effort; label: string; desc: string }[] = [
   { id: 'easy', label: 'Easy', desc: '4+ left in tank' },
   { id: 'right', label: 'Just right', desc: '2 or 3 left' },
@@ -173,7 +176,6 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
 
         <View style={styles.headerRow}>
           <Text style={[styles.colSet, type.label]}>SET</Text>
-          <Text style={[styles.colLast, type.label]}>LAST</Text>
           <Text style={[styles.colLb, type.label]}>{ex.startWeightLb === null && suggestion.weightLb === null ? '' : 'LB'}</Text>
           <Text style={[styles.colReps, type.label]}>{ex.timed ? 'SEC' : 'REPS'}</Text>
           <Text style={[styles.colDone, type.label]}>DONE</Text>
@@ -182,41 +184,45 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
         {cur.rows.map((r, j) => {
           const prev = last[j];
           return (
-            <View key={j} style={[styles.row, r.done && { backgroundColor: colors.greenSoft }]}>
-              <Text style={[styles.colSet, styles.big]}>{j + 1}</Text>
-              <Text style={[styles.colLast, type.small]}>
-                {prev ? `${prev.weightLb ?? 'BW'} × ${prev.reps}` : '–'}
-              </Text>
-              <View style={styles.colLb}>
-                {r.weightLb === null ? (
-                  <Text style={type.small}>BW</Text>
-                ) : (
+            <View key={j} style={[styles.setBox, r.done && { backgroundColor: colors.greenSoft }]}>
+              <View style={styles.row}>
+                <Text style={[styles.colSet, styles.big]}>{j + 1}</Text>
+                <View style={styles.colLb}>
+                  {r.weightLb === null ? (
+                    <Text style={type.small}>BW</Text>
+                  ) : (
+                    <Stepper
+                      value={r.weightLb}
+                      label={`Set ${j + 1} weight`}
+                      onMinus={() => update(j, { weightLb: Math.max(0, (r.weightLb ?? 0) - step) })}
+                      onPlus={() => update(j, { weightLb: (r.weightLb ?? 0) + step })}
+                    />
+                  )}
+                </View>
+                <View style={styles.colReps}>
                   <Stepper
-                    value={r.weightLb}
-                    label={`Set ${j + 1} weight`}
-                    onMinus={() => update(j, { weightLb: Math.max(0, (r.weightLb ?? 0) - step) })}
-                    onPlus={() => update(j, { weightLb: (r.weightLb ?? 0) + step })}
+                    value={r.reps}
+                    label={`Set ${j + 1} ${ex.timed ? 'seconds' : 'reps'}`}
+                    onMinus={() => update(j, { reps: Math.max(0, r.reps - (ex.timed ? 5 : 1)) })}
+                    onPlus={() => update(j, { reps: r.reps + (ex.timed ? 5 : 1) })}
                   />
-                )}
+                </View>
+                <View style={styles.colDone}>
+                  <Pressable
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: r.done }}
+                    accessibilityLabel={`Set ${j + 1} done`}
+                    onPress={() => toggleDone(j)}
+                    style={[styles.check, r.done ? styles.checkOn : styles.checkOff]}>
+                    <Icon name="check" color={r.done ? '#FFFFFF' : colors.placeholder} size={20} />
+                  </Pressable>
+                </View>
               </View>
-              <View style={styles.colReps}>
-                <Stepper
-                  value={r.reps}
-                  label={`Set ${j + 1} ${ex.timed ? 'seconds' : 'reps'}`}
-                  onMinus={() => update(j, { reps: Math.max(0, r.reps - (ex.timed ? 5 : 1)) })}
-                  onPlus={() => update(j, { reps: r.reps + (ex.timed ? 5 : 1) })}
-                />
-              </View>
-              <View style={styles.colDone}>
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: r.done }}
-                  accessibilityLabel={`Set ${j + 1} done`}
-                  onPress={() => toggleDone(j)}
-                  style={[styles.check, r.done ? styles.checkOn : styles.checkOff]}>
-                  <Icon name="check" color={r.done ? '#FFFFFF' : colors.placeholder} size={20} />
-                </Pressable>
-              </View>
+              {prev ? (
+                <Text style={[type.small, styles.last]}>
+                  Last time: {prev.weightLb === null ? 'BW' : `${prev.weightLb} lb`} × {prev.reps}
+                </Text>
+              ) : null}
             </View>
           );
         })}
@@ -258,11 +264,11 @@ export function WorkoutLogger({ day, history, userId, loggedBy, banner, onSave, 
 function Stepper({ value, label, onMinus, onPlus }: { value: number; label: string; onMinus(): void; onPlus(): void }) {
   return (
     <View style={styles.stepper} accessibilityLabel={`${label}: ${value}`}>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${label}`} onPress={onMinus} style={styles.stepBtn} hitSlop={6}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Decrease ${label}`} onPress={onMinus} style={styles.stepBtn} hitSlop={STEP_HIT_SLOP}>
         <Text style={styles.stepText}>−</Text>
       </Pressable>
       <Text style={styles.big}>{value}</Text>
-      <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${label}`} onPress={onPlus} style={styles.stepBtn} hitSlop={6}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Increase ${label}`} onPress={onPlus} style={styles.stepBtn} hitSlop={STEP_HIT_SLOP}>
         <Text style={styles.stepText}>+</Text>
       </Pressable>
     </View>
@@ -272,17 +278,21 @@ function Stepper({ value, label, onMinus, onPlus }: { value: number; label: stri
 const styles = StyleSheet.create({
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   pip: { flex: 1, height: 5, borderRadius: 3 },
-  headerRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: space.sm },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 6, borderRadius: 12 },
+  // Each stepper is 30 + 26 + 30 + gaps = 90 wide. With "last time" moved
+  // under the row, a 360dp phone leaves ~96 per stepper column, so the weight
+  // and reps steppers no longer overlap.
+  headerRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginTop: space.sm },
+  setBox: { paddingVertical: 6, borderRadius: 12, gap: 2 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   colSet: { width: 28, textAlign: 'center' },
-  colLast: { width: 52 },
   colLb: { flex: 1, alignItems: 'center' },
   colReps: { flex: 1, alignItems: 'center' },
-  colDone: { width: 48, alignItems: 'center' },
-  big: { fontSize: 16, fontWeight: '700', color: colors.ink, minWidth: 28, textAlign: 'center' },
+  colDone: { width: 44, alignItems: 'center' },
+  last: { marginLeft: 28 + space.sm },
+  big: { fontSize: 16, fontWeight: '700', color: colors.ink, minWidth: 26, textAlign: 'center' },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 2 },
   stepBtn: {
-    width: 32,
+    width: 30,
     height: 36,
     borderRadius: 10,
     borderWidth: 1,
