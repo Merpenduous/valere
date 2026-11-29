@@ -52,8 +52,8 @@ export default function GroupLogScreen() {
     return { groups, plan };
   });
 
-  // Each person's history, for "last time" and starting weights. Crew mates'
-  // workouts aren't shared, so theirs come back empty and that's fine.
+  // Each person's history, for "last time" and starting weights. Someone who
+  // doesn't share workouts with you comes back empty, and that's fine.
   const peopleKey = draft?.people.map((p) => p.userId).join(',') ?? '';
   useEffect(() => {
     if (!peopleKey) return;
@@ -62,7 +62,7 @@ export default function GroupLogScreen() {
     Promise.all(ids.map((id) => store.listSessions(id).catch(() => [] as WorkoutSession[]))).then((lists) => {
       if (live) setHistories(Object.fromEntries(ids.map((id, i) => [id, lists[i]])));
     });
-    // Age and experience, for each person's suggested weights. Only family share these.
+    // Age and experience, for each person's suggested weights. Shared with workouts.
     Promise.all(ids.map((id) => store.getCoachProfile(id).catch(() => null))).then((list) => {
       if (live) setProfiles(Object.fromEntries(ids.map((id, i) => [id, list[i]])));
     });
@@ -210,7 +210,7 @@ function PickPeople({
       ) : null}
       {others.length === 0 ? (
         <CoachCard title="No partners yet">
-          Start or join a crew or family on the Partners tab, then you can log for everyone here.
+          Start or join a group on the Partners tab, then you can log for everyone here.
         </CoachCard>
       ) : null}
       <Card>
@@ -229,7 +229,7 @@ function PickPeople({
               <Avatar name={c.name} index={i} />
               <View style={{ flex: 1 }}>
                 <Text style={[type.body, { fontWeight: '700' }]}>{isMe ? 'You' : c.name}</Text>
-                <Text style={type.small}>{c.allowed ? c.via : `${c.via} · hasn’t turned on crew logging`}</Text>
+                <Text style={type.small}>{c.allowed ? c.via : `${c.via} · hasn’t turned on “Let them log for me”`}</Text>
               </View>
               <View style={[styles.check, on ? styles.checkOn : styles.checkOff]}>
                 <Icon name="check" color={on ? '#FFFFFF' : colors.placeholder} size={20} />
@@ -240,8 +240,8 @@ function PickPeople({
       </Card>
       {blocked.length ? (
         <Tip>
-          Crew mates choose whether others can log for them. They can turn on “Let my crew log for me” on their Partners
-          tab. Family members can always log for each other.
+          Everyone chooses whether others can log for them. They can turn on “Let them log for me” for your group on
+          their Partners tab.
         </Tip>
       ) : null}
     </Screen>
@@ -370,7 +370,7 @@ function GroupLogger({
       const names = draft.people.filter((p) => failed.includes(p.userId)).map((p) => p.name);
       patch((d) => ({ ...d, people: d.people.filter((p) => failed.includes(p.userId)) }));
       setError(
-        `Couldn’t save for ${names.join(', ')}. Everyone else is saved. Check the connection and tap Finish again. If it keeps failing, they may have turned off crew logging.`,
+        `Couldn’t save for ${names.join(', ')}. Everyone else is saved. Check the connection and tap Finish again. If it keeps failing, they may have turned off “Let them log for me”.`,
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');

@@ -6,7 +6,7 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 
 ## What we store
 
-**Account.** When you sign in with Apple or Google we receive a user ID, and the name you choose to show your crew. Apple's "Hide my email" is fully supported. You can use the app without an account, in which case everything stays on your phone.
+**Account.** When you sign in with Apple or Google we receive a user ID, and the name you choose to show your training partners. Apple's "Hide my email" is fully supported. You can use the app without an account, in which case everything stays on your phone.
 
 **Workouts.** Plans, exercises, sets, reps, weights, cardio (time, distance, incline, heart rate you enter), and how each set felt.
 
@@ -23,21 +23,25 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 ## How health data is protected
 
 - It is stored under your account, and our database rules let only you read or write it.
-- Crews never see it. Family members can see it only if you turn on health sharing, and you can turn that off at any time.
+- Nobody else sees it unless you turn on health sharing for a specific group. It is off for every group by default, the app asks you to confirm before turning it on, and you can turn it off at any time.
 - It is never sent to our AI provider, never used to build plans, never used for advertising or marketing, never sold, and never shared with data brokers or insurers.
 - It is never used to make decisions about your eligibility for credit, insurance, employment or anything else.
 - Valere is a fitness and wellness tool, not a medical device. Numbers in the app are for your own tracking and are not medical advice.
 
 ## Who else sees your data
 
-- **Crew members** you join see your name, which days you plan to train, and when you trained. Not your sets, plans or health data.
-- **Family members** (you consent when you join a family) also see your plans and every set, can log workouts for you, and see your coaching basics so a shared phone suggests the right weights. They see health data only if you turn on health sharing.
+- **Members of a group you join** always see your name and how many days a week you plan to train. Everything else is your choice, made separately for each group, and you can change it at any time on the Partners tab:
+  - **Weekly progress** (when you trained and how many workouts this week, no sets): on when you join, and you can turn it off.
+  - **Let them log for me**: members can add workouts to your history from their phone when you train together. It does not let them read your past workouts. Off by default.
+  - **Full workouts and plan** (your plan, every set, and your coaching basics so a shared phone suggests the right weights): off by default, and you confirm before it turns on.
+  - **Health data** (sleep and body measurements): off by default, and you confirm before it turns on.
+- Leaving a group stops all sharing with it at once. Workouts someone logged for you stay yours.
 - **Service providers** that run the app for us, under contract and only for that purpose: Google Firebase (sign-in, database, server functions, hosted in the United States) and Anthropic (the AI that writes your weekly plan from your workouts and coaching basics, and identifies equipment photos; it does not receive health data and does not train on it).
 - We may disclose data if the law requires it.
 
 ## Keeping and deleting your data
 
-We keep your data while you have an account. You can delete any single workout or reading in the app. **Delete my account and data** (on the Data screen) permanently erases your account and everything stored under it, including all workouts, plans, coaching basics, sleep and body readings, and removes you from your crews and families. Feedback you posted stays visible without your name unless you delete it first.
+We keep your data while you have an account. You can delete any single workout or reading in the app. **Delete my account and data** (on the Data screen) permanently erases your account and everything stored under it, including all workouts, plans, coaching basics, sleep and body readings, and removes you from all your groups. Feedback you posted stays visible without your name unless you delete it first.
 
 You can also export a copy of your workouts from the Data screen at any time.
 

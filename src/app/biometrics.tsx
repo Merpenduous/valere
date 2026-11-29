@@ -76,7 +76,7 @@ export default function BiometricsScreen() {
       <Text style={type.display} accessibilityRole="header">
         Body & health
       </Text>
-      <Tip>Private to you. Crews never see these, family only if you turn on health sharing, and Valere never uses them for ads or sells them.</Tip>
+      <Tip>Private to you unless you turn on health sharing for a group. Valere never uses them for ads or sells them.</Tip>
 
       {GROUPS.map((g) => {
         const metrics = allMetrics(merged).filter((m) => m.group === g);

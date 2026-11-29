@@ -7,7 +7,7 @@ import type { Store } from './store';
 
 /**
  * Deletes your account and everything Valere stores about you (workouts, plans,
- * sleep, body measurements, feedback, crew and family links, your sign-in).
+ * sleep, body measurements, feedback, group links, your sign-in).
  * In demo mode, clears what this phone keeps. Sign out afterwards.
  */
 export async function deleteAccountAndData(store: Store): Promise<void> {

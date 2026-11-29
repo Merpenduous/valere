@@ -5,7 +5,7 @@
 // 70 year old doing the same squat get different numbers and a different pace.
 import type { Effort, Experience, Goal, Limitation, LoggedSet, WorkoutSession } from './types';
 
-/** The few facts Val needs to pace someone. Shared with family so a shared phone can coach them too. */
+/** The few facts Val needs to pace someone. Shared with groups they share workouts with, so a shared phone can coach them too. */
 export type CoachProfile = {
   birthYear?: number | null;
   experience?: Experience;

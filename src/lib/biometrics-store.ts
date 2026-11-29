@@ -10,8 +10,8 @@ import type { Store } from './store';
  * Where body and health readings are kept.
  *
  * Signed in: users/{uid}/biometrics/{entryId}, one document per reading.
- * firestore.rules lets only the owner write them (and read them, plus family
- * only if the owner turns health sharing on). Nothing here is sent anywhere
+ * firestore.rules lets only the owner write them (and read them, plus groups
+ * the owner turns health sharing on for). Nothing here is sent anywhere
  * else: no analytics, no ads, no Cloud Function reads it.
  *
  * Demo mode (no account): this phone only.

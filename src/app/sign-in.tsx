@@ -68,7 +68,7 @@ export default function SignIn() {
         />
         <Text style={styles.word}>Valere</Text>
         <Text style={[type.body, styles.tag]}>
-          Latin for “be strong, be well.” A coach that plans your week, tracks every set, and keeps your crew showing up.
+          Latin for “be strong, be well.” A coach that plans your week, tracks every set, and keeps your partners showing up.
         </Text>
       </View>
     </Screen>

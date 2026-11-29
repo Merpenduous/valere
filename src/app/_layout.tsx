@@ -31,8 +31,8 @@ function RootNavigator() {
         <Stack.Screen name="cardio" />
         <Stack.Screen name="sleep" />
         <Stack.Screen name="biometrics" />
-        <Stack.Screen name="family/join" options={{ presentation: 'modal' }} />
-        <Stack.Screen name="family/log/[userId]" />
+        <Stack.Screen name="group/join" options={{ presentation: 'modal' }} />
+        <Stack.Screen name="group/log/[userId]" />
         <Stack.Screen name="equipment" />
         <Stack.Screen name="about-you" />
         <Stack.Screen name="data" />

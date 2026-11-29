@@ -23,6 +23,7 @@ Before submitting: publish PRIVACY.md at a public URL (both stores require a pri
 
 Notes:
 - "Shared" is No for all: transfers to service providers (Firebase, Anthropic) acting on our behalf are not "sharing" under Play's definition.
+- Showing data to other users the person chose to share with (group members, per group and per kind: progress, full workouts, health) is user-initiated in-app sharing, which Play does not count as "sharing" either. Health is off by default and needs a confirm to turn on.
 - Health info = biometrics (weight, body fat, heart rate, blood pressure, measurements, etc.) and sleep. Fitness info = workouts and cardio.
 - "Collected ephemerally" can be ticked for Photos (equipment scan photos are processed in memory and discarded).
 
@@ -53,6 +54,6 @@ Data not linked to you: none. Data not collected: location, contacts, browsing, 
 ## Apple App Review guidelines to keep in mind
 
 - 5.1.1(v): apps with account sign-in must offer in-app account deletion (the Data screen button).
-- 5.1.2 / 5.1.3: health data may not be used for advertising, marketing or data mining, or shared with third parties for those purposes; it must not be stored in iCloud. We store it in Firebase only, owner-only by default.
+- 5.1.2 / 5.1.3: health data may not be used for advertising, marketing or data mining, or shared with third parties for those purposes; it must not be stored in iCloud. We store it in Firebase only, owner-only by default; it reaches a group only after the user turns on health sharing for that group and confirms.
 - 5.1.3: do not write false data to HealthKit (not used today). If HealthKit is added, add the HealthKit entitlement, usage strings, and keep the same no-ads rule.
 - 1.4.1: no medical claims; the app says it is not a medical device.

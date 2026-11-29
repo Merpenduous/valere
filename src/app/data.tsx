@@ -89,7 +89,7 @@ export default function DataScreen() {
     const ok = await confirmDestructive(
       store.social ? 'Delete your account?' : 'Erase everything on this phone?',
       store.social
-        ? 'Your account and everything in it are erased: workouts, plans, sleep, body measurements and feedback. You leave your crews and families. This can’t be undone. Export a backup first if you want one.'
+        ? 'Your account and everything in it are erased: workouts, plans, sleep, body measurements and feedback. You leave all your groups. This can’t be undone. Export a backup first if you want one.'
         : 'Your workouts, plan, sleep and body measurements on this phone are erased. This can’t be undone.',
       store.social ? 'Delete account' : 'Erase',
     );
@@ -270,7 +270,7 @@ export default function DataScreen() {
       <Card>
         <Text style={type.heading}>Delete your data</Text>
         <Text style={type.small}>
-          Your health data (sleep and body measurements) is only visible to you, unless you share it with your family. It’s
+          Your health data (sleep and body measurements) is only visible to you, unless you share it with a group. It’s
           never sold or used for ads.
         </Text>
         <Button

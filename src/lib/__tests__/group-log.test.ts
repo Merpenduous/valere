@@ -12,31 +12,31 @@ import {
   startingRows,
   toggleOn,
 } from '../group-log';
-import type { Group, GroupMember, WorkoutSession } from '../types';
+import { DEFAULT_SHARING, type Group, type GroupMember, type WorkoutSession } from '../types';
 
 const member = (userId: string, displayName: string, canLogFor: boolean): GroupMember => ({
   userId,
   displayName,
   canLogFor,
+  sharing: { ...DEFAULT_SHARING, log: canLogFor },
   workoutsThisWeek: 0,
   plannedThisWeek: 3,
   lastWorkoutAt: null,
   todayStatus: '',
 });
-const group = (id: string, kind: Group['kind'], members: GroupMember[]): Group => ({
+const group = (id: string, members: GroupMember[]): Group => ({
   id,
-  kind,
   name: id,
   inviteCode: 'X',
   members,
-  letsMembersLogForMe: true,
+  mySharing: { ...DEFAULT_SHARING, log: true },
 });
 
 describe('partnerCandidates', () => {
-  it('lists me first, then allowed partners, then crew mates who have not opted in', () => {
+  it('lists me first, then allowed partners, then partners who have not opted in', () => {
     const groups = [
-      group('Crew', 'crew', [member('me', 'Me', true), member('cat', 'Cat', false), member('zed', 'Zed', true)]),
-      group('Family', 'family', [member('me', 'Me', true), member('ben', 'Ben', true)]),
+      group('Crew', [member('me', 'Me', true), member('cat', 'Cat', false), member('zed', 'Zed', true)]),
+      group('Family', [member('me', 'Me', true), member('ben', 'Ben', true)]),
     ];
     expect(partnerCandidates(groups, 'me').map((c) => [c.userId, c.allowed])).toEqual([
       ['me', true],
@@ -47,8 +47,8 @@ describe('partnerCandidates', () => {
   });
   it('allows someone who is in a family with me even if they have not opted in on our crew', () => {
     const groups = [
-      group('Crew', 'crew', [member('me', 'Me', true), member('ben', 'Ben', false)]),
-      group('Family', 'family', [member('me', 'Me', true), member('ben', 'Ben', true)]),
+      group('Crew', [member('me', 'Me', true), member('ben', 'Ben', false)]),
+      group('Family', [member('me', 'Me', true), member('ben', 'Ben', true)]),
     ];
     const ben = partnerCandidates(groups, 'me').find((c) => c.userId === 'ben');
     expect(ben).toMatchObject({ allowed: true, via: 'Family' });

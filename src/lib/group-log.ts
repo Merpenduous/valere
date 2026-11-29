@@ -42,8 +42,8 @@ const DEFAULT_SETS = 3;
 const DEFAULT_REPS = 10;
 
 /**
- * Everyone this phone's owner may log for, across their crews and family, with
- * the owner first. A crew mate who hasn't opted in is listed as not allowed,
+ * Everyone this phone's owner may log for, across all their groups, with
+ * the owner first. Someone who hasn't turned on logging is listed as not allowed,
  * so the screen can say why they can't be picked.
  */
 export function partnerCandidates(groups: Group[], me: string): (GroupPerson & { allowed: boolean; via: string })[] {

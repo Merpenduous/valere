@@ -4,7 +4,7 @@
  *
  * Privacy: health data is the person's alone. It is stored under their account
  * (users/{uid}/biometrics, readable and writable only by them, see
- * firestore.rules), never shared with crew or family, never used for ads or
+ * firestore.rules), shared only with groups they turn health sharing on for, never used for ads or
  * sold, and deleted with their account. Storage lives in biometrics-store.ts;
  * this file is the pure logic, so it can be tested.
  */
