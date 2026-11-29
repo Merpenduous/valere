@@ -214,13 +214,23 @@ type UserDoc = { displayName?: string; plannedPerWeek?: number; groupIds?: strin
 
 const MAX_SESSIONS = 200;
 
-function friendly(e: unknown): Error {
+/** The invite code is for a family, so joining needs the family consent step first. */
+export class FamilyConsentNeededError extends Error {
+  constructor() {
+    super('That code is for a family. Joining a family shares all your workouts, so confirm that first.');
+    this.name = 'FamilyConsentNeededError';
+  }
+}
+
+/** A readable error that keeps the callable's code (without the "functions/" prefix). */
+function friendly(e: unknown): Error & { code?: string } {
   const err = e as { code?: string; message?: string };
   const code = err.code?.replace(/^functions\//, '');
-  if (code === 'not-found') return new Error('No group found for that code.');
-  if (code === 'permission-denied') return new Error('You don’t have access to that.');
-  if (code === 'failed-precondition' || code === 'invalid-argument') return new Error(err.message ?? 'Check that and try again.');
-  return e instanceof Error ? e : new Error('Something went wrong. Try again.');
+  const out = (message: string) => Object.assign(new Error(message), { code });
+  if (code === 'not-found') return out('No group found for that code.');
+  if (code === 'permission-denied') return out('You don’t have access to that.');
+  if (code === 'failed-precondition' || code === 'invalid-argument') return out(err.message ?? 'Check that and try again.');
+  return e instanceof Error ? e : out('Something went wrong. Try again.');
 }
 
 export class FirestoreStore implements Store {
@@ -450,10 +460,17 @@ export class FirestoreStore implements Store {
   }
 
   async joinGroup(code: string, consentToShare: boolean): Promise<Group> {
-    const { groupId } = await this.call<{ code: string; consent: boolean }, { groupId: string }>('joinGroup', {
-      code: code.trim().toUpperCase(),
-      consent: consentToShare,
-    });
+    let groupId: string;
+    try {
+      ({ groupId } = await this.call<{ code: string; consent: boolean }, { groupId: string }>('joinGroup', {
+        code: code.trim().toUpperCase(),
+        consent: consentToShare,
+      }));
+    } catch (e) {
+      // joinGroup only refuses with failed-precondition when a family code arrives without consent.
+      if (!consentToShare && (e as { code?: string }).code === 'failed-precondition') throw new FamilyConsentNeededError();
+      throw e;
+    }
     return this.byId(groupId);
   }
 
