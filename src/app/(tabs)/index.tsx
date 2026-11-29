@@ -10,6 +10,7 @@ import { alternativeFor, DAY_NAMES, mondayOf, replaceExercise, todaysDay } from 
 import { generatePlan } from '@/lib/plan-service';
 import type { PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
+import { draftDayId } from '@/lib/workout-draft';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
@@ -48,6 +49,8 @@ export default function PlanScreen() {
   const today = todaysDay(plan);
   const todayDow = (new Date().getDay() + 6) % 7;
   const planDays = new Set(plan.days.map((d) => d.dayOfWeek));
+  // Re-read on every focus (data changes then), so it's fresh after a paused workout.
+  const pausedDayId = data ? draftDayId(store.userId, store.userId) : null;
 
   async function rebuild() {
     const answers = data?.profile?.answers;
@@ -131,6 +134,7 @@ export default function PlanScreen() {
       {plan.days.map((day) => {
         const isNext = today?.day.id === day.id;
         const done = doneDayIds.has(day.id);
+        const paused = pausedDayId === day.id;
         return (
           <Card key={day.id} highlight={isNext && !done}>
             <Text style={[type.label, isNext && { color: colors.blue }]}>
@@ -163,9 +167,9 @@ export default function PlanScreen() {
               </View>
             ))}
             {swapNote?.dayId === day.id ? <Text style={type.small}>{swapNote.text}</Text> : null}
-            {isNext ? (
+            {isNext || paused ? (
               <Button
-                label={done ? 'Do it again' : 'Start workout'}
+                label={paused ? 'Resume workout' : done ? 'Do it again' : 'Start workout'}
                 icon={<Icon name="play" color="#FFFFFF" size={18} />}
                 onPress={() => router.push({ pathname: '/workout', params: { day: day.id } })}
                 style={{ marginTop: space.sm }}
