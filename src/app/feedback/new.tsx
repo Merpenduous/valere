@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -15,6 +15,8 @@ const KINDS: { id: FeedbackKind; label: string; desc: string; placeholder: strin
 
 export default function NewFeedback() {
   const store = useStore();
+  // Which screen the Feedback button was pressed on, so we know where the problem is.
+  const { from } = useLocalSearchParams<{ from?: string }>();
   const [kind, setKind] = useState<FeedbackKind>('idea');
   const [title, setTitle] = useState('');
   const [body, setBody] = useState('');
@@ -26,7 +28,8 @@ export default function NewFeedback() {
     setBusy(true);
     setError(null);
     try {
-      await store.submitFeedback(kind, title, body);
+      const where = typeof from === 'string' && from ? `\n\nSent from: ${from}` : '';
+      await store.submitFeedback(kind, title, (body.trim() + where).trim());
       router.back();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not send it. Try again.');
@@ -75,7 +78,7 @@ export default function NewFeedback() {
         accessibilityLabelledBy="fbBody"
         value={body}
         onChangeText={setBody}
-        maxLength={2000}
+        maxLength={1900}
         multiline
         placeholder={current.placeholder}
         placeholderTextColor={colors.placeholder}

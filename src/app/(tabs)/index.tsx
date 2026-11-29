@@ -98,15 +98,6 @@ export default function PlanScreen() {
           </Text>
         </View>
         <View style={{ alignItems: 'flex-end', gap: space.sm }}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Feedback: report a bug or share an idea"
-            onPress={() => router.push('/feedback')}
-            hitSlop={8}
-            style={styles.feedback}>
-            <Icon name="feedback" color={colors.blue} size={16} />
-            <Text style={{ color: colors.blue, fontWeight: '700', fontSize: 13 }}>Feedback</Text>
-          </Pressable>
           <Text style={{ color: colors.green, fontWeight: '700' }}>
             {doneThisWeek.length} of {plan.days.length} done
           </Text>
@@ -227,15 +218,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.line,
-  },
-  feedback: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: colors.blueSoft,
   },
   swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft },
   dot: { width: 6, height: 6, borderRadius: 3 },
