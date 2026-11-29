@@ -9,6 +9,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Valere',
   slug: 'valere',
+  owner: 'bluegrass-digital-strategies',
   version: '0.1.0',
   orientation: 'portrait',
   icon: './assets/images/icon.png',
@@ -18,6 +19,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     bundleIdentifier: bundleId,
     usesAppleSignIn: true,
     supportsTablet: false,
+    // Only standard HTTPS, so no export-compliance paperwork; lets TestFlight builds go straight to testers.
+    infoPlist: { ITSAppUsesNonExemptEncryption: false },
   },
   android: {
     package: bundleId,
@@ -51,6 +54,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
   ],
+  extra: {
+    ...config.extra,
+    eas: { projectId: 'c91fa1dd-2f0d-4ead-90ed-1f35999c21ae' },
+  },
   experiments: {
     typedRoutes: true,
     reactCompiler: true,
