@@ -207,6 +207,27 @@ describe('feedback', () => {
     await assertFails(setDoc(doc(ben(), 'feedback/f1/votes/cat'), { uid: 'cat', value: 1 }));
     await assertSucceeds(deleteDoc(doc(ben(), 'feedback/f1/votes/ben')));
   });
+  it('a screenshot can be attached in the same batch, and anyone signed in can see it', async () => {
+    const img = (by, extra = {}) => ({ authorId: by, contentType: 'image/jpeg', data: 'abc', width: 10, height: 20, ...extra });
+    const send = (db, by, item, image) => {
+      const ref = doc(collection(db, 'feedback'));
+      const b = writeBatch(db);
+      b.set(ref, item);
+      b.set(doc(db, 'feedback', ref.id, 'attachments', 'image'), image);
+      return b.commit();
+    };
+    await assertSucceeds(send(dan(), 'dan', feedback('dan', { hasImage: true }), img('dan')));
+    await assertFails(send(dan(), 'dan', feedback('dan', { hasImage: false }), img('dan')));
+    await assertFails(send(dan(), 'dan', feedback('dan', { hasImage: true }), img('dan', { data: 'x'.repeat(900001) })));
+    await assertFails(send(dan(), 'dan', feedback('dan', { hasImage: true }), img('dan', { contentType: 'text/html' })));
+    // Not onto someone else's item.
+    await assertFails(setDoc(doc(dan(), 'feedback/f1/attachments/image'), img('dan')));
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'feedback/f1/attachments/image'), img('ann')));
+    await assertSucceeds(getDoc(doc(ben(), 'feedback/f1/attachments/image')));
+    await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'feedback/f1/attachments/image')));
+    await assertFails(deleteDoc(doc(ben(), 'feedback/f1/attachments/image')));
+    await assertSucceeds(deleteDoc(doc(ann(), 'feedback/f1/attachments/image')));
+  });
   it('you see your own votes, not other people\'s', async () => {
     await assertSucceeds(getDocs(query(collectionGroup(ben(), 'votes'), where('uid', '==', 'ben'))));
     await assertFails(getDocs(query(collectionGroup(ben(), 'votes'), where('uid', '==', 'cat'))));

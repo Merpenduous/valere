@@ -32,6 +32,7 @@ import { mondayOf } from './plan';
 
 import type {
   CardioEntry,
+  FeedbackImage,
   FeedbackItem,
   FeedbackKind,
   Group,
@@ -74,7 +75,9 @@ export interface Store {
   /** Crew opt-in: let this crew's members log workouts for you on their phone. */
   setCrewLogging(groupId: string, allow: boolean): Promise<void>;
   listFeedback(): Promise<FeedbackItem[]>;
-  submitFeedback(kind: FeedbackKind, title: string, body: string): Promise<void>;
+  submitFeedback(kind: FeedbackKind, title: string, body: string, image?: FeedbackImage | null): Promise<void>;
+  /** The screenshot or photo attached to a feedback item, if any. */
+  getFeedbackImage(id: string): Promise<FeedbackImage | null>;
   /** 1 up, -1 down, 0 takes the vote back. */
   voteFeedback(id: string, vote: Vote): Promise<void>;
   deleteFeedback(id: string): Promise<void>;
@@ -182,6 +185,9 @@ export class LocalStore implements Store {
   async submitFeedback() {
     throw new SocialUnavailableError();
   }
+  async getFeedbackImage(): Promise<FeedbackImage | null> {
+    return null;
+  }
   async voteFeedback() {
     throw new SocialUnavailableError();
   }
@@ -205,7 +211,8 @@ export class LocalStore implements Store {
 // users/{uid}/activity/{id}       when each workout happened, no sets (crew and family)
 // groups/{gid}                    crew or family; members and invite code
 // groups/{gid}/nudges/{id}        "time to train" nudges
-// feedback/{id}                   bugs and ideas from anyone signed in; votes/{uid} under each
+// feedback/{id}                   bugs and ideas from anyone signed in; votes/{uid} under each;
+//                                 attachments/image holds an optional screenshot (base64 JPEG)
 // scanUsage/{uid}                 daily equipment-scan count, written only by Cloud Functions
 // firestore.rules enforces who sees what.
 
@@ -512,13 +519,17 @@ export class FirestoreStore implements Store {
         down: x.down ?? 0,
         myVote: mine.get(d.id) ?? 0,
         mine: x.authorId === this.userId,
+        hasImage: x.hasImage === true,
       };
     });
   }
 
-  async submitFeedback(kind: FeedbackKind, title: string, body: string) {
+  async submitFeedback(kind: FeedbackKind, title: string, body: string, image?: FeedbackImage | null) {
     const me = await getDoc(doc(this.db, 'users', this.userId));
-    await addDoc(collection(this.db, 'feedback'), {
+    const ref = doc(collection(this.db, 'feedback'));
+    // One batch, so an item never says it has an image that failed to save.
+    const batch = writeBatch(this.db);
+    batch.set(ref, {
       kind,
       title: title.trim().slice(0, 120),
       body: body.trim().slice(0, 2000),
@@ -529,8 +540,26 @@ export class FirestoreStore implements Store {
       status: 'open',
       up: 0,
       down: 0,
+      hasImage: !!image,
       createdAt: serverTimestamp(),
     });
+    if (image) {
+      batch.set(doc(this.db, 'feedback', ref.id, 'attachments', 'image'), {
+        authorId: this.userId,
+        contentType: 'image/jpeg',
+        data: image.base64,
+        width: Math.round(image.width),
+        height: Math.round(image.height),
+      });
+    }
+    await batch.commit();
+  }
+
+  async getFeedbackImage(id: string): Promise<FeedbackImage | null> {
+    const snap = await getDoc(doc(this.db, 'feedback', id, 'attachments', 'image'));
+    const x = snap.data();
+    if (!x || typeof x.data !== 'string') return null;
+    return { base64: x.data, width: x.width ?? 1, height: x.height ?? 1 };
   }
 
   async voteFeedback(id: string, vote: Vote) {
@@ -541,6 +570,8 @@ export class FirestoreStore implements Store {
   }
 
   async deleteFeedback(id: string) {
+    // Firestore keeps subcollections when a document is deleted, so remove the image first.
+    await deleteDoc(doc(this.db, 'feedback', id, 'attachments', 'image'));
     await deleteDoc(doc(this.db, 'feedback', id));
   }
 
