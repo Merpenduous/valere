@@ -1,5 +1,5 @@
 // Valere's server code. Everything that changes group membership runs here, so
-// the database rules can trust users/{uid}.groupIds and familyIds.
+// the database rules can trust users/{uid}.groupIds.
 //
 // Deploy:  firebase deploy --only functions
 // Claude:  no API key. generatePlan runs as the valere-functions service account
@@ -33,7 +33,48 @@ const MAX_IMAGE_BASE64 = 5_000_000;
 const FUNCTIONS_SERVICE_ACCOUNT = process.env.VALERE_FUNCTIONS_SA || 'valere-functions@valere-b5411.iam.gserviceaccount.com';
 const ANTHROPIC_AUDIENCE = 'https://api.anthropic.com';
 
-type Kind = 'crew' | 'family';
+/** What a member shares with a group. Each maps to a list of group ids on users/{uid}. */
+const SHARING_FIELDS = {
+  progress: 'progressGroupIds',
+  workouts: 'workoutGroupIds',
+  health: 'healthGroupIds',
+  log: 'logGroupIds',
+} as const;
+type SharingKey = keyof typeof SHARING_FIELDS;
+type Sharing = Record<SharingKey, boolean>;
+
+/**
+ * What to share on joining or starting a group. New app builds send `share`.
+ * Builds from before crews and families merged send `consent` (true only after
+ * the old family consent screen) or a `kind` of 'family' on create; those keep
+ * the old family terms: progress, workouts and logging, never health.
+ */
+function sharingFrom(data: unknown, legacyFamily: boolean): Sharing {
+  const d = (data ?? {}) as { share?: Partial<Record<SharingKey, unknown>> };
+  if (d.share && typeof d.share === 'object') {
+    return {
+      progress: d.share.progress !== false,
+      workouts: d.share.workouts === true,
+      health: d.share.health === true,
+      log: d.share.log === true,
+    };
+  }
+  return { progress: true, workouts: legacyFamily, health: false, log: legacyFamily };
+}
+
+/** users/{uid} changes for joining (with these choices) or leaving a group. */
+function membershipUpdate(groupId: string, add: boolean, sharing?: Sharing) {
+  const union = FieldValue.arrayUnion(groupId);
+  const remove = FieldValue.arrayRemove(groupId);
+  const out: Record<string, FieldValue> = { groupIds: add ? union : remove };
+  for (const [key, field] of Object.entries(SHARING_FIELDS) as [SharingKey, string][]) {
+    // Leaving takes back every kind of sharing with that group.
+    if (!add) out[field] = remove;
+    else if (sharing?.[key]) out[field] = union;
+  }
+  if (!add) out.familyIds = remove;
+  return out;
+}
 
 function uidOf(req: CallableRequest): string {
   if (!req.auth) throw new HttpsError('unauthenticated', 'Sign in first.');
@@ -46,18 +87,12 @@ function newCode(): string {
   return [...randomBytes(8)].map((b) => alphabet[b % alphabet.length]).join('');
 }
 
-function membershipUpdate(groupId: string, kind: Kind, add: boolean) {
-  const op = add ? FieldValue.arrayUnion(groupId) : FieldValue.arrayRemove(groupId);
-  // Leaving also takes back "let my crew log for me" for that group.
-  const optIn = add ? {} : { logGroupIds: op };
-  return kind === 'family' ? { groupIds: op, familyIds: op, ...optIn } : { groupIds: op, ...optIn };
-}
-
 export const createGroup = onCall(async (req) => {
   const uid = uidOf(req);
-  const kind = req.data?.kind as Kind;
-  if (kind !== 'crew' && kind !== 'family') throw new HttpsError('invalid-argument', 'kind must be crew or family.');
-  const name = String(req.data?.name ?? '').trim().slice(0, 60) || (kind === 'family' ? 'My family' : 'My crew');
+  // `kind` is only sent by builds from before crews and families merged.
+  const legacyFamily = req.data?.kind === 'family';
+  const name = String(req.data?.name ?? '').trim().slice(0, 60) || 'My group';
+  const sharing = sharingFrom(req.data, legacyFamily);
 
   const ref = db.collection('groups').doc();
   await db.runTransaction(async (tx) => {
@@ -69,16 +104,13 @@ export const createGroup = onCall(async (req) => {
       code = newCode();
     }
     tx.set(ref, {
-      kind,
       name,
       inviteCode: code,
       createdBy: uid,
       memberIds: [uid],
-      // Starting a family is the creator's consent to share with whoever joins it.
-      consented: kind === 'family' ? [uid] : [],
       createdAt: FieldValue.serverTimestamp(),
     });
-    tx.set(db.collection('users').doc(uid), membershipUpdate(ref.id, kind, true), { merge: true });
+    tx.set(db.collection('users').doc(uid), membershipUpdate(ref.id, true, sharing), { merge: true });
   });
   return { groupId: ref.id };
 });
@@ -86,27 +118,18 @@ export const createGroup = onCall(async (req) => {
 export const joinGroup = onCall(async (req) => {
   const uid = uidOf(req);
   const code = String(req.data?.code ?? '').trim().toUpperCase();
-  const consent = req.data?.consent === true;
   if (code.length < 4) throw new HttpsError('invalid-argument', 'Enter the invite code.');
 
   const found = await db.collection('groups').where('inviteCode', '==', code).limit(1).get();
   if (found.empty) throw new HttpsError('not-found', 'No group found for that code.');
   const ref = found.docs[0].ref;
+  const sharing = sharingFrom(req.data, req.data?.consent === true);
 
   await db.runTransaction(async (tx) => {
     const g = await tx.get(ref);
-    const kind = g.get('kind') as Kind;
-    if (kind === 'family' && !consent) {
-      throw new HttpsError(
-        'failed-precondition',
-        'Joining a family shares all your workouts with its members. Confirm that to join.',
-      );
-    }
-    tx.update(ref, {
-      memberIds: FieldValue.arrayUnion(uid),
-      ...(kind === 'family' ? { consented: FieldValue.arrayUnion(uid) } : {}),
-    });
-    tx.set(db.collection('users').doc(uid), membershipUpdate(ref.id, kind, true), { merge: true });
+    if (!g.exists) throw new HttpsError('not-found', 'No group found for that code.');
+    tx.update(ref, { memberIds: FieldValue.arrayUnion(uid) });
+    tx.set(db.collection('users').doc(uid), membershipUpdate(ref.id, true, sharing), { merge: true });
   });
   return { groupId: ref.id };
 });
@@ -124,15 +147,54 @@ export const leaveGroup = onCall(async (req) => {
     if (members.length === 0) tx.delete(ref);
     else tx.update(ref, { memberIds: members, consented: FieldValue.arrayRemove(uid) });
     // Sharing stops as soon as this lands: the rules read these lists.
-    tx.set(db.collection('users').doc(uid), membershipUpdate(groupId, g.get('kind') as Kind, false), { merge: true });
+    tx.set(db.collection('users').doc(uid), membershipUpdate(groupId, false), { merge: true });
   });
   return { ok: true };
 });
 
+/**
+ * One-time move from crews and families to one kind of group. Safe to run any
+ * number of times, by anyone signed in (the app calls it on the Partners tab):
+ * it only touches groups that still have the old `kind` field.
+ *   - Family: every member already consented to share workouts and to be
+ *     logged for, so they keep progress, workouts and logging. Health only for
+ *     members who had turned on "share health data with family".
+ *   - Crew: every member keeps progress. Logging stays as each member set it.
+ * Then `kind` moves to `formerKind`, so a group is never moved twice.
+ */
+export const upgradeGroups = onCall(async (req) => {
+  uidOf(req);
+  const old = await db.collection('groups').where('kind', 'in', ['crew', 'family']).limit(200).get();
+  let moved = 0;
+  for (const g of old.docs) {
+    const family = g.get('kind') === 'family';
+    const members = (g.get('memberIds') as string[] | undefined) ?? [];
+    const healthOn = family
+      ? await Promise.all(
+          members.map(async (m) => {
+            const s = await db.doc(`users/${m}/health/settings`).get();
+            return s.exists && s.get('shareWithFamily') === true;
+          }),
+        )
+      : members.map(() => false);
+    const batch = db.batch();
+    members.forEach((m, i) => {
+      const sharing: Sharing = { progress: true, workouts: family, log: family, health: healthOn[i] };
+      const update = membershipUpdate(g.id, true, sharing);
+      delete update.groupIds; // Membership is unchanged.
+      batch.set(db.doc(`users/${m}`), update, { merge: true });
+    });
+    batch.update(g.ref, { formerKind: g.get('kind'), kind: FieldValue.delete() });
+    await batch.commit();
+    moved++;
+  }
+  return { moved };
+});
+
 // Deletes your account and everything stored about you: profile, plans,
 // workouts, sleep, body measurements, health settings, your feedback posts and
-// votes, nudges you sent or got, and your sign-in. Leaves your crews and
-// families first so nobody keeps a link to you.
+// votes, nudges you sent or got, and your sign-in. Leaves your groups first
+// so nobody keeps a link to you.
 export const deleteAccount = onCall(async (req) => {
   const uid = uidOf(req);
   const userRef = db.collection('users').doc(uid);

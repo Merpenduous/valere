@@ -2,27 +2,30 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { CrewFamilyGrid } from '@/components/crew-family-grid';
+import { SharingGrid } from '@/components/sharing-grid';
+import { SharingSwitches } from '@/components/sharing-switches';
 import { Avatar, Button, Card, CoachCard, ErrorText, Loading, ProgressBar, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
-import { FamilyConsentNeededError } from '@/lib/store';
-import type { Group, GroupKind } from '@/lib/types';
+import { confirmSharing } from '@/lib/sharing';
+import { DEFAULT_SHARING, type Group, type SharingKey } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
+
+const NEW = 'new';
 
 export default function PartnersScreen() {
   const store = useStore();
   const { signOut } = useAuth();
-  const [tab, setTab] = useState<GroupKind>('crew');
-  const { data: groups, loading, error, reload } = useFocusData(() => store.listGroups());
+  const [picked, setPicked] = useState<string | null>(null);
+  const { data: groups, loading, error, reload, setData } = useFocusData(() => store.listGroups());
 
   if (!store.social) {
     return (
       <Screen>
         <Text style={type.display}>Partners</Text>
         <CoachCard title="Better together">
-          Crews and families need an account so your partners can see your progress. Sign in with Apple or Google to
-          invite a workout partner or join your family.
+          Training groups need an account so your partners can see your progress. Sign in with Apple or Google to invite
+          a workout partner or someone you live with.
         </CoachCard>
         <Button label="Sign in" onPress={signOut} />
       </Screen>
@@ -30,38 +33,58 @@ export default function PartnersScreen() {
   }
   if (loading && !groups) return <Loading />;
 
-  const group = groups?.find((g) => g.kind === tab);
+  const list = groups ?? [];
+  const current = picked === NEW ? null : (list.find((g) => g.id === picked) ?? list[0] ?? null);
 
   return (
     <Screen>
       <Text style={type.display} accessibilityRole="header">
         Partners
       </Text>
-      <View style={styles.seg} accessibilityRole="tablist">
-        {(['crew', 'family'] as const).map((k) => (
+      {list.length ? (
+        <View style={styles.seg} accessibilityRole="tablist">
+          {list.map((g) => (
+            <Pressable
+              key={g.id}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: current?.id === g.id }}
+              onPress={() => setPicked(g.id)}
+              style={[styles.segBtn, current?.id === g.id && styles.segOn]}>
+              <Text style={[styles.segText, { color: current?.id === g.id ? colors.ink : colors.muted }]} numberOfLines={1}>
+                {g.name}
+              </Text>
+            </Pressable>
+          ))}
           <Pressable
-            key={k}
             accessibilityRole="tab"
-            accessibilityState={{ selected: tab === k }}
-            onPress={() => setTab(k)}
-            style={[styles.segBtn, tab === k && styles.segOn]}>
-            <Text style={[styles.segText, { color: tab === k ? colors.ink : colors.muted }]}>
-              {k === 'crew' ? 'Crew' : 'Family'}
-            </Text>
-            <Text style={styles.segSub}>{k === 'crew' ? 'Workout mates' : 'Shares everything'}</Text>
+            accessibilityLabel="Start or join another group"
+            accessibilityState={{ selected: !current }}
+            onPress={() => setPicked(NEW)}
+            style={[styles.segBtn, styles.segNew, !current && styles.segOn]}>
+            <Text style={[styles.segText, { color: !current ? colors.ink : colors.muted }]}>+ New</Text>
           </Pressable>
-        ))}
-      </View>
-      <CrewFamilyGrid selected={tab} initiallyOpen={!groups?.length} />
+        </View>
+      ) : null}
       <ErrorText>{error}</ErrorText>
-      {group ? (
-        tab === 'crew' ? (
-          <CrewView group={group} onChange={reload} />
-        ) : (
-          <FamilyView group={group} onChange={reload} />
-        )
+      {current ? (
+        <GroupView
+          key={current.id}
+          group={current}
+          onChange={reload}
+          onSharing={(g) => setData(list.map((x) => (x.id === g.id ? g : x)))}
+          onLeft={() => {
+            setPicked(null);
+            reload();
+          }}
+        />
       ) : (
-        <StartOrJoin kind={tab} onDone={reload} />
+        <StartOrJoin
+          first={list.length === 0}
+          onDone={(id) => {
+            setPicked(id);
+            reload();
+          }}
+        />
       )}
       <Button label="Send feedback or vote on ideas" variant="outline" onPress={() => router.push('/feedback')} />
       <Button label="Your data: export or delete account" variant="ghost" onPress={() => router.push('/data')} />
@@ -70,44 +93,21 @@ export default function PartnersScreen() {
   );
 }
 
-function StartOrJoin({ kind, onDone }: { kind: GroupKind; onDone: () => void }) {
+function StartOrJoin({ first, onDone }: { first: boolean; onDone: (groupId: string) => void }) {
   const store = useStore();
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const isFamily = kind === 'family';
 
   async function create() {
     setBusy(true);
     setError(null);
     try {
-      await store.createGroup(kind, name.trim() || (isFamily ? 'My family' : 'My crew'));
-      onDone();
+      const g = await store.createGroup(name.trim() || 'My group', DEFAULT_SHARING);
+      onDone(g.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not create it.');
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function join() {
-    if (isFamily) {
-      // Families need explicit consent first.
-      router.push({ pathname: '/family/join', params: { code: code.trim() } });
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await store.joinGroup(code, false);
-      onDone();
-    } catch (e) {
-      if (e instanceof FamilyConsentNeededError) {
-        // A family code typed on the Crew tab: take them to the family consent step instead of a dead end.
-        router.push({ pathname: '/family/join', params: { code: code.trim(), wasCrew: '1' } });
-        return;
-      }
-      setError(e instanceof Error ? e.message : 'Could not join.');
     } finally {
       setBusy(false);
     }
@@ -115,22 +115,23 @@ function StartOrJoin({ kind, onDone }: { kind: GroupKind; onDone: () => void }) 
 
   return (
     <>
-      <CoachCard title={isFamily ? 'Train as a family' : 'Find your crew'}>
-        {isFamily
-          ? 'For people you live with. Everyone in a family sees all of each other’s workouts, sets and plans, and can log a session for someone who forgot their phone.'
-          : 'For gym buddies and friends. Your crew sees how many workouts you’ve done this week, never your sets or weights, and can nudge you if you fall behind.'}
+      <CoachCard title={first ? 'Train with partners' : 'Another group'}>
+        {first
+          ? 'Start a group for your gym buddies, your household, or both. Everyone chooses for themselves what to share: weekly progress, full workouts, health data, and whether others can log for them.'
+          : 'You can be in more than one group, and share different things with each. For example, progress with gym friends and everything with family.'}
       </CoachCard>
       <Card>
-        <Text style={type.heading}>Start a {kind}</Text>
+        <Text style={type.heading}>Start a group</Text>
         <TextInput
-          accessibilityLabel={`${kind} name`}
+          accessibilityLabel="Group name"
           value={name}
           onChangeText={setName}
-          placeholder={isFamily ? 'e.g. The Rivera family' : 'e.g. Morning Lifters'}
+          placeholder="e.g. Morning Lifters or The Riveras"
           placeholderTextColor={colors.placeholder}
           style={styles.input}
         />
-        <Button label={`Create ${kind}`} loading={busy} onPress={create} />
+        <Text style={type.small}>You start out sharing weekly progress only. Change it any time.</Text>
+        <Button label="Create group" loading={busy} onPress={create} />
       </Card>
       <Card>
         <Text style={type.heading}>Have an invite code?</Text>
@@ -143,7 +144,12 @@ function StartOrJoin({ kind, onDone }: { kind: GroupKind; onDone: () => void }) 
           placeholderTextColor={colors.placeholder}
           style={styles.input}
         />
-        <Button label={`Join ${kind}`} variant="outline" disabled={code.trim().length < 4} loading={busy} onPress={join} />
+        <Button
+          label="Join group"
+          variant="outline"
+          disabled={code.trim().length < 4}
+          onPress={() => router.push({ pathname: '/group/join', params: { code: code.trim().toUpperCase() } })}
+        />
       </Card>
       <ErrorText>{error}</ErrorText>
     </>
@@ -163,36 +169,35 @@ function TrainTogetherCard({ group }: { group: Group }) {
   );
 }
 
-function CrewLoggingCard({ group, onChange }: { group: Group; onChange: () => void }) {
+function MySharingCard({ group, onSharing }: { group: Group; onSharing: (g: Group) => void }) {
   const store = useStore();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const on = group.letsMembersLogForMe;
+
+  async function change(key: SharingKey, next: boolean) {
+    if (next && !(await confirmSharing(key, group.name))) return;
+    setBusy(true);
+    setError(null);
+    const before = group;
+    onSharing({ ...group, mySharing: { ...group.mySharing, [key]: next } });
+    try {
+      await store.setSharing(group.id, key, next);
+    } catch (e) {
+      onSharing(before);
+      setError(e instanceof Error ? e.message : 'Could not change that. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <Card>
-      <Text style={type.heading}>Let my crew log for me</Text>
+      <Text style={type.heading}>What I share with {group.name}</Text>
       <Text style={type.small}>
-        {on
-          ? `Anyone in ${group.name} can add workouts to your history when you train together on their phone. They still can’t see your past sets.`
-          : 'Turn this on so a crew mate can log your sets on their phone when you train together. They won’t see your past workouts.'}
+        Members always see your name and how many days a week you plan to train. The rest is your choice, for this group
+        only.
       </Text>
-      <Button
-        label={on ? 'Turn off' : 'Turn on'}
-        variant={on ? 'ghost' : 'outline'}
-        loading={busy}
-        onPress={async () => {
-          setBusy(true);
-          setError(null);
-          try {
-            await store.setCrewLogging(group.id, !on);
-            onChange();
-          } catch (e) {
-            setError(e instanceof Error ? e.message : 'Could not change that. Try again.');
-          } finally {
-            setBusy(false);
-          }
-        }}
-      />
+      <SharingSwitches value={group.mySharing} onChange={change} disabled={busy} />
       <ErrorText>{error}</ErrorText>
     </Card>
   );
@@ -206,11 +211,11 @@ function InviteCard({ group }: { group: Group }) {
         {group.inviteCode}
       </Text>
       <Button
-        label={group.kind === 'family' ? 'Invite a family member' : 'Invite a workout partner'}
+        label="Invite a partner"
         variant="outline"
         onPress={() =>
           Share.share({
-            message: `Join my ${group.kind} “${group.name}” on Valere. Open the app, go to Partners, and enter code ${group.inviteCode}.`,
+            message: `Join my group “${group.name}” on Valere. Open the app, go to Partners, and enter code ${group.inviteCode}.`,
           })
         }
       />
@@ -218,21 +223,32 @@ function InviteCard({ group }: { group: Group }) {
   );
 }
 
-function CrewView({ group, onChange }: { group: Group; onChange: () => void }) {
+function GroupView({
+  group,
+  onChange,
+  onSharing,
+  onLeft,
+}: {
+  group: Group;
+  onChange: () => void;
+  onSharing: (g: Group) => void;
+  onLeft: () => void;
+}) {
   const store = useStore();
   const [nudged, setNudged] = useState<Set<string>>(new Set());
-  const total = group.members.reduce((n, m) => n + m.workoutsThisWeek, 0);
-  const planned = group.members.reduce((n, m) => n + m.plannedThisWeek, 0);
+  const counted = group.members.filter((m) => m.sharing.progress || m.sharing.workouts);
+  const total = counted.reduce((n, m) => n + m.workoutsThisWeek, 0);
+  const planned = counted.reduce((n, m) => n + m.plannedThisWeek, 0);
 
   return (
     <>
-      <View style={styles.crewCard}>
-        <Text style={[type.label, { color: '#DCE4FF' }]}>YOUR CREW</Text>
+      <View style={styles.banner}>
+        <Text style={[type.label, { color: '#DCE4FF' }]}>YOUR GROUP</Text>
         <Text style={{ fontSize: 22, fontWeight: '700', color: '#FFFFFF' }}>{group.name}</Text>
         <Text style={{ color: '#F0F3FF', fontSize: 13 }}>
-          {total} of {planned || '–'} crew workouts done this week
+          {total} of {planned || '–'} workouts done this week
+          {counted.length < group.members.length ? ` · ${group.members.length - counted.length} keep progress private` : ''}
         </Text>
-        <Text style={{ color: '#DCE4FF', fontSize: 12 }}>Your crew sees workout counts, not your sets or weights.</Text>
         <View style={{ height: 8, borderRadius: 4, backgroundColor: '#5E80FF', overflow: 'hidden' }}>
           <View style={{ width: `${planned ? Math.min(100, (total / planned) * 100) : 0}%`, height: 8, backgroundColor: '#FFFFFF' }} />
         </View>
@@ -241,18 +257,36 @@ function CrewView({ group, onChange }: { group: Group; onChange: () => void }) {
         <Text style={type.heading}>This week</Text>
         {group.members.map((m, i) => {
           const me = m.userId === store.userId;
-          const behind = !me && m.workoutsThisWeek < Math.ceil(m.plannedThisWeek / 2);
+          const shows = me || m.sharing.progress || m.sharing.workouts;
+          const behind = !me && shows && m.workoutsThisWeek < Math.ceil(m.plannedThisWeek / 2);
+          // Logging from their own plan needs their plan, so it takes workouts sharing too.
+          const logFromPlan = !me && m.canLogFor && m.sharing.workouts;
           return (
             <View key={m.userId} style={styles.member}>
               <Avatar name={m.displayName} index={i} />
               <View style={{ flex: 1 }}>
                 <Text style={[type.body, { fontWeight: '700' }]}>{me ? 'You' : m.displayName}</Text>
-                <Text style={type.small}>
-                  {m.workoutsThisWeek} of {m.plannedThisWeek || '–'} workouts
-                </Text>
-                <ProgressBar value={m.plannedThisWeek ? m.workoutsThisWeek / m.plannedThisWeek : 0} color={colors.green} />
+                {shows ? (
+                  <>
+                    <Text style={type.small}>
+                      {m.workoutsThisWeek} of {m.plannedThisWeek || '–'} workouts · {m.todayStatus}
+                    </Text>
+                    <ProgressBar value={m.plannedThisWeek ? m.workoutsThisWeek / m.plannedThisWeek : 0} color={colors.green} />
+                  </>
+                ) : (
+                  <Text style={type.small}>Keeps progress private</Text>
+                )}
               </View>
-              {behind ? (
+              {logFromPlan ? (
+                <Button
+                  label={`Log for ${m.displayName.split(' ')[0]}`}
+                  variant="outline"
+                  style={{ minHeight: 44, paddingHorizontal: 12 }}
+                  onPress={() =>
+                    router.push({ pathname: '/group/log/[userId]', params: { userId: m.userId, name: m.displayName } })
+                  }
+                />
+              ) : behind ? (
                 <Button
                   label={nudged.has(m.userId) ? 'Nudged' : 'Nudge'}
                   variant={nudged.has(m.userId) ? 'ghost' : 'outline'}
@@ -269,64 +303,15 @@ function CrewView({ group, onChange }: { group: Group; onChange: () => void }) {
         })}
       </Card>
       <TrainTogetherCard group={group} />
-      <CrewLoggingCard group={group} onChange={onChange} />
+      {group.members.length > 1 ? <SharingGrid group={group} me={store.userId} /> : null}
+      <MySharingCard group={group} onSharing={onSharing} />
       <InviteCard group={group} />
       <Button
-        label="Leave crew"
+        label={`Leave ${group.name} and stop sharing`}
         variant="ghost"
         onPress={async () => {
           await store.leaveGroup(group.id);
-          onChange();
-        }}
-      />
-    </>
-  );
-}
-
-function FamilyView({ group, onChange }: { group: Group; onChange: () => void }) {
-  const store = useStore();
-  return (
-    <>
-      <View style={styles.familyCard}>
-        <Text style={{ fontSize: 22, fontWeight: '700', color: colors.ink }}>{group.name}</Text>
-        <Text style={{ fontSize: 13, color: colors.ink, lineHeight: 18 }}>
-          {group.members.length} members. Everyone can see each other’s training and log workouts for each other.
-        </Text>
-      </View>
-      <Card>
-        <Text style={type.heading}>Today</Text>
-        {group.members.map((m, i) => {
-          const me = m.userId === store.userId;
-          return (
-            <View key={m.userId} style={styles.member}>
-              <Avatar name={m.displayName} index={i} />
-              <View style={{ flex: 1 }}>
-                <Text style={[type.body, { fontWeight: '700' }]}>{me ? 'You' : m.displayName}</Text>
-                <Text style={type.small}>
-                  {m.todayStatus} · {m.workoutsThisWeek} this week
-                </Text>
-              </View>
-              {!me ? (
-                <Button
-                  label={`Log for ${m.displayName.split(' ')[0]}`}
-                  variant="outline"
-                  style={{ minHeight: 44, paddingHorizontal: 12 }}
-                  onPress={() =>
-                    router.push({ pathname: '/family/log/[userId]', params: { userId: m.userId, name: m.displayName } })
-                  }
-                />
-              ) : null}
-            </View>
-          );
-        })}
-      </Card>
-      <TrainTogetherCard group={group} />
-      <InviteCard group={group} />
-      <Button
-        label="Leave family and stop sharing"
-        variant="ghost"
-        onPress={async () => {
-          await store.leaveGroup(group.id);
+          onLeft();
           onChange();
         }}
       />
@@ -335,11 +320,11 @@ function FamilyView({ group, onChange }: { group: Group; onChange: () => void })
 }
 
 const styles = StyleSheet.create({
-  seg: { flexDirection: 'row', gap: 4, padding: 4, borderRadius: radius.md, backgroundColor: '#E9EDF2' },
-  segBtn: { flex: 1, minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingVertical: 6 },
+  seg: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, padding: 4, borderRadius: radius.md, backgroundColor: '#E9EDF2' },
+  segBtn: { flexGrow: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 12 },
+  segNew: { flexGrow: 0 },
   segOn: { backgroundColor: colors.card },
   segText: { fontSize: 14, fontWeight: '700' },
-  segSub: { fontSize: 11, color: colors.muted, marginTop: 1 },
   input: {
     minHeight: 48,
     borderWidth: 1,
@@ -350,7 +335,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     color: colors.ink,
   },
-  crewCard: { backgroundColor: colors.blue, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
-  familyCard: { backgroundColor: colors.orange, borderRadius: radius.lg, padding: space.lg, gap: 6 },
+  banner: { backgroundColor: colors.blue, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
   member: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line },
 });

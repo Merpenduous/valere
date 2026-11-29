@@ -4,7 +4,6 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -20,8 +19,8 @@ import type { Store } from './store';
 
 // ---------- Storage ----------
 //
-// Signed in: users/{uid}/sleep/{night}, readable only by you (and by family
-// only if you turn on health sharing). Demo mode: on this device only.
+// Signed in: users/{uid}/sleep/{night}, readable only by you, and by groups you turn
+// on health sharing for. Demo mode: on this device only.
 // The raw screen events never leave the phone; only the confirmed night is saved.
 
 const MAX_NIGHTS = 120;
@@ -70,24 +69,7 @@ export async function deleteSleep(store: Store, night: string): Promise<void> {
   await deleteDoc(doc(firebase.db, 'users', store.userId, 'sleep', night));
 }
 
-// ---------- Family sharing of health data (sleep and body measurements) ----------
-//
-// users/{uid}/health/settings { shareWithFamily }. Off unless you turn it on.
-
-export async function getHealthSharing(store: Store): Promise<boolean> {
-  if (!store.social || !firebase) return false;
-  const snap = await getDoc(doc(firebase.db, 'users', store.userId, 'health', 'settings'));
-  return snap.exists() && snap.data().shareWithFamily === true;
-}
-
-export async function setHealthSharing(store: Store, share: boolean): Promise<void> {
-  if (!store.social || !firebase) return;
-  await setDoc(
-    doc(firebase.db, 'users', store.userId, 'health', 'settings'),
-    { shareWithFamily: share, updatedAt: serverTimestamp() },
-    { merge: true },
-  );
-}
+// Who else can see health data is chosen per group (users/{uid}.healthGroupIds); see sharing.ts.
 
 /** Deletes every night of sleep, every body measurement and your health settings. */
 export async function deleteAllHealthData(store: Store): Promise<void> {

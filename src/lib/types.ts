@@ -143,7 +143,19 @@ export type Profile = {
   answers: OnboardingAnswers | null;
 };
 
-export type GroupKind = 'crew' | 'family';
+/**
+ * What someone shares with one group. Each is their own choice, per group.
+ * progress: when they trained (no sets). On when you join; can be turned off.
+ * workouts: plans, every set, and coaching basics. Off unless they consent.
+ * health: sleep and body measurements. Off unless they consent.
+ * log: group mates may add workouts to their history on a shared phone.
+ */
+export type Sharing = { progress: boolean; workouts: boolean; health: boolean; log: boolean };
+export type SharingKey = keyof Sharing;
+
+export const NO_SHARING: Sharing = { progress: false, workouts: false, health: false, log: false };
+/** What joining or starting a group shares unless you change it. */
+export const DEFAULT_SHARING: Sharing = { ...NO_SHARING, progress: true };
 
 export type GroupMember = {
   userId: string;
@@ -152,18 +164,19 @@ export type GroupMember = {
   plannedThisWeek: number;
   lastWorkoutAt: string | null;
   todayStatus: string;
-  /** You may log sets for them on a shared phone: family, or a crew mate who turned it on. */
+  /** What this member shares with this group. Always all true for you. */
+  sharing: Sharing;
+  /** You may log sets for them on a shared phone: it's you, or they turned on logging for this group. */
   canLogFor: boolean;
 };
 
 export type Group = {
   id: string;
-  kind: GroupKind;
   name: string;
   inviteCode: string;
   members: GroupMember[];
-  /** Crew only: you let this crew's members log workouts for you. Always true in a family. */
-  letsMembersLogForMe: boolean;
+  /** What you share with this group. */
+  mySharing: Sharing;
 };
 
 export type FeedbackKind = 'bug' | 'idea' | 'other';

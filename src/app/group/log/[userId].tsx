@@ -8,7 +8,7 @@ import { useStore } from '@/lib/auth';
 import { todaysDay } from '@/lib/plan';
 import { useFocusData } from '@/lib/use-async';
 
-/** Log a workout on behalf of a family member, using their plan and their weights. */
+/** Log a workout for a group mate who shares their plan and lets you log for them, using their weights. */
 export default function LogForMember() {
   const { userId, name } = useLocalSearchParams<{ userId: string; name?: string }>();
   const store = useStore();
@@ -25,7 +25,10 @@ export default function LogForMember() {
   if (error) {
     return (
       <Screen>
-        <CoachCard title="Can’t open their plan">{error}</CoachCard>
+        <CoachCard title="Can’t open their plan">
+          {error} {first} may have stopped sharing their workouts with you. You can still log for them with Log a group
+          workout on Partners.
+        </CoachCard>
         <Button label="Back" onPress={() => router.back()} />
       </Screen>
     );

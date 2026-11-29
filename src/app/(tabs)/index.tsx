@@ -131,7 +131,7 @@ function DayCard({ day, done, paused, early }: { day: PlanDay; done: boolean; pa
       />
       {store.social ? (
         <Button
-          label="Start with family or crew"
+          label="Start with partners"
           variant="outline"
           accessibilityHint="Log everyone’s sets on this phone, and choose who does each exercise."
           onPress={() => router.push({ pathname: '/group-log', params: { day: day.id } })}

@@ -16,7 +16,7 @@ const config = {
 
 /**
  * Null when the Firebase keys are not set. The app then runs in demo mode:
- * data stays on the device and sign-in, crews and families are unavailable.
+ * data stays on the device and sign-in and groups are unavailable.
  */
 export type Backend = { app: FirebaseApp; auth: Auth; db: Firestore; functions: Functions };
 

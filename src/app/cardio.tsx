@@ -17,7 +17,7 @@ type Params = {
   day?: string;
   /** A workout saved a moment ago: the cardio is added to it instead of making a second workout. */
   session?: string;
-  /** Family member being logged for. */
+  /** Group mate being logged for. */
   userId?: string;
   name?: string;
 };

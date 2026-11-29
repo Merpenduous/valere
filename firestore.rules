@@ -2,22 +2,24 @@ rules_version = '2';
 
 // Who can see what in Valere:
 //   - You see and change everything of your own.
-//   - Crew members (and family) see each other's name, planned days and when
-//     they trained (users/{uid} and activity), never sets or plans.
-//   - Family members, who all consented when they joined, also see each other's
-//     plans and every set, and can log a workout for each other. A workout
-//     records who logged it, and only that person can change it.
-//   - A crew member can turn on "let my crew log for me" (logGroupIds on their
-//     own user doc). Then the crew's members can add workouts to their history
-//     on a shared phone. That does not let the crew read their sets.
-//   - Family can also read each other's coach/basics (birth year, experience,
-//     goals, sore spots) so a shared phone suggests the right weights.
-//   - Health data (sleep, body measurements) is yours alone. Family can read it
-//     only if you turn on sharing (users/{uid}/health/settings). Crews never can.
+//   - There is one kind of group. Being in a group shows its members your name
+//     and how many days a week you plan to train (users/{uid}). Nothing else is
+//     shared until you turn it on, per group, on your own users/{uid} doc:
+//       progressGroupIds  when you trained (activity), no sets. On when you join;
+//                         you can turn it off.
+//       workoutGroupIds   your plans, every set, and your coaching basics (age,
+//                         experience, goals, sore spots). Off unless you consent.
+//       healthGroupIds    sleep and body measurements. Off unless you consent.
+//       logGroupIds       members may add workouts to your history on their
+//                         phone. It does not let them read your sets.
+//     Each list only counts for groups both people are still in, so leaving a
+//     group stops all of it at once. A workout records who logged it, and only
+//     that person can change it.
 //   - Feedback (bugs and ideas) is open to everyone signed in. Each person
 //     gets one vote per item; the totals are kept by a Cloud Function.
-// Group membership (groupIds, familyIds, groups/*) is written only by Cloud
-// Functions, so leaving a group stops sharing at once.
+// Group membership (groupIds, groups/*) is written only by Cloud Functions.
+// familyIds and groups' kind are from before crews and families merged and are
+// no longer read here.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -33,37 +35,44 @@ service cloud.firestore {
     function sharesGroup(uid) {
       return isSelf(uid) || (signedIn() && ids(uid, 'groupIds').hasAny(ids(request.auth.uid, 'groupIds')));
     }
-    function sharesFamily(uid) {
-      return isSelf(uid) || (signedIn() && ids(uid, 'familyIds').hasAny(ids(request.auth.uid, 'familyIds')));
+    // uid turned on `field` for a group that both uid and the reader are in.
+    function sharedVia(uid, field) {
+      return isSelf(uid) || (signedIn()
+        && ids(uid, field).toSet().intersection(ids(uid, 'groupIds').toSet())
+          .hasAny(ids(request.auth.uid, 'groupIds')));
+    }
+    function sharesWorkouts(uid) {
+      return sharedVia(uid, 'workoutGroupIds');
+    }
+    function sharesProgress(uid) {
+      return sharedVia(uid, 'progressGroupIds') || sharesWorkouts(uid);
+    }
+    function healthReadable(uid) {
+      return sharedVia(uid, 'healthGroupIds');
+    }
+    function canLogFor(uid) {
+      return sharedVia(uid, 'logGroupIds');
     }
     function validUser(d) {
-      return d.keys().hasOnly(['displayName', 'plannedPerWeek', 'groupIds', 'familyIds', 'logGroupIds'])
-        && (!('logGroupIds' in d) || (d.logGroupIds is list && d.logGroupIds.size() <= 20))
+      return d.keys().hasOnly(['displayName', 'plannedPerWeek', 'groupIds', 'familyIds',
+          'logGroupIds', 'progressGroupIds', 'workoutGroupIds', 'healthGroupIds'])
         && (!('displayName' in d) || (d.displayName is string && d.displayName.size() <= 60))
         && (!('plannedPerWeek' in d) || (d.plannedPerWeek is int && d.plannedPerWeek >= 0 && d.plannedPerWeek <= 7));
     }
-    // Family, or a crew mate whose crew this person lets log for them. The crew
-    // must still be in both people's groupIds, so leaving it stops this at once.
-    function canLogFor(uid) {
-      return sharesFamily(uid) || (signedIn()
-        && ids(uid, 'logGroupIds').toSet().intersection(ids(uid, 'groupIds').toSet())
-          .hasAny(ids(request.auth.uid, 'groupIds')));
+    // A sharing list you change may only name groups you are in.
+    function sharingOk(field) {
+      return !(field in request.resource.data.diff(resource.data).affectedKeys())
+        || (request.resource.data[field] is list
+          && request.resource.data[field].hasOnly(resource.data.get('groupIds', [])));
     }
-    // A workout (or its summary) is written by its owner, a family member or an
-    // opted-in crew mate, and says who wrote it.
+    // A workout (or its summary) is written by its owner or a member who may
+    // log for them, and says who wrote it.
     function canWriteWorkout(uid) {
       return canLogFor(uid)
         && request.resource.data.loggedBy == request.auth.uid
         && (resource == null || resource.data.loggedBy == request.auth.uid);
     }
 
-    // Health data (sleep, body measurements): yours only, unless you turn on
-    // sharing with family in users/{uid}/health/settings. Crews never see it.
-    function healthReadable(uid) {
-      let settings = /databases/$(database)/documents/users/$(uid)/health/settings;
-      return isSelf(uid) || (sharesFamily(uid) && exists(settings)
-        && get(settings).data.get('shareWithFamily', false) == true);
-    }
     function optNum(d, k) {
       return !(k in d) || d[k] == null || d[k] is number;
     }
@@ -95,21 +104,20 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if sharesGroup(uid);
       allow create: if isSelf(uid) && validUser(request.resource.data)
-        && !('groupIds' in request.resource.data) && !('familyIds' in request.resource.data)
-        && !('logGroupIds' in request.resource.data);
+        && request.resource.data.keys().hasOnly(['displayName', 'plannedPerWeek']);
       allow update: if isSelf(uid) && validUser(request.resource.data)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'plannedPerWeek', 'logGroupIds'])
-        // You can only open your log to crews you are in.
-        && (!('logGroupIds' in request.resource.data.diff(resource.data).affectedKeys())
-          || request.resource.data.get('logGroupIds', []).hasOnly(resource.data.get('groupIds', [])));
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'plannedPerWeek',
+          'logGroupIds', 'progressGroupIds', 'workoutGroupIds', 'healthGroupIds'])
+        && sharingOk('logGroupIds') && sharingOk('progressGroupIds')
+        && sharingOk('workoutGroupIds') && sharingOk('healthGroupIds');
 
       match /private/{docId} {
         allow read, write: if isSelf(uid);
       }
-      // Age, experience, goals and sore spots, so a family member's phone can
-      // suggest the right weights for them. Nothing else from the profile.
+      // Age, experience, goals and sore spots, so a partner's phone can suggest
+      // the right weights for them. Shared with workouts. Nothing else from the profile.
       match /coach/{docId} {
-        allow read: if sharesFamily(uid);
+        allow read: if sharesWorkouts(uid);
         allow write: if isSelf(uid) && docId == 'basics'
           && request.resource.data.keys().hasOnly(['birthYear', 'experience', 'goals', 'limitations', 'updatedAt'])
           && (request.resource.data.get('birthYear', null) == null
@@ -118,22 +126,23 @@ service cloud.firestore {
           && (!('limitations' in request.resource.data) || (request.resource.data.limitations is list && request.resource.data.limitations.size() <= 5));
       }
       match /plans/{planId} {
-        allow read: if sharesFamily(uid);
+        allow read: if sharesWorkouts(uid);
         allow create: if isSelf(uid);
       }
       match /sessions/{sessionId} {
-        allow read: if sharesFamily(uid);
+        allow read: if sharesWorkouts(uid);
         allow create: if canWriteWorkout(uid);
         allow update: if canWriteWorkout(uid) || ownerFix(uid);
         allow delete: if isSelf(uid);
       }
       match /activity/{sessionId} {
-        allow read: if sharesGroup(uid);
+        allow read: if sharesProgress(uid);
         allow create: if canWriteWorkout(uid);
         allow update: if canWriteWorkout(uid) || ownerFix(uid);
         allow delete: if isSelf(uid);
       }
-      // Health sharing switch and your own body-measurement names.
+      // Your own body-measurement names (and the old family health switch,
+      // which healthGroupIds replaced).
       match /health/{docId} {
         allow read: if healthReadable(uid);
         allow delete: if isSelf(uid);
@@ -148,8 +157,8 @@ service cloud.firestore {
         allow create, update: if isSelf(uid) && validSleep(night, request.resource.data);
       }
       // Body and health readings (weight, blood pressure, tape measurements...).
-      // Only the owner writes them. Only the owner reads them, plus family if
-      // the owner turned on health sharing. Deleted with the account.
+      // Only the owner writes them. Only the owner reads them, plus groups the
+      // owner turned health sharing on for. Deleted with the account.
       match /biometrics/{entryId} {
         allow read: if healthReadable(uid);
         allow create, update: if isSelf(uid) && validBiometric(request.resource.data);

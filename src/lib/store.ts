@@ -36,8 +36,9 @@ import type {
   FeedbackItem,
   FeedbackKind,
   Group,
-  GroupKind,
   GroupMember,
+  Sharing,
+  SharingKey,
   LoggedSet,
   OnboardingAnswers,
   Profile,
@@ -53,12 +54,12 @@ export interface Store {
   readonly social: boolean;
   getProfile(): Promise<Profile | null>;
   saveProfile(displayName: string, answers: OnboardingAnswers): Promise<void>;
-  /** Age, experience, goals and sore spots, for weight suggestions. Family can read each other's. */
+  /** Age, experience, goals and sore spots, for weight suggestions. Groups you share workouts with can read it. */
   getCoachProfile(userId?: string): Promise<CoachProfile | null>;
   getPlan(userId?: string): Promise<WeeklyPlan | null>;
   savePlan(plan: WeeklyPlan): Promise<void>;
   listSessions(userId?: string): Promise<WorkoutSession[]>;
-  /** Saves a finished workout. `session.userId` may be a family member when logging for them. */
+  /** Saves a finished workout. `session.userId` may be a group mate who lets you log for them. */
   saveSession(session: WorkoutSession): Promise<void>;
   /** Fixes a logged workout (typos in weight or reps). Keeps who logged it. */
   updateSession(session: WorkoutSession): Promise<void>;
@@ -68,12 +69,13 @@ export interface Store {
   /** Adds imported workouts to your history in bulk. */
   importSessions(sessions: WorkoutSession[]): Promise<void>;
   listGroups(): Promise<Group[]>;
-  createGroup(kind: GroupKind, name: string): Promise<Group>;
-  joinGroup(code: string, consentToShare: boolean): Promise<Group>;
+  /** Start a group. `sharing` is what you share with it to begin with. */
+  createGroup(name: string, sharing: Sharing): Promise<Group>;
+  joinGroup(code: string, sharing: Sharing): Promise<Group>;
   leaveGroup(groupId: string): Promise<void>;
   nudge(groupId: string, toUserId: string): Promise<void>;
-  /** Crew opt-in: let this crew's members log workouts for you on their phone. */
-  setCrewLogging(groupId: string, allow: boolean): Promise<void>;
+  /** Turn one kind of sharing with one group on or off. Your choice only. */
+  setSharing(groupId: string, key: SharingKey, on: boolean): Promise<void>;
   listFeedback(): Promise<FeedbackItem[]>;
   submitFeedback(kind: FeedbackKind, title: string, body: string, image?: FeedbackImage | null): Promise<void>;
   /** The screenshot or photo attached to a feedback item, if any. */
@@ -98,7 +100,7 @@ export function coachFrom(answers: OnboardingAnswers | null | undefined): CoachP
 
 export class SocialUnavailableError extends Error {
   constructor() {
-    super('Sign in to train with a crew or family.');
+    super('Sign in to train with a group.');
   }
 }
 
@@ -176,7 +178,7 @@ export class LocalStore implements Store {
   async nudge() {
     throw new SocialUnavailableError();
   }
-  async setCrewLogging() {
+  async setSharing() {
     throw new SocialUnavailableError();
   }
   async listFeedback(): Promise<FeedbackItem[]> {
@@ -202,32 +204,46 @@ export class LocalStore implements Store {
 // ---------- Firebase ----------
 //
 // users/{uid}                     name, planned days, group ids (group ids are written only by Cloud Functions),
-//                                 logGroupIds: crews the person lets log workouts for them (their own opt-in)
+//                                 and what the person shares with each group (their own choice):
+//                                 progressGroupIds, workoutGroupIds, healthGroupIds, logGroupIds
 // users/{uid}/private/profile     onboarding answers (owner only)
-// users/{uid}/coach/basics        birth year, experience, goals, sore spots (owner writes, family reads),
-//                                 so a shared phone can suggest weights for each person
-// users/{uid}/plans/{id}          weekly plans (owner and family)
-// users/{uid}/sessions/{id}       workouts with every set and cardio entry (owner and family)
-// users/{uid}/activity/{id}       when each workout happened, no sets (crew and family)
-// groups/{gid}                    crew or family; members and invite code
+// users/{uid}/coach/basics        birth year, experience, goals, sore spots (owner writes; groups they
+//                                 share workouts with read), so a shared phone can suggest weights
+// users/{uid}/plans/{id}          weekly plans (owner, and groups they share workouts with)
+// users/{uid}/sessions/{id}       workouts with every set and cardio entry (same)
+// users/{uid}/activity/{id}       when each workout happened, no sets (groups they share progress with)
+// groups/{gid}                    a group of training partners; members and invite code
 // groups/{gid}/nudges/{id}        "time to train" nudges
 // feedback/{id}                   bugs and ideas from anyone signed in; votes/{uid} under each;
 //                                 attachments/image holds an optional screenshot (base64 JPEG)
 // scanUsage/{uid}                 daily equipment-scan count, written only by Cloud Functions
 // firestore.rules enforces who sees what.
 
-type GroupDoc = { kind: GroupKind; name: string; inviteCode: string; memberIds: string[] };
-type UserDoc = { displayName?: string; plannedPerWeek?: number; groupIds?: string[]; logGroupIds?: string[] };
+type GroupDoc = { name: string; inviteCode: string; memberIds: string[] };
+type UserDoc = {
+  displayName?: string;
+  plannedPerWeek?: number;
+  groupIds?: string[];
+  progressGroupIds?: string[];
+  workoutGroupIds?: string[];
+  healthGroupIds?: string[];
+  logGroupIds?: string[];
+};
+
+/** Where each kind of sharing lives on users/{uid}. Matches firestore.rules and functions. */
+export const SHARING_FIELDS: Record<SharingKey, keyof UserDoc> = {
+  progress: 'progressGroupIds',
+  workouts: 'workoutGroupIds',
+  health: 'healthGroupIds',
+  log: 'logGroupIds',
+};
+
+function sharingOf(u: UserDoc, groupId: string): Sharing {
+  const has = (k: SharingKey) => ((u[SHARING_FIELDS[k]] as string[] | undefined) ?? []).includes(groupId);
+  return { progress: has('progress'), workouts: has('workouts'), health: has('health'), log: has('log') };
+}
 
 const MAX_SESSIONS = 200;
-
-/** The invite code is for a family, so joining needs the family consent step first. */
-export class FamilyConsentNeededError extends Error {
-  constructor() {
-    super('That code is for a family. Joining a family shares all your workouts, so confirm that first.');
-    this.name = 'FamilyConsentNeededError';
-  }
-}
 
 /** A readable error that keeps the callable's code (without the "functions/" prefix). */
 function friendly(e: unknown): Error & { code?: string } {
@@ -307,7 +323,7 @@ export class FirestoreStore implements Store {
         limitations: Array.isArray(x.limitations) ? x.limitations : [],
       };
     } catch {
-      // Not family, or not shared yet: suggest from their history alone.
+      // They don’t share workouts with you: suggest from their history alone.
       return null;
     }
   }
@@ -357,7 +373,7 @@ export class FirestoreStore implements Store {
 
   async updateSession(s: WorkoutSession) {
     // Editing your own workout keeps the original logger, so a workout a
-    // family member logged for you still shows who logged it.
+    // group mate logged for you still shows who logged it.
     await this.writeSession(s, s.loggedBy || this.userId);
   }
 
@@ -413,14 +429,21 @@ export class FirestoreStore implements Store {
     });
   }
 
-  private async member(userId: string, groupId: string, kind: GroupKind): Promise<GroupMember> {
+  private async member(userId: string, groupId: string): Promise<GroupMember> {
     const weekStart = new Date(`${mondayOf(new Date())}T00:00:00`).toISOString();
-    const [user, recent] = await Promise.all([
-      getDoc(doc(this.db, 'users', userId)),
-      getDocs(query(collection(this.db, 'users', userId, 'activity'), orderBy('startedAt', 'desc'), limit(20))),
-    ]);
+    const me = userId === this.userId;
+    const user = await getDoc(doc(this.db, 'users', userId));
     const u = (user.data() ?? {}) as UserDoc;
-    const done = recent.docs.map((d) => d.data()).filter((a) => a.finishedAt);
+    const sharing = me ? { progress: true, workouts: true, health: true, log: true } : sharingOf(u, groupId);
+    // Progress is readable if they share it with any group you're both in, so
+    // only ask when they share it with this one.
+    const recent =
+      sharing.progress || sharing.workouts
+        ? await getDocs(
+            query(collection(this.db, 'users', userId, 'activity'), orderBy('startedAt', 'desc'), limit(20)),
+          ).catch(() => null)
+        : null;
+    const done = (recent?.docs ?? []).map((d) => d.data()).filter((a) => a.finishedAt);
     const today = new Date().toDateString();
     return {
       userId,
@@ -428,24 +451,45 @@ export class FirestoreStore implements Store {
       workoutsThisWeek: done.filter((a) => a.startedAt >= weekStart).length,
       plannedThisWeek: u.plannedPerWeek ?? 0,
       lastWorkoutAt: done[0]?.startedAt ?? null,
-      todayStatus: done.some((a) => new Date(a.startedAt).toDateString() === today) ? 'Trained today' : 'Not logged today',
-      canLogFor: userId === this.userId || kind === 'family' || (u.logGroupIds ?? []).includes(groupId),
+      todayStatus: !recent
+        ? 'Keeps progress private'
+        : done.some((a) => new Date(a.startedAt).toDateString() === today)
+          ? 'Trained today'
+          : 'Not logged today',
+      sharing,
+      canLogFor: me || sharing.log,
     };
   }
 
   private async load(id: string, g: GroupDoc): Promise<Group> {
-    const members = await Promise.all(g.memberIds.map((m) => this.member(m, id, g.kind)));
+    const [members, mine] = await Promise.all([
+      Promise.all(g.memberIds.map((m) => this.member(m, id))),
+      getDoc(doc(this.db, 'users', this.userId)),
+    ]);
     return {
       id,
-      kind: g.kind,
       name: g.name,
       inviteCode: g.inviteCode,
       members,
-      letsMembersLogForMe: members.find((m) => m.userId === this.userId)?.canLogFor ?? false,
+      mySharing: sharingOf((mine.data() ?? {}) as UserDoc, id),
     };
   }
 
+  private upgraded: Promise<void> | null = null;
+  /** Moves any crews and families from before they merged into groups (see functions). Once per launch. */
+  private upgradeGroupsOnce(): Promise<void> {
+    this.upgraded ??= this.call<Record<string, never>, { moved: number }>('upgradeGroups', {}).then(
+      () => undefined,
+      () => {
+        // Not deployed yet, or offline: try again next time.
+        this.upgraded = null;
+      },
+    );
+    return this.upgraded;
+  }
+
   async listGroups(): Promise<Group[]> {
+    await this.upgradeGroupsOnce();
     const snap = await getDocs(
       query(collection(this.db, 'groups'), where('memberIds', 'array-contains', this.userId)),
     );
@@ -458,26 +502,19 @@ export class FirestoreStore implements Store {
     return this.load(id, snap.data() as GroupDoc);
   }
 
-  async createGroup(kind: GroupKind, name: string): Promise<Group> {
-    const { groupId } = await this.call<{ kind: GroupKind; name: string }, { groupId: string }>('createGroup', {
-      kind,
+  async createGroup(name: string, sharing: Sharing): Promise<Group> {
+    const { groupId } = await this.call<{ name: string; share: Sharing }, { groupId: string }>('createGroup', {
       name,
+      share: sharing,
     });
     return this.byId(groupId);
   }
 
-  async joinGroup(code: string, consentToShare: boolean): Promise<Group> {
-    let groupId: string;
-    try {
-      ({ groupId } = await this.call<{ code: string; consent: boolean }, { groupId: string }>('joinGroup', {
-        code: code.trim().toUpperCase(),
-        consent: consentToShare,
-      }));
-    } catch (e) {
-      // joinGroup only refuses with failed-precondition when a family code arrives without consent.
-      if (!consentToShare && (e as { code?: string }).code === 'failed-precondition') throw new FamilyConsentNeededError();
-      throw e;
-    }
+  async joinGroup(code: string, sharing: Sharing): Promise<Group> {
+    const { groupId } = await this.call<{ code: string; share: Sharing }, { groupId: string }>('joinGroup', {
+      code: code.trim().toUpperCase(),
+      share: sharing,
+    });
     return this.byId(groupId);
   }
 
@@ -493,10 +530,10 @@ export class FirestoreStore implements Store {
     });
   }
 
-  async setCrewLogging(groupId: string, allow: boolean) {
-    // The rules only accept crews the person is in, so this can't reach a stranger's group.
+  async setSharing(groupId: string, key: SharingKey, on: boolean) {
+    // The rules only accept groups the person is in, so this can't reach a stranger's group.
     await updateDoc(doc(this.db, 'users', this.userId), {
-      logGroupIds: allow ? arrayUnion(groupId) : arrayRemove(groupId),
+      [SHARING_FIELDS[key]]: on ? arrayUnion(groupId) : arrayRemove(groupId),
     });
   }
 
