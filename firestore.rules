@@ -76,6 +76,16 @@ service cloud.firestore {
         && optNum(d, 'phoneDown') && optNum(d, 'phoneUp') && optNum(d, 'wakeUps')
         && (!('rested' in d) || d.rested == null || (d.rested is int && d.rested >= 1 && d.rested <= 5));
     }
+    function validBiometric(d) {
+      return d.keys().hasOnly(['metric', 'value', 'value2', 'at', 'note', 'label', 'unit'])
+        && d.metric is string && d.metric.size() > 0 && d.metric.size() <= 60
+        && d.value is number
+        && (!('value2' in d) || d.value2 is number)
+        && d.at is string && d.at.size() <= 40
+        && (!('note' in d) || (d.note is string && d.note.size() <= 200))
+        && (!('label' in d) || (d.label is string && d.label.size() <= 40))
+        && (!('unit' in d) || (d.unit is string && d.unit.size() <= 16));
+    }
 
     // The owner may fix any of their own workouts (typos), but cannot change who logged it.
     function ownerFix(uid) {
@@ -136,6 +146,14 @@ service cloud.firestore {
         allow read: if healthReadable(uid);
         allow delete: if isSelf(uid);
         allow create, update: if isSelf(uid) && validSleep(night, request.resource.data);
+      }
+      // Body and health readings (weight, blood pressure, tape measurements...).
+      // Only the owner writes them. Only the owner reads them, plus family if
+      // the owner turned on health sharing. Deleted with the account.
+      match /biometrics/{entryId} {
+        allow read: if healthReadable(uid);
+        allow create, update: if isSelf(uid) && validBiometric(request.resource.data);
+        allow delete: if isSelf(uid);
       }
     }
 

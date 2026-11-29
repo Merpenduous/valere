@@ -240,3 +240,34 @@ describe('health data (sleep)', () => {
     await assertFails(setDoc(doc(ann(), 'users/ann/health/settings'), { shareWithFamily: 'yes' }));
   });
 });
+
+describe('biometrics', () => {
+  const reading = { metric: 'weight', value: 182.4, at: '2026-11-29T12:00:00.000Z' };
+  it('you can log, read and delete your own readings', async () => {
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/biometrics/b1'), reading));
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/biometrics/b2'), { metric: 'bloodPressure', value: 120, value2: 80, at: reading.at }));
+    await assertSucceeds(getDocs(collection(ann(), 'users/ann/biometrics')));
+    await assertSucceeds(deleteDoc(doc(ann(), 'users/ann/biometrics/b1')));
+  });
+  it('rejects junk fields', async () => {
+    await assertFails(setDoc(doc(ann(), 'users/ann/biometrics/b1'), { ...reading, value: '182' }));
+    await assertFails(setDoc(doc(ann(), 'users/ann/biometrics/b1'), { ...reading, email: 'a@b.c' }));
+  });
+  it('crew, strangers and family (without health sharing) cannot read or write them', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users/ann/biometrics/b1'), reading));
+    for (const db of [ben(), cat(), dan()]) {
+      await assertFails(getDoc(doc(db, 'users/ann/biometrics/b1')));
+      await assertFails(setDoc(doc(db, 'users/ann/biometrics/b9'), reading));
+      await assertFails(deleteDoc(doc(db, 'users/ann/biometrics/b1')));
+    }
+  });
+  it('family can read them only when the owner turns on health sharing', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'users/ann/biometrics/b1'), reading);
+      await setDoc(doc(ctx.firestore(), 'users/ann/health/settings'), { shareWithFamily: true });
+    });
+    await assertSucceeds(getDoc(doc(ben(), 'users/ann/biometrics/b1')));
+    await assertFails(getDoc(doc(cat(), 'users/ann/biometrics/b1')));
+    await assertFails(setDoc(doc(ben(), 'users/ann/biometrics/b9'), reading));
+  });
+});

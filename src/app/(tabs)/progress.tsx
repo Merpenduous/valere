@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { type Href, router } from 'expo-router';
+import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Chip, CoachCard, Loading, ProgressBar, Screen } from '@/components/ui';
@@ -281,7 +281,7 @@ function HealthCard({ sleep }: { sleep: SleepEntry[] }) {
         <Text style={[type.small, { color: colors.blue, fontWeight: '700', alignSelf: 'center' }]}>Open</Text>
       </Pressable>
       <Pressable
-        onPress={() => router.push('/biometrics' as Href)}
+        onPress={() => router.push('/biometrics')}
         accessibilityRole="button"
         accessibilityLabel="Body measurements"
         style={({ pressed }) => [styles.prRow, pressed && { opacity: 0.6 }]}>
