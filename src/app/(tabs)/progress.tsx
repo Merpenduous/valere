@@ -50,6 +50,12 @@ export default function ProgressScreen() {
           Finish your first workout and Val will start tracking your records, streaks, strength gains and cardio here.
         </CoachCard>
         <Button label="Log cardio" variant="outline" onPress={() => router.push('/cardio')} />
+        <Button
+          label="Import from Strong, Hevy or a spreadsheet"
+          variant="outline"
+          accessibilityHint="Bring your workout history from another app into Valere."
+          onPress={() => router.push('/data')}
+        />
       </Screen>
     );
   }
@@ -232,6 +238,13 @@ export default function ProgressScreen() {
           color={colors.green}
         />
       </Card>
+
+      <Button
+        label="Import or export workouts"
+        variant="outline"
+        accessibilityHint="Bring in history from Strong, Hevy or a spreadsheet, or save a copy of yours."
+        onPress={() => router.push('/data')}
+      />
     </Screen>
   );
 }

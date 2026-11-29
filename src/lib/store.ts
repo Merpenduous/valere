@@ -8,6 +8,7 @@ import {
   collectionGroup,
   deleteDoc,
   doc,
+  type DocumentData,
   getDoc,
   getDocs,
   limit,
@@ -61,6 +62,10 @@ export interface Store {
   /** Fixes a logged workout (typos in weight or reps). Keeps who logged it. */
   updateSession(session: WorkoutSession): Promise<void>;
   deleteSession(sessionId: string): Promise<void>;
+  /** Every workout of yours, not just the latest 200, for export and spotting re-imports. */
+  listAllSessions(): Promise<WorkoutSession[]>;
+  /** Adds imported workouts to your history in bulk. */
+  importSessions(sessions: WorkoutSession[]): Promise<void>;
   listGroups(): Promise<Group[]>;
   createGroup(kind: GroupKind, name: string): Promise<Group>;
   joinGroup(code: string, consentToShare: boolean): Promise<Group>;
@@ -144,6 +149,14 @@ export class LocalStore implements Store {
   async deleteSession(sessionId: string) {
     const all = await this.listSessions();
     localStorage.setItem(LS.sessions, JSON.stringify(all.filter((s) => s.id !== sessionId)));
+  }
+  async listAllSessions() {
+    return this.listSessions();
+  }
+  async importSessions(sessions: WorkoutSession[]) {
+    const incoming = new Map(sessions.map((s) => [s.id, { ...s, userId: this.userId, loggedBy: this.userId }]));
+    const all = (await this.listSessions()).filter((s) => !incoming.has(s.id));
+    localStorage.setItem(LS.sessions, JSON.stringify([...all, ...incoming.values()]));
   }
   async listGroups() {
     return [];
@@ -304,20 +317,21 @@ export class FirestoreStore implements Store {
     const snap = await getDocs(
       query(collection(this.db, 'users', userId, 'sessions'), orderBy('startedAt', 'desc'), limit(MAX_SESSIONS)),
     );
-    return snap.docs.map((d) => {
-      const x = d.data();
-      return {
-        id: d.id,
-        userId,
-        loggedBy: x.loggedBy,
-        planDayId: x.planDayId ?? null,
-        title: x.title,
-        startedAt: x.startedAt,
-        finishedAt: x.finishedAt ?? null,
-        sets: (x.sets ?? []) as LoggedSet[],
-        cardio: (x.cardio ?? []) as CardioEntry[],
-      };
-    });
+    return snap.docs.map((d) => this.toSession(d.id, userId, d.data()));
+  }
+
+  private toSession(id: string, userId: string, x: DocumentData): WorkoutSession {
+    return {
+      id,
+      userId,
+      loggedBy: x.loggedBy,
+      planDayId: x.planDayId ?? null,
+      title: x.title,
+      startedAt: x.startedAt,
+      finishedAt: x.finishedAt ?? null,
+      sets: (x.sets ?? []) as LoggedSet[],
+      cardio: (x.cardio ?? []) as CardioEntry[],
+    };
   }
 
   async saveSession(s: WorkoutSession) {
@@ -337,9 +351,28 @@ export class FirestoreStore implements Store {
     await batch.commit();
   }
 
+  async listAllSessions(): Promise<WorkoutSession[]> {
+    const snap = await getDocs(query(collection(this.db, 'users', this.userId, 'sessions'), orderBy('startedAt', 'desc')));
+    return snap.docs.map((d) => this.toSession(d.id, this.userId, d.data()));
+  }
+
+  async importSessions(sessions: WorkoutSession[]) {
+    // Two writes per workout; a batch holds 500.
+    for (let i = 0; i < sessions.length; i += 200) {
+      const batch = writeBatch(this.db);
+      for (const s of sessions.slice(i, i + 200)) this.addSessionWrites(batch, { ...s, userId: this.userId }, this.userId);
+      await batch.commit();
+    }
+  }
+
   private async writeSession(s: WorkoutSession, loggedBy: string) {
     // The workout and its shareable summary are written together.
     const batch = writeBatch(this.db);
+    this.addSessionWrites(batch, s, loggedBy);
+    await batch.commit();
+  }
+
+  private addSessionWrites(batch: ReturnType<typeof writeBatch>, s: WorkoutSession, loggedBy: string) {
     const sets = s.sets.map((x) => ({
       exercise: x.exercise,
       setIndex: x.setIndex,
@@ -361,7 +394,6 @@ export class FirestoreStore implements Store {
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
     });
-    await batch.commit();
   }
 
   private async member(userId: string, groupId: string, kind: GroupKind): Promise<GroupMember> {
