@@ -91,6 +91,7 @@ export default function TodayScreen() {
 }
 
 function DayCard({ day, done, paused, early }: { day: PlanDay; done: boolean; paused: boolean; early?: boolean }) {
+  const store = useStore();
   const start = () => router.push({ pathname: '/workout', params: { day: day.id } });
   return (
     <Card highlight={!done}>
@@ -128,6 +129,14 @@ function DayCard({ day, done, paused, early }: { day: PlanDay; done: boolean; pa
         onPress={start}
         style={{ marginTop: space.sm }}
       />
+      {store.social ? (
+        <Button
+          label="Start with family or crew"
+          variant="outline"
+          accessibilityHint="Log everyone’s sets on this phone, and choose who does each exercise."
+          onPress={() => router.push({ pathname: '/group-log', params: { day: day.id } })}
+        />
+      ) : null}
     </Card>
   );
 }

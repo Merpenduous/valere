@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -8,7 +8,7 @@ import { Avatar, Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip 
 import { newSessionId, Stepper } from '@/components/workout-logger';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { emptyForm, lastCardioOn } from '@/lib/cardio';
+import { emptyForm, formFromPlan, lastCardioOn } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
 import {
   buildSessions,
@@ -19,14 +19,17 @@ import {
   type GroupPerson,
   type GroupRow,
   hasCardio,
+  isOn,
   loadGroupDraft,
+  newGroupDraft,
   partnerCandidates,
   saveGroupDraft,
   startingRows,
+  toggleOn,
 } from '@/lib/group-log';
 import { lastSetsFor } from '@/lib/progress';
 import { todaysDay } from '@/lib/plan';
-import type { PlanExercise, WorkoutSession } from '@/lib/types';
+import type { PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 const STEP_LB = 5;
@@ -37,6 +40,7 @@ const STEP_LB = 5;
  * own history.
  */
 export default function GroupLogScreen() {
+  const { day: dayId } = useLocalSearchParams<{ day?: string }>();
   const store = useStore();
   const [draft, setDraft] = useState<GroupLogDraft | null>(() => loadGroupDraft(store.userId));
   const [histories, setHistories] = useState<Record<string, WorkoutSession[]>>({});
@@ -74,7 +78,7 @@ export default function GroupLogScreen() {
   }
   if (!data) return <Loading />;
 
-  const planDay = data.plan ? todaysDay(data.plan)?.day : undefined;
+  const planDay = data.plan ? (data.plan.days.find((d) => d.id === dayId) ?? todaysDay(data.plan)?.day) : undefined;
   const planExercises = planDay?.exercises ?? [];
 
   if (!draft) {
@@ -82,19 +86,20 @@ export default function GroupLogScreen() {
       <PickPeople
         candidates={partnerCandidates(data.groups, store.userId)}
         me={store.userId}
-        onStart={(people) =>
-          setDraft({
-            v: 1,
-            loggedBy: store.userId,
-            startedAt: new Date().toISOString(),
-            people,
-            exercises: [],
-            current: 0,
-            entries: {},
-            sessionIds: Object.fromEntries(people.map((p) => [p.userId, newSessionId()])),
-            savedAt: new Date().toISOString(),
-          })
-        }
+        planDay={planDay}
+        onStart={async (people) => {
+          // Load everyone's history first, so each person's rows start at their own weights.
+          const lists = await Promise.all(people.map((p) => store.listSessions(p.userId).catch(() => [] as WorkoutSession[])));
+          const loaded = Object.fromEntries(people.map((p, i) => [p.userId, lists[i]]));
+          setHistories(loaded);
+          const next = newGroupDraft({ loggedBy: store.userId, people, plan: planExercises, histories: loaded, newId: newSessionId });
+          const plannedCardio = planDay?.cardio?.[0];
+          setDraft(
+            plannedCardio
+              ? { ...next, cardio: Object.fromEntries(people.map((p) => [p.userId, formFromPlan(plannedCardio)])) }
+              : next,
+          );
+        }}
       />
     );
   }
@@ -127,13 +132,16 @@ export default function GroupLogScreen() {
 function PickPeople({
   candidates,
   me,
+  planDay,
   onStart,
 }: {
   candidates: ReturnType<typeof partnerCandidates>;
   me: string;
-  onStart(people: GroupPerson[]): void;
+  planDay?: PlanDay;
+  onStart(people: GroupPerson[]): Promise<void>;
 }) {
   const [picked, setPicked] = useState<Set<string>>(() => new Set([me]));
+  const [starting, setStarting] = useState(false);
   const others = candidates.filter((c) => c.userId !== me);
   const blocked = others.filter((c) => !c.allowed);
 
@@ -152,7 +160,17 @@ function PickPeople({
         <Button
           label={picked.size > 1 ? `Start with ${picked.size} people` : 'Pick at least one partner'}
           disabled={picked.size < 2}
-          onPress={() => onStart(candidates.filter((c) => picked.has(c.userId)).map((c) => ({ userId: c.userId, name: c.userId === me ? 'You' : c.name })))}
+          loading={starting}
+          onPress={async () => {
+            setStarting(true);
+            try {
+              await onStart(
+                candidates.filter((c) => picked.has(c.userId)).map((c) => ({ userId: c.userId, name: c.userId === me ? 'You' : c.name })),
+              );
+            } finally {
+              setStarting(false);
+            }
+          }}
         />
       }>
       <View style={styles.top}>
@@ -164,6 +182,12 @@ function PickPeople({
       <Text style={type.body}>
         One phone, everyone’s sets. Pick who’s training with you. Each person’s sets save to their own history.
       </Text>
+      {planDay && planDay.exercises.length ? (
+        <Tip>
+          Starts with {planDay.title}: {planDay.exercises.map((e) => e.name).join(', ')}. You can switch anyone off for an
+          exercise they’re skipping, and add more as you go.
+        </Tip>
+      ) : null}
       {others.length === 0 ? (
         <CoachCard title="No partners yet">
           Start or join a crew or family on the Partners tab, then you can log for everyone here.
@@ -435,18 +459,36 @@ function GroupLogger({
             </Text>
             {nothingDoneHere ? <Button label="Remove" variant="ghost" onPress={removeExercise} style={{ minHeight: 40 }} /> : null}
           </View>
-          {draft.people.map((p, i) => (
-            <PersonCard
-              key={p.userId}
-              person={p}
-              index={i}
-              isMe={p.userId === me}
-              rows={draft.entries[exercise]?.[p.userId] ?? []}
-              last={lastSetsFor(histories[p.userId] ?? [], exercise)}
-              total={totals[p.userId] ?? 0}
-              onChange={(fn) => updateRows(p.userId, fn)}
-            />
-          ))}
+          <View style={{ gap: space.xs }}>
+            <Text style={type.label}>WHO’S DOING THIS?</Text>
+            <View style={styles.wrap}>
+              {draft.people.map((p) => (
+                <Chip
+                  key={p.userId}
+                  label={p.name.split(' ')[0]}
+                  selected={isOn(draft, exercise, p.userId)}
+                  onPress={() => patch((d) => toggleOn(d, exercise, p.userId))}
+                />
+              ))}
+            </View>
+          </View>
+          {draft.people.every((p) => !isOn(draft, exercise, p.userId)) ? (
+            <Tip>Nobody is on this exercise. Tap a name above to add them.</Tip>
+          ) : null}
+          {draft.people.map((p, i) =>
+            isOn(draft, exercise, p.userId) ? (
+              <PersonCard
+                key={p.userId}
+                person={p}
+                index={i}
+                isMe={p.userId === me}
+                rows={draft.entries[exercise]?.[p.userId] ?? []}
+                last={lastSetsFor(histories[p.userId] ?? [], exercise)}
+                total={totals[p.userId] ?? 0}
+                onChange={(fn) => updateRows(p.userId, fn)}
+              />
+            ) : null,
+          )}
         </>
       )}
 
