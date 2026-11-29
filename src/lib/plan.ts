@@ -222,6 +222,84 @@ export function nextWeight(last: number | null, effort: Effort, step = 5): numbe
   return last;
 }
 
+/** Equipment whose moves also work with what the person has. A gym has dumbbells and floor space. */
+const USABLE: Record<Equipment, Equipment[]> = {
+  gym: ['gym', 'dumbbells', 'bodyweight'],
+  dumbbells: ['dumbbells', 'bodyweight'],
+  bodyweight: ['bodyweight'],
+};
+
+/** Keyword guesses for exercises that came from the AI coach and aren't in the library. */
+const SLOT_HINTS: [RegExp, Slot][] = [
+  [/lunge|step-?up|split squat|single-leg|bulgarian/i, 'single_leg'],
+  [/squat/i, 'squat'],
+  [/deadlift|bridge|hip thrust|hinge|good morning|swing/i, 'hinge'],
+  [/shoulder|overhead|lateral raise|face pull|pike|wall slide/i, 'press'],
+  [/row|pull-?down|pull-?up|chin-?up|y raise/i, 'pull'],
+  [/bench|push-?up|chest|floor press|dip/i, 'push'],
+  [/plank|dead bug|bird dog|carry|crunch|hollow|core/i, 'core'],
+];
+
+function slotOf(name: string): Slot | null {
+  const lower = name.toLowerCase();
+  for (const eq of Object.keys(LIB) as Equipment[]) {
+    for (const slot of Object.keys(LIB[eq]) as Slot[]) {
+      if (LIB[eq][slot].some((e) => e.name.toLowerCase() === lower)) return slot;
+    }
+  }
+  return SLOT_HINTS.find(([re]) => re.test(name))?.[1] ?? null;
+}
+
+/**
+ * A similar exercise to put in place of `current`: same movement pattern, fits
+ * the person's equipment and limitations, and not already in the session.
+ * Repeated calls cycle through the options. Returns null when there is none.
+ */
+export function alternativeFor(
+  current: PlanExercise,
+  day: PlanDay,
+  answers: Pick<OnboardingAnswers, 'equipment' | 'limitations'>,
+): PlanExercise | null {
+  const slot = slotOf(current.name);
+  if (!slot) return null;
+  const seen = new Set<string>();
+  const options: LibraryEntry[] = [];
+  for (const eq of USABLE[answers.equipment]) {
+    for (const e of LIB[eq][slot]) {
+      const key = e.name.toLowerCase();
+      if (seen.has(key) || (e.avoid ?? []).some((a) => answers.limitations.includes(a))) continue;
+      seen.add(key);
+      options.push(e);
+    }
+  }
+  const inDay = new Set(day.exercises.map((e) => e.name.toLowerCase()));
+  const at = options.findIndex((o) => o.name.toLowerCase() === current.name.toLowerCase());
+  for (let step = 1; step <= options.length; step++) {
+    const next = options[(Math.max(at, -1) + step + options.length) % options.length];
+    if (!inDay.has(next.name.toLowerCase())) {
+      return {
+        name: next.name,
+        sets: current.sets,
+        reps: next.reps,
+        timed: next.timed,
+        startWeightLb: next.startWeightLb,
+        cue: next.cue,
+      };
+    }
+  }
+  return null;
+}
+
+/** The plan with one exercise in one day replaced. */
+export function replaceExercise(plan: WeeklyPlan, dayId: string, index: number, next: PlanExercise): WeeklyPlan {
+  return {
+    ...plan,
+    days: plan.days.map((d) =>
+      d.id === dayId ? { ...d, exercises: d.exercises.map((e, i) => (i === index ? next : e)) } : d,
+    ),
+  };
+}
+
 /** Day of the plan scheduled for `date`, or the next upcoming one this week. */
 export function todaysDay(plan: WeeklyPlan, date = new Date()): { day: PlanDay; isToday: boolean } | null {
   if (!plan.days.length) return null;
