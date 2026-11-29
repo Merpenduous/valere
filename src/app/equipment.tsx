@@ -122,7 +122,7 @@ export default function EquipmentScreen() {
     setError(null);
     try {
       await store.savePlan(await generatePlan(answers, store.social));
-      router.navigate('/');
+      router.navigate('/plan');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not build a new plan. Try again.');
     } finally {
