@@ -5,6 +5,7 @@ import type {
   OnboardingAnswers,
   PlanDay,
   PlanExercise,
+  ScannedEquipment,
   WeeklyPlan,
 } from './types';
 
@@ -151,11 +152,38 @@ export function exercisesPerSession(minutes: OnboardingAnswers['minutes']): numb
   return minutes === 30 ? 4 : minutes === 45 ? 5 : 6;
 }
 
+/**
+ * Library-shaped moves for one slot from the machines the person scanned,
+ * minus any that hit a listed limitation. First scanned machine first.
+ */
+function scannedFor(slot: Slot, scanned: ScannedEquipment[] | undefined, limitations: Limitation[]): LibraryEntry[] {
+  const seen = new Set<string>();
+  const out: LibraryEntry[] = [];
+  for (const item of scanned ?? []) {
+    for (const e of item.exercises) {
+      const key = e.name.toLowerCase();
+      if (e.slot !== slot || seen.has(key) || (e.hardOn ?? []).some((a) => limitations.includes(a))) continue;
+      seen.add(key);
+      out.push({ name: e.name, reps: e.reps, timed: e.timed, startWeightLb: e.startWeightLb, cue: e.cue, avoid: e.hardOn });
+    }
+  }
+  return out;
+}
+
+/**
+ * The move for one slot. Scanned machines come first, so the plan uses what
+ * the person's gym actually has; `variant` picks a different scanned move for
+ * the B day when there are two.
+ */
 export function pickExercise(
   equipment: Equipment,
   slot: Slot,
   limitations: Limitation[],
+  scanned?: ScannedEquipment[],
+  variant = 0,
 ): LibraryEntry {
+  const fromScans = scannedFor(slot, scanned, limitations);
+  if (fromScans.length) return fromScans[variant % fromScans.length];
   const options = LIB[equipment][slot];
   return options.find((o) => !(o.avoid ?? []).some((a) => limitations.includes(a))) ?? options[options.length - 1];
 }
@@ -186,7 +214,7 @@ export function buildRulePlan(answers: OnboardingAnswers, today = new Date()): W
       dayOfWeek: dow,
       title: `Full body ${variant}`,
       exercises: slots.map((slot) => {
-        const e = pickExercise(answers.equipment, slot, answers.limitations);
+        const e = pickExercise(answers.equipment, slot, answers.limitations, answers.scannedEquipment, i % 2);
         return {
           name: e.name,
           sets,
@@ -203,13 +231,18 @@ export function buildRulePlan(answers: OnboardingAnswers, today = new Date()): W
   const limits = answers.limitations.length
     ? ` Moves are chosen to go easy on your ${answers.limitations.join(' and ')}.`
     : '';
+  const used = new Set(days.flatMap((d) => d.exercises.map((e) => e.name.toLowerCase())));
+  const machines = (answers.scannedEquipment ?? [])
+    .filter((m) => m.exercises.some((e) => used.has(e.name.toLowerCase())))
+    .map((m) => m.name);
+  const gym = machines.length ? ` It uses the gear you scanned: ${machines.slice(0, 3).join(', ')}.` : '';
   return {
     weekStart: mondayOf(today),
     source: 'rules',
     days,
     rationale:
       `${n} full-body days, about ${answers.minutes} minutes each. Full-body sessions are the quickest way to learn the main lifts. ` +
-      `Weights start light on purpose so you can learn good form first.${limits}`,
+      `Weights start light on purpose so you can learn good form first.${limits}${gym}`,
   };
 }
 
@@ -263,8 +296,12 @@ const SLOT_HINTS: [RegExp, Slot][] = [
   [/plank|dead bug|bird dog|carry|crunch|hollow|core/i, 'core'],
 ];
 
-function slotOf(name: string): Slot | null {
+function slotOf(name: string, scanned?: ScannedEquipment[]): Slot | null {
   const lower = name.toLowerCase();
+  for (const item of scanned ?? []) {
+    const hit = item.exercises.find((e) => e.name.toLowerCase() === lower);
+    if (hit && hit.slot !== 'other') return hit.slot;
+  }
   for (const eq of Object.keys(LIB) as Equipment[]) {
     for (const slot of Object.keys(LIB[eq]) as Slot[]) {
       if (LIB[eq][slot].some((e) => e.name.toLowerCase() === lower)) return slot;
@@ -281,12 +318,13 @@ function slotOf(name: string): Slot | null {
 export function alternativeFor(
   current: PlanExercise,
   day: PlanDay,
-  answers: Pick<OnboardingAnswers, 'equipment' | 'limitations'>,
+  answers: Pick<OnboardingAnswers, 'equipment' | 'limitations' | 'scannedEquipment'>,
 ): PlanExercise | null {
-  const slot = slotOf(current.name);
+  const slot = slotOf(current.name, answers.scannedEquipment);
   if (!slot) return null;
-  const seen = new Set<string>();
-  const options: LibraryEntry[] = [];
+  // Moves on the person's scanned machines come first, then the library.
+  const options: LibraryEntry[] = scannedFor(slot, answers.scannedEquipment, answers.limitations);
+  const seen = new Set(options.map((o) => o.name.toLowerCase()));
   for (const eq of USABLE[answers.equipment]) {
     for (const e of LIB[eq][slot]) {
       const key = e.name.toLowerCase();

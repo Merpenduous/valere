@@ -50,6 +50,7 @@ export default function PlanScreen() {
   const todayDow = (new Date().getDay() + 6) % 7;
   const planDays = new Set(plan.days.map((d) => d.dayOfWeek));
   // Re-read on every focus (data changes then), so it's fresh after a paused workout.
+  const scannedCount = data?.profile?.answers?.scannedEquipment?.length ?? 0;
   const pausedDayId = data ? draftDayId(store.userId, store.userId) : null;
 
   async function rebuild() {
@@ -185,6 +186,13 @@ export default function PlanScreen() {
         );
       })}
 
+      <Button
+        label={scannedCount ? `My gym · ${scannedCount} scanned` : 'Scan your gym’s machines'}
+        variant="outline"
+        icon={<Icon name="camera" color={colors.blue} size={18} />}
+        accessibilityHint="Point your camera at equipment so Val can plan around it."
+        onPress={() => router.push('/equipment')}
+      />
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
     </Screen>
   );
