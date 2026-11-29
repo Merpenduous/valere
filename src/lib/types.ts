@@ -83,3 +83,20 @@ export type Group = {
   inviteCode: string;
   members: GroupMember[];
 };
+
+export type FeedbackKind = 'bug' | 'idea' | 'other';
+export type Vote = -1 | 0 | 1;
+
+export interface FeedbackItem {
+  id: string;
+  kind: FeedbackKind;
+  title: string;
+  body: string;
+  authorName: string;
+  createdAt: string | null;
+  up: number;
+  down: number;
+  /** The signed-in person's vote on this item. */
+  myVote: Vote;
+  mine: boolean;
+}

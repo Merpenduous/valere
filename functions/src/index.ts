@@ -9,6 +9,7 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import { initializeApp } from 'firebase-admin/app';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
 import { defineSecret, defineString } from 'firebase-functions/params';
+import { onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -113,6 +114,20 @@ export const leaveGroup = onCall(async (req) => {
     tx.set(db.collection('users').doc(uid), membershipUpdate(groupId, g.get('kind') as Kind, false), { merge: true });
   });
   return { ok: true };
+});
+
+// Keeps each feedback item's up and down totals in step with its votes.
+export const tallyFeedbackVote = onDocumentWritten('feedback/{feedbackId}/votes/{voterId}', async (event) => {
+  const before = (event.data?.before.get('value') as number | undefined) ?? 0;
+  const after = (event.data?.after.get('value') as number | undefined) ?? 0;
+  if (before === after) return;
+  const change = { up: (after === 1 ? 1 : 0) - (before === 1 ? 1 : 0), down: (after === -1 ? 1 : 0) - (before === -1 ? 1 : 0) };
+  const ref = db.collection('feedback').doc(event.params.feedbackId);
+  try {
+    await ref.update({ up: FieldValue.increment(change.up), down: FieldValue.increment(change.down) });
+  } catch {
+    // The item was deleted; nothing to count.
+  }
 });
 
 const PlanSchema = z.object({

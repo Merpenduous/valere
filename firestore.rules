@@ -7,6 +7,8 @@ rules_version = '2';
 //   - Family members, who all consented when they joined, also see each other's
 //     plans and every set, and can log a workout for each other. A workout
 //     records who logged it, and only that person can change it.
+//   - Feedback (bugs and ideas) is open to everyone signed in. Each person
+//     gets one vote per item; the totals are kept by a Cloud Function.
 // Group membership (groupIds, familyIds, groups/*) is written only by Cloud
 // Functions, so leaving a group stops sharing at once.
 service cloud.firestore {
@@ -78,6 +80,35 @@ service cloud.firestore {
           && request.resource.data.from == request.auth.uid
           && request.resource.data.to in members();
       }
+    }
+
+    match /feedback/{feedbackId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['kind', 'title', 'body', 'authorId', 'authorName', 'platform', 'appVersion', 'status', 'up', 'down', 'createdAt'])
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.kind in ['bug', 'idea', 'other']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 120
+        && request.resource.data.body is string && request.resource.data.body.size() <= 2000
+        && request.resource.data.authorName is string && request.resource.data.authorName.size() <= 60
+        && request.resource.data.status == 'open'
+        && request.resource.data.up == 0 && request.resource.data.down == 0
+        && request.resource.data.createdAt == request.time;
+      allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
+
+      match /votes/{voterId} {
+        allow read, delete: if isSelf(voterId);
+        allow create, update: if isSelf(voterId)
+          && request.resource.data.keys().hasOnly(['uid', 'value'])
+          && request.resource.data.uid == voterId
+          && request.resource.data.value in [1, -1];
+      }
+    }
+
+    // "Which items have I voted on?" across all feedback.
+    match /{path=**}/votes/{voterId} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
     }
   }
 }

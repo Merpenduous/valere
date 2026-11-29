@@ -14,6 +14,7 @@ Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Fire
 | Workout | The core screen: last time's numbers, a suggested weight, steppers for weight and reps, a rest timer, and a “How hard was that?” check-in that sets next time's weight. |
 | Progress | Workouts, weekly streak, volume change, a strength chart per exercise, personal records and milestones. |
 | Partners: Crew | One or more workout partners. See each other's week, nudge anyone falling behind, invite by code. |
+| Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the Plan screen or Partners. |
 | Partners: Family | Joining needs explicit consent: every member sees all your exercise data and can log a workout for you if you forget your phone. Logged-for-you workouts are marked with who logged them. |
 
 ## Run it

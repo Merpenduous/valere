@@ -30,6 +30,8 @@ function RootNavigator() {
         <Stack.Screen name="workout" options={{ gestureEnabled: false }} />
         <Stack.Screen name="family/join" options={{ presentation: 'modal' }} />
         <Stack.Screen name="family/log/[userId]" />
+        <Stack.Screen name="feedback/index" />
+        <Stack.Screen name="feedback/new" options={{ presentation: 'modal' }} />
       </Stack.Protected>
     </Stack>
   );

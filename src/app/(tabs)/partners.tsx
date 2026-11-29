@@ -59,6 +59,7 @@ export default function PartnersScreen() {
       ) : (
         <StartOrJoin kind={tab} onDone={reload} />
       )}
+      <Button label="Send feedback or vote on ideas" variant="outline" onPress={() => router.push('/feedback')} />
       <Button label="Sign out" variant="ghost" onPress={signOut} />
     </Screen>
   );

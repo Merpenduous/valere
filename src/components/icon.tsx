@@ -12,6 +12,10 @@ const ICONS = {
   home: { ios: 'house.fill', android: 'home', web: 'home' },
   check: { ios: 'checkmark', android: 'check', web: 'check' },
   play: { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' },
+  feedback: { ios: 'bubble.left.and.bubble.right.fill', android: 'forum', web: 'forum' },
+  up: { ios: 'arrowtriangle.up.fill', android: 'arrow_drop_up', web: 'arrow_drop_up' },
+  down: { ios: 'arrowtriangle.down.fill', android: 'arrow_drop_down', web: 'arrow_drop_down' },
+  plus: { ios: 'plus', android: 'add', web: 'add' },
   back: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
 } satisfies Record<string, SymbolName>;
 

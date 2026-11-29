@@ -1,7 +1,7 @@
 // Checks firestore.rules against the sharing promises in the app.
 // Run from functions/: npm run test:rules (starts the Firestore emulator).
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { doc, getDoc, getDocs, collection, setDoc, updateDoc, query, where, addDoc } from 'firebase/firestore';
+import { addDoc, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
@@ -104,5 +104,38 @@ describe('strangers', () => {
   it('group list shows only your groups', async () => {
     await assertSucceeds(getDocs(query(collection(cat(), 'groups'), where('memberIds', 'array-contains', 'cat'))));
     await assertFails(getDocs(collection(cat(), 'groups')));
+  });
+});
+
+const feedback = (by, extra = {}) => ({ kind: 'idea', title: 'Dark mode', body: 'Please', authorId: by, authorName: 'Ann', platform: 'ios', appVersion: '0.1.0', status: 'open', up: 0, down: 0, createdAt: serverTimestamp(), ...extra });
+
+describe('feedback', () => {
+  beforeEach(() => env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'feedback/f1'), { ...feedback('ann'), createdAt: new Date(), up: 3 })));
+
+  it('anyone signed in can post and read it', async () => {
+    await assertSucceeds(addDoc(collection(dan(), 'feedback'), feedback('dan')));
+    await assertSucceeds(getDocs(collection(cat(), 'feedback')));
+    await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(), 'feedback')));
+  });
+  it('cannot post as someone else, pre-load votes, or edit', async () => {
+    await assertFails(addDoc(collection(dan(), 'feedback'), feedback('ann')));
+    await assertFails(addDoc(collection(dan(), 'feedback'), feedback('dan', { up: 50 })));
+    await assertFails(addDoc(collection(dan(), 'feedback'), feedback('dan', { kind: 'spam' })));
+    await assertFails(updateDoc(doc(ann(), 'feedback/f1'), { up: 99 }));
+  });
+  it('only the author can delete it', async () => {
+    await assertFails(deleteDoc(doc(ben(), 'feedback/f1')));
+    await assertSucceeds(deleteDoc(doc(ann(), 'feedback/f1')));
+  });
+  it('one vote each, up or down, only your own', async () => {
+    await assertSucceeds(setDoc(doc(ben(), 'feedback/f1/votes/ben'), { uid: 'ben', value: 1 }));
+    await assertSucceeds(setDoc(doc(ben(), 'feedback/f1/votes/ben'), { uid: 'ben', value: -1 }));
+    await assertFails(setDoc(doc(ben(), 'feedback/f1/votes/ben'), { uid: 'ben', value: 5 }));
+    await assertFails(setDoc(doc(ben(), 'feedback/f1/votes/cat'), { uid: 'cat', value: 1 }));
+    await assertSucceeds(deleteDoc(doc(ben(), 'feedback/f1/votes/ben')));
+  });
+  it('you see your own votes, not other people\'s', async () => {
+    await assertSucceeds(getDocs(query(collectionGroup(ben(), 'votes'), where('uid', '==', 'ben'))));
+    await assertFails(getDocs(query(collectionGroup(ben(), 'votes'), where('uid', '==', 'cat'))));
   });
 });

@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
@@ -67,9 +67,20 @@ export default function PlanScreen() {
             Your plan
           </Text>
         </View>
-        <Text style={{ color: colors.green, fontWeight: '700' }}>
-          {doneThisWeek.length} of {plan.days.length} done
-        </Text>
+        <View style={{ alignItems: 'flex-end', gap: space.sm }}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Feedback: report a bug or share an idea"
+            onPress={() => router.push('/feedback')}
+            hitSlop={8}
+            style={styles.feedback}>
+            <Icon name="feedback" color={colors.blue} size={16} />
+            <Text style={{ color: colors.blue, fontWeight: '700', fontSize: 13 }}>Feedback</Text>
+          </Pressable>
+          <Text style={{ color: colors.green, fontWeight: '700' }}>
+            {doneThisWeek.length} of {plan.days.length} done
+          </Text>
+        </View>
       </View>
 
       <View style={styles.week} accessibilityLabel={`Training days: ${plan.days.map((d) => DAY_NAMES[d.dayOfWeek]).join(', ')}`}>
@@ -151,6 +162,15 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     borderWidth: 1,
     borderColor: colors.line,
+  },
+  feedback: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.blueSoft,
   },
   dot: { width: 6, height: 6, borderRadius: 3 },
   exRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },

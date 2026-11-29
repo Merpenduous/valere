@@ -3,6 +3,8 @@ import './local-storage';
 import {
   addDoc,
   collection,
+  collectionGroup,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -10,21 +12,28 @@ import {
   orderBy,
   query,
   serverTimestamp,
+  setDoc,
+  Timestamp,
   where,
   writeBatch,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
+import Constants from 'expo-constants';
+import { Platform } from 'react-native';
 
 import type { Backend } from './firebase';
 import { mondayOf } from './plan';
 
 import type {
+  FeedbackItem,
+  FeedbackKind,
   Group,
   GroupKind,
   GroupMember,
   LoggedSet,
   OnboardingAnswers,
   Profile,
+  Vote,
   WeeklyPlan,
   WorkoutSession,
 } from './types';
@@ -45,6 +54,11 @@ export interface Store {
   joinGroup(code: string, consentToShare: boolean): Promise<Group>;
   leaveGroup(groupId: string): Promise<void>;
   nudge(groupId: string, toUserId: string): Promise<void>;
+  listFeedback(): Promise<FeedbackItem[]>;
+  submitFeedback(kind: FeedbackKind, title: string, body: string): Promise<void>;
+  /** 1 up, -1 down, 0 takes the vote back. */
+  voteFeedback(id: string, vote: Vote): Promise<void>;
+  deleteFeedback(id: string): Promise<void>;
 }
 
 export class SocialUnavailableError extends Error {
@@ -109,6 +123,18 @@ export class LocalStore implements Store {
   async nudge() {
     throw new SocialUnavailableError();
   }
+  async listFeedback(): Promise<FeedbackItem[]> {
+    return [];
+  }
+  async submitFeedback() {
+    throw new SocialUnavailableError();
+  }
+  async voteFeedback() {
+    throw new SocialUnavailableError();
+  }
+  async deleteFeedback() {
+    throw new SocialUnavailableError();
+  }
 }
 
 // ---------- Firebase ----------
@@ -120,6 +146,7 @@ export class LocalStore implements Store {
 // users/{uid}/activity/{id}       when each workout happened, no sets (crew and family)
 // groups/{gid}                    crew or family; members and invite code
 // groups/{gid}/nudges/{id}        "time to train" nudges
+// feedback/{id}                   bugs and ideas from anyone signed in; votes/{uid} under each
 // firestore.rules enforces who sees what.
 
 type GroupDoc = { kind: GroupKind; name: string; inviteCode: string; memberIds: string[] };
@@ -311,5 +338,56 @@ export class FirestoreStore implements Store {
       to: toUserId,
       createdAt: serverTimestamp(),
     });
+  }
+
+  async listFeedback(): Promise<FeedbackItem[]> {
+    const [items, votes] = await Promise.all([
+      getDocs(query(collection(this.db, 'feedback'), orderBy('createdAt', 'desc'), limit(200))),
+      getDocs(query(collectionGroup(this.db, 'votes'), where('uid', '==', this.userId))),
+    ]);
+    const mine = new Map(votes.docs.map((v) => [v.ref.parent.parent?.id, v.data().value as Vote]));
+    return items.docs.map((d) => {
+      const x = d.data();
+      return {
+        id: d.id,
+        kind: x.kind,
+        title: x.title,
+        body: x.body ?? '',
+        authorName: x.authorName || 'Someone',
+        createdAt: x.createdAt instanceof Timestamp ? x.createdAt.toDate().toISOString() : null,
+        up: x.up ?? 0,
+        down: x.down ?? 0,
+        myVote: mine.get(d.id) ?? 0,
+        mine: x.authorId === this.userId,
+      };
+    });
+  }
+
+  async submitFeedback(kind: FeedbackKind, title: string, body: string) {
+    const me = await getDoc(doc(this.db, 'users', this.userId));
+    await addDoc(collection(this.db, 'feedback'), {
+      kind,
+      title: title.trim().slice(0, 120),
+      body: body.trim().slice(0, 2000),
+      authorId: this.userId,
+      authorName: ((me.data() as UserDoc | undefined)?.displayName ?? '').slice(0, 60),
+      platform: Platform.OS,
+      appVersion: Constants.expoConfig?.version ?? 'unknown',
+      status: 'open',
+      up: 0,
+      down: 0,
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  async voteFeedback(id: string, vote: Vote) {
+    // A Cloud Function keeps the up and down totals in step with these.
+    const ref = doc(this.db, 'feedback', id, 'votes', this.userId);
+    if (vote === 0) await deleteDoc(ref);
+    else await setDoc(ref, { uid: this.userId, value: vote });
+  }
+
+  async deleteFeedback(id: string) {
+    await deleteDoc(doc(this.db, 'feedback', id));
   }
 }
