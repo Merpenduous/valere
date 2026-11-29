@@ -12,6 +12,8 @@ rules_version = '2';
 //     on a shared phone. That does not let the crew read their sets.
 //   - Family can also read each other's coach/basics (birth year, experience,
 //     goals, sore spots) so a shared phone suggests the right weights.
+//   - Health data (biometrics, sleep) is private to its owner. Family can read
+//     it only if the owner turns on health sharing. Crews never see it.
 //   - Feedback (bugs and ideas) is open to everyone signed in. Each person
 //     gets one vote per item; the totals are kept by a Cloud Function.
 // Group membership (groupIds, familyIds, groups/*) is written only by Cloud
@@ -53,6 +55,24 @@ service cloud.firestore {
       return canLogFor(uid)
         && request.resource.data.loggedBy == request.auth.uid
         && (resource == null || resource.data.loggedBy == request.auth.uid);
+    }
+
+    // Health data (sleep, biometrics): the owner, plus family only when the
+    // owner has turned on health sharing in users/{uid}/health/settings.
+    function healthReadable(uid) {
+      let settings = /databases/$(database)/documents/users/$(uid)/health/settings;
+      return isSelf(uid) || (sharesFamily(uid) && exists(settings)
+        && get(settings).data.get('shareWithFamily', false) == true);
+    }
+    function validBiometric(d) {
+      return d.keys().hasOnly(['metric', 'value', 'value2', 'at', 'note', 'label', 'unit'])
+        && d.metric is string && d.metric.size() > 0 && d.metric.size() <= 60
+        && d.value is number
+        && (!('value2' in d) || d.value2 is number)
+        && d.at is string && d.at.size() <= 40
+        && (!('note' in d) || (d.note is string && d.note.size() <= 200))
+        && (!('label' in d) || (d.label is string && d.label.size() <= 40))
+        && (!('unit' in d) || (d.unit is string && d.unit.size() <= 16));
     }
 
     // The owner may fix any of their own workouts (typos), but cannot change who logged it.
@@ -99,6 +119,14 @@ service cloud.firestore {
         allow read: if sharesGroup(uid);
         allow create: if canWriteWorkout(uid);
         allow update: if canWriteWorkout(uid) || ownerFix(uid);
+        allow delete: if isSelf(uid);
+      }
+      // Body and health readings (weight, blood pressure, tape measurements...).
+      // Only the owner writes them. Only the owner reads them, plus family if
+      // the owner turned on health sharing. Deleted with the account.
+      match /biometrics/{entryId} {
+        allow read: if healthReadable(uid);
+        allow create, update: if isSelf(uid) && validBiometric(request.resource.data);
         allow delete: if isSelf(uid);
       }
     }
