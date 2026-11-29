@@ -41,3 +41,16 @@ example
 # generated native folders
 /ios
 /android
+
+.env
+/ios
+/android
+
+# Firebase
+GoogleService-Info.plist
+google-services.json
+.firebase/
+*-debug.log
+
+# Cloud Functions config (no secrets)
+!functions/.env

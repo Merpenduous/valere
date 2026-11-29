@@ -1,0 +1,214 @@
+// Checks firestore.rules against the sharing promises in the app.
+// Run from functions/: npm run test:rules (starts the Firestore emulator).
+import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import { addDoc, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { readFileSync } from 'node:fs';
+import { after, before, beforeEach, describe, it } from 'node:test';
+
+let env;
+const ann = () => env.authenticatedContext('ann').firestore();
+const ben = () => env.authenticatedContext('ben').firestore();
+const cat = () => env.authenticatedContext('cat').firestore();
+const dan = () => env.authenticatedContext('dan').firestore();
+
+const workout = (by) => ({ loggedBy: by, planDayId: 'day-0', title: 'Full body A', startedAt: '2026-11-24T10:00:00.000Z', finishedAt: '2026-11-24T10:40:00.000Z', sets: [{ exercise: 'Goblet squat', setIndex: 0, weightLb: 20, reps: 10, effort: null }] });
+
+before(async () => {
+  env = await initializeTestEnvironment({
+    projectId: 'demo-valere',
+    firestore: { rules: readFileSync(new URL('../../firestore.rules', import.meta.url), 'utf8') },
+  });
+});
+after(() => env.cleanup());
+
+beforeEach(async () => {
+  await env.clearFirestore();
+  // ann and ben: family F (both consented). ann and cat: crew C. dan: nobody.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'users/ann'), { displayName: 'Ann', plannedPerWeek: 3, groupIds: ['F', 'C'], familyIds: ['F'] });
+    await setDoc(doc(db, 'users/ben'), { displayName: 'Ben', plannedPerWeek: 3, groupIds: ['F'], familyIds: ['F'] });
+    await setDoc(doc(db, 'users/cat'), { displayName: 'Cat', plannedPerWeek: 2, groupIds: ['C'], familyIds: [] });
+    await setDoc(doc(db, 'users/dan'), { displayName: 'Dan', plannedPerWeek: 2 });
+    await setDoc(doc(db, 'groups/F'), { kind: 'family', name: 'Family', inviteCode: 'FAM12345', memberIds: ['ann', 'ben'], consented: ['ann', 'ben'] });
+    await setDoc(doc(db, 'groups/C'), { kind: 'crew', name: 'Crew', inviteCode: 'CREW1234', memberIds: ['ann', 'cat'], consented: [] });
+    await setDoc(doc(db, 'users/ann/private/profile'), { answers: { goals: ['strength'] } });
+    await setDoc(doc(db, 'users/ann/plans/p1'), { plan: { days: [] }, createdAt: 1 });
+    await setDoc(doc(db, 'users/ann/sessions/s1'), workout('ann'));
+    await setDoc(doc(db, 'users/ann/activity/s1'), { loggedBy: 'ann', startedAt: '2026-11-24T10:00:00.000Z', finishedAt: '2026-11-24T10:40:00.000Z' });
+  });
+});
+
+describe('your own data', () => {
+  it('is yours to read and write', async () => {
+    await assertSucceeds(getDoc(doc(ann(), 'users/ann/private/profile')));
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/sessions/s2'), workout('ann')));
+    await assertSucceeds(updateDoc(doc(ann(), 'users/ann'), { displayName: 'Annie' }));
+  });
+  it('cannot add yourself to a group', async () => {
+    await assertFails(updateDoc(doc(dan(), 'users/dan'), { groupIds: ['F'], familyIds: ['F'] }));
+    await assertFails(setDoc(doc(env.authenticatedContext('eve').firestore(), 'users/eve'), { displayName: 'Eve', familyIds: ['F'] }));
+    await assertFails(updateDoc(doc(dan(), 'groups/F'), { memberIds: ['ann', 'ben', 'dan'] }));
+  });
+  it('onboarding answers stay private, even from family', async () => {
+    await assertFails(getDoc(doc(ben(), 'users/ann/private/profile')));
+  });
+});
+
+describe('fixing logged workouts', () => {
+  const fixed = (by) => ({ ...workout(by), sets: [{ exercise: 'Goblet squat', setIndex: 0, weightLb: 25, reps: 10, effort: null }] });
+  it('you can fix a typo in your own workout and its summary', async () => {
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/sessions/s1'), fixed('ann')));
+    await assertSucceeds(updateDoc(doc(ann(), 'users/ann/activity/s1'), { finishedAt: '2026-11-24T10:45:00.000Z' }));
+  });
+  it('you can fix a workout family logged for you, keeping who logged it', async () => {
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users/ann/sessions/s9'), workout('ben')));
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/sessions/s9'), fixed('ben')));
+    await assertFails(setDoc(doc(ann(), 'users/ann/sessions/s9'), fixed('cat')));
+  });
+  it('you can delete your own workout and its summary', async () => {
+    await assertSucceeds(deleteDoc(doc(ann(), 'users/ann/sessions/s1')));
+    await assertSucceeds(deleteDoc(doc(ann(), 'users/ann/activity/s1')));
+  });
+  it('nobody else can delete or rewrite your workouts', async () => {
+    await assertFails(deleteDoc(doc(ben(), 'users/ann/sessions/s1')));
+    await assertFails(deleteDoc(doc(cat(), 'users/ann/activity/s1')));
+    await assertFails(deleteDoc(doc(dan(), 'users/ann/sessions/s1')));
+    await assertFails(setDoc(doc(cat(), 'users/ann/sessions/s1'), fixed('ann')));
+  });
+});
+
+describe('family', () => {
+  it('sees plans and every set', async () => {
+    await assertSucceeds(getDocs(collection(ben(), 'users/ann/plans')));
+    await assertSucceeds(getDocs(collection(ben(), 'users/ann/sessions')));
+  });
+  it('can log a workout for you, marked with who logged it', async () => {
+    await assertSucceeds(setDoc(doc(ben(), 'users/ann/sessions/s3'), workout('ben')));
+    await assertFails(setDoc(doc(ben(), 'users/ann/sessions/s4'), workout('ann')));
+  });
+  it("cannot overwrite a workout someone else logged", async () => {
+    await assertFails(setDoc(doc(ben(), 'users/ann/sessions/s1'), workout('ben')));
+  });
+  it('stops sharing after leaving', async () => {
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/ben'), { groupIds: [], familyIds: [] }));
+    await assertFails(getDocs(collection(ben(), 'users/ann/sessions')));
+    await assertFails(getDoc(doc(ben(), 'users/ann')));
+  });
+});
+
+describe('crew', () => {
+  it('sees names and when you trained', async () => {
+    await assertSucceeds(getDoc(doc(cat(), 'users/ann')));
+    await assertSucceeds(getDocs(collection(cat(), 'users/ann/activity')));
+  });
+  it('does not see sets or plans, and cannot log for you', async () => {
+    await assertFails(getDocs(collection(cat(), 'users/ann/sessions')));
+    await assertFails(getDocs(collection(cat(), 'users/ann/plans')));
+    await assertFails(setDoc(doc(cat(), 'users/ann/sessions/s5'), workout('cat')));
+    await assertFails(setDoc(doc(cat(), 'users/ann/activity/s5'), { loggedBy: 'cat', startedAt: 'x', finishedAt: 'x' }));
+  });
+  it('family and crew members of different groups do not see each other', async () => {
+    await assertFails(getDoc(doc(cat(), 'users/ben')));
+  });
+  it('can nudge a member, and only a member', async () => {
+    await assertSucceeds(addDoc(collection(cat(), 'groups/C/nudges'), { from: 'cat', to: 'ann' }));
+    await assertFails(addDoc(collection(cat(), 'groups/C/nudges'), { from: 'ann', to: 'cat' }));
+    await assertFails(addDoc(collection(dan(), 'groups/C/nudges'), { from: 'dan', to: 'ann' }));
+  });
+});
+
+describe('crew logging (opt-in)', () => {
+  const optIn = (uid, ids) => env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), `users/${uid}`), { logGroupIds: ids }));
+  // How the app saves a group workout: the workout and its summary in one batch.
+  const saveFor = (db, uid, id, by) => {
+    const b = writeBatch(db);
+    b.set(doc(db, `users/${uid}/sessions/${id}`), workout(by));
+    b.set(doc(db, `users/${uid}/activity/${id}`), { loggedBy: by, startedAt: 'x', finishedAt: 'x' });
+    return b.commit();
+  };
+
+  it('you can turn it on for your own crew, and off again', async () => {
+    await assertSucceeds(updateDoc(doc(cat(), 'users/cat'), { logGroupIds: ['C'] }));
+    await assertSucceeds(updateDoc(doc(cat(), 'users/cat'), { logGroupIds: [] }));
+  });
+  it('you cannot open your log to a group you are not in, or for someone else', async () => {
+    await assertFails(updateDoc(doc(cat(), 'users/cat'), { logGroupIds: ['F'] }));
+    await assertFails(updateDoc(doc(ann(), 'users/cat'), { logGroupIds: ['C'] }));
+    await assertFails(setDoc(doc(env.authenticatedContext('eve').firestore(), 'users/eve'), { displayName: 'Eve', logGroupIds: ['C'] }));
+  });
+  it('once on, a crew mate can log a workout for you, marked with who logged it', async () => {
+    await optIn('cat', ['C']);
+    await assertSucceeds(saveFor(ann(), 'cat', 'g1', 'ann'));
+    await assertFails(saveFor(ann(), 'cat', 'g2', 'cat'));
+  });
+  it('still cannot read your sets or overwrite workouts they did not log', async () => {
+    await optIn('cat', ['C']);
+    await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'users/cat/sessions/own'), workout('cat')));
+    await assertFails(getDocs(collection(ann(), 'users/cat/sessions')));
+    await assertFails(setDoc(doc(ann(), 'users/cat/sessions/own'), workout('ann')));
+    await assertFails(deleteDoc(doc(ann(), 'users/cat/sessions/own')));
+  });
+  it('only reaches members of that crew', async () => {
+    await optIn('cat', ['C']);
+    await assertFails(saveFor(ben(), 'cat', 'g3', 'ben'));
+    await assertFails(saveFor(dan(), 'cat', 'g3', 'dan'));
+  });
+  it('stops when either person leaves the crew', async () => {
+    await optIn('cat', ['C']);
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/ann'), { groupIds: ['F'] }));
+    await assertFails(saveFor(ann(), 'cat', 'g4', 'ann'));
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/ann'), { groupIds: ['F', 'C'] }));
+    // A stale opt-in left behind on the leaver's own doc does nothing either.
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'users/cat'), { groupIds: [] }));
+    await assertFails(saveFor(ann(), 'cat', 'g5', 'ann'));
+  });
+  it('is off by default', async () => {
+    await assertFails(saveFor(ann(), 'cat', 'g6', 'ann'));
+  });
+});
+
+describe('strangers', () => {
+  it('see nothing', async () => {
+    await assertFails(getDoc(doc(dan(), 'users/ann')));
+    await assertFails(getDocs(collection(dan(), 'users/ann/activity')));
+    await assertFails(getDoc(doc(dan(), 'groups/F')));
+  });
+  it('group list shows only your groups', async () => {
+    await assertSucceeds(getDocs(query(collection(cat(), 'groups'), where('memberIds', 'array-contains', 'cat'))));
+    await assertFails(getDocs(collection(cat(), 'groups')));
+  });
+});
+
+const feedback = (by, extra = {}) => ({ kind: 'idea', title: 'Dark mode', body: 'Please', authorId: by, authorName: 'Ann', platform: 'ios', appVersion: '0.1.0', status: 'open', up: 0, down: 0, createdAt: serverTimestamp(), ...extra });
+
+describe('feedback', () => {
+  beforeEach(() => env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'feedback/f1'), { ...feedback('ann'), createdAt: new Date(), up: 3 })));
+
+  it('anyone signed in can post and read it', async () => {
+    await assertSucceeds(addDoc(collection(dan(), 'feedback'), feedback('dan')));
+    await assertSucceeds(getDocs(collection(cat(), 'feedback')));
+    await assertFails(getDocs(collection(env.unauthenticatedContext().firestore(), 'feedback')));
+  });
+  it('cannot post as someone else, pre-load votes, or edit', async () => {
+    await assertFails(addDoc(collection(dan(), 'feedback'), feedback('ann')));
+    await assertFails(addDoc(collection(dan(), 'feedback'), feedback('dan', { up: 50 })));
+    await assertFails(addDoc(collection(dan(), 'feedback'), feedback('dan', { kind: 'spam' })));
+    await assertFails(updateDoc(doc(ann(), 'feedback/f1'), { up: 99 }));
+  });
+  it('only the author can delete it', async () => {
+    await assertFails(deleteDoc(doc(ben(), 'feedback/f1')));
+    await assertSucceeds(deleteDoc(doc(ann(), 'feedback/f1')));
+  });
+  it('one vote each, up or down, only your own', async () => {
+    await assertSucceeds(setDoc(doc(ben(), 'feedback/f1/votes/ben'), { uid: 'ben', value: 1 }));
+    await assertSucceeds(setDoc(doc(ben(), 'feedback/f1/votes/ben'), { uid: 'ben', value: -1 }));
+    await assertFails(setDoc(doc(ben(), 'feedback/f1/votes/ben'), { uid: 'ben', value: 5 }));
+    await assertFails(setDoc(doc(ben(), 'feedback/f1/votes/cat'), { uid: 'cat', value: 1 }));
+    await assertSucceeds(deleteDoc(doc(ben(), 'feedback/f1/votes/ben')));
+  });
+  it('you see your own votes, not other people\'s', async () => {
+    await assertSucceeds(getDocs(query(collectionGroup(ben(), 'votes'), where('uid', '==', 'ben'))));
+    await assertFails(getDocs(query(collectionGroup(ben(), 'votes'), where('uid', '==', 'cat'))));
+  });
+});

@@ -1,0 +1,150 @@
+rules_version = '2';
+
+// Who can see what in Valere:
+//   - You see and change everything of your own.
+//   - Crew members (and family) see each other's name, planned days and when
+//     they trained (users/{uid} and activity), never sets or plans.
+//   - Family members, who all consented when they joined, also see each other's
+//     plans and every set, and can log a workout for each other. A workout
+//     records who logged it, and only that person can change it.
+//   - A crew member can turn on "let my crew log for me" (logGroupIds on their
+//     own user doc). Then the crew's members can add workouts to their history
+//     on a shared phone. That does not let the crew read their sets.
+//   - Family can also read each other's coach/basics (birth year, experience,
+//     goals, sore spots) so a shared phone suggests the right weights.
+//   - Feedback (bugs and ideas) is open to everyone signed in. Each person
+//     gets one vote per item; the totals are kept by a Cloud Function.
+// Group membership (groupIds, familyIds, groups/*) is written only by Cloud
+// Functions, so leaving a group stops sharing at once.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isSelf(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function ids(uid, field) {
+      let path = /databases/$(database)/documents/users/$(uid);
+      return exists(path) ? get(path).data.get(field, []) : [];
+    }
+    function sharesGroup(uid) {
+      return isSelf(uid) || (signedIn() && ids(uid, 'groupIds').hasAny(ids(request.auth.uid, 'groupIds')));
+    }
+    function sharesFamily(uid) {
+      return isSelf(uid) || (signedIn() && ids(uid, 'familyIds').hasAny(ids(request.auth.uid, 'familyIds')));
+    }
+    function validUser(d) {
+      return d.keys().hasOnly(['displayName', 'plannedPerWeek', 'groupIds', 'familyIds', 'logGroupIds'])
+        && (!('logGroupIds' in d) || (d.logGroupIds is list && d.logGroupIds.size() <= 20))
+        && (!('displayName' in d) || (d.displayName is string && d.displayName.size() <= 60))
+        && (!('plannedPerWeek' in d) || (d.plannedPerWeek is int && d.plannedPerWeek >= 0 && d.plannedPerWeek <= 7));
+    }
+    // Family, or a crew mate whose crew this person lets log for them. The crew
+    // must still be in both people's groupIds, so leaving it stops this at once.
+    function canLogFor(uid) {
+      return sharesFamily(uid) || (signedIn()
+        && ids(uid, 'logGroupIds').toSet().intersection(ids(uid, 'groupIds').toSet())
+          .hasAny(ids(request.auth.uid, 'groupIds')));
+    }
+    // A workout (or its summary) is written by its owner, a family member or an
+    // opted-in crew mate, and says who wrote it.
+    function canWriteWorkout(uid) {
+      return canLogFor(uid)
+        && request.resource.data.loggedBy == request.auth.uid
+        && (resource == null || resource.data.loggedBy == request.auth.uid);
+    }
+
+    // The owner may fix any of their own workouts (typos), but cannot change who logged it.
+    function ownerFix(uid) {
+      return isSelf(uid) && request.resource.data.loggedBy == resource.data.loggedBy;
+    }
+
+    match /users/{uid} {
+      allow read: if sharesGroup(uid);
+      allow create: if isSelf(uid) && validUser(request.resource.data)
+        && !('groupIds' in request.resource.data) && !('familyIds' in request.resource.data)
+        && !('logGroupIds' in request.resource.data);
+      allow update: if isSelf(uid) && validUser(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'plannedPerWeek', 'logGroupIds'])
+        // You can only open your log to crews you are in.
+        && (!('logGroupIds' in request.resource.data.diff(resource.data).affectedKeys())
+          || request.resource.data.get('logGroupIds', []).hasOnly(resource.data.get('groupIds', [])));
+
+      match /private/{docId} {
+        allow read, write: if isSelf(uid);
+      }
+      // Age, experience, goals and sore spots, so a family member's phone can
+      // suggest the right weights for them. Nothing else from the profile.
+      match /coach/{docId} {
+        allow read: if sharesFamily(uid);
+        allow write: if isSelf(uid) && docId == 'basics'
+          && request.resource.data.keys().hasOnly(['birthYear', 'experience', 'goals', 'limitations', 'updatedAt'])
+          && (request.resource.data.get('birthYear', null) == null
+            || (request.resource.data.birthYear is int && request.resource.data.birthYear >= 1900 && request.resource.data.birthYear <= 2100))
+          && (!('goals' in request.resource.data) || (request.resource.data.goals is list && request.resource.data.goals.size() <= 5))
+          && (!('limitations' in request.resource.data) || (request.resource.data.limitations is list && request.resource.data.limitations.size() <= 5));
+      }
+      match /plans/{planId} {
+        allow read: if sharesFamily(uid);
+        allow create: if isSelf(uid);
+      }
+      match /sessions/{sessionId} {
+        allow read: if sharesFamily(uid);
+        allow create: if canWriteWorkout(uid);
+        allow update: if canWriteWorkout(uid) || ownerFix(uid);
+        allow delete: if isSelf(uid);
+      }
+      match /activity/{sessionId} {
+        allow read: if sharesGroup(uid);
+        allow create: if canWriteWorkout(uid);
+        allow update: if canWriteWorkout(uid) || ownerFix(uid);
+        allow delete: if isSelf(uid);
+      }
+    }
+
+    match /groups/{groupId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+
+      match /nudges/{nudgeId} {
+        function members() {
+          return get(/databases/$(database)/documents/groups/$(groupId)).data.memberIds;
+        }
+        allow read: if signedIn() && request.auth.uid in members();
+        allow create: if signedIn()
+          && request.auth.uid in members()
+          && request.resource.data.from == request.auth.uid
+          && request.resource.data.to in members();
+      }
+    }
+
+    match /feedback/{feedbackId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['kind', 'title', 'body', 'authorId', 'authorName', 'platform', 'appVersion', 'status', 'up', 'down', 'createdAt'])
+        && request.resource.data.authorId == request.auth.uid
+        && request.resource.data.kind in ['bug', 'idea', 'other']
+        && request.resource.data.title is string
+        && request.resource.data.title.size() > 0 && request.resource.data.title.size() <= 120
+        && request.resource.data.body is string && request.resource.data.body.size() <= 2000
+        && request.resource.data.authorName is string && request.resource.data.authorName.size() <= 60
+        && request.resource.data.status == 'open'
+        && request.resource.data.up == 0 && request.resource.data.down == 0
+        && request.resource.data.createdAt == request.time;
+      allow delete: if signedIn() && resource.data.authorId == request.auth.uid;
+
+      match /votes/{voterId} {
+        allow read, delete: if isSelf(voterId);
+        allow create, update: if isSelf(voterId)
+          && request.resource.data.keys().hasOnly(['uid', 'value'])
+          && request.resource.data.uid == voterId
+          && request.resource.data.value in [1, -1];
+      }
+    }
+
+    // "Which items have I voted on?" across all feedback.
+    match /{path=**}/votes/{voterId} {
+      allow read: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+  }
+}

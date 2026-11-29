@@ -1,56 +1,56 @@
-# Welcome to your Expo app 👋
+# Valere
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+*Valere*: Latin for “be strong, be well.” A strength training app for beginners. An AI coach builds your weekly plan, you log every set and rep, and you train alongside a crew or your family.
 
-## Get started
+Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Firestore, Cloud Functions) for sign-in and data and Claude for the plans.
 
-1. Install dependencies
+## What's in the app
 
-   ```bash
-   npm install
-   ```
+| Screen | What it does |
+| --- | --- |
+| Sign in | Sign in with Apple (iPhone) and Google. “Try it without an account” keeps everything on the device. |
+| Onboarding | Goals, experience, days per week, time per workout, equipment, and injuries to work around. |
+| Plan | Val, the AI coach, writes a week of full-body sessions and explains why. Ask for a fresh plan any time. |
+| Workout | The core screen: last time's numbers, a suggested weight, steppers for weight and reps, a rest timer, and a “How hard was that?” check-in that sets next time's weight. |
+| Progress | Workouts, weekly streak, volume change, a strength chart per exercise, personal records and milestones. |
+| Partners: Crew | One or more workout partners. See each other's week, nudge anyone falling behind, invite by code. |
+| Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the Plan screen or Partners. |
+| Partners: Family | Joining needs explicit consent: every member sees all your exercise data and can log a workout for you if you forget your phone. Logged-for-you workouts are marked with who logged them. |
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Run it
 
 ```bash
-npm run reset-project
+npm install
+cp .env.example .env   # fill in keys, see SETUP.md
+npx expo run:ios       # or: npx expo run:android
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Apple and Google sign-in use native modules, so they need a development build (`npx expo run:ios`, or `npx eas-cli@latest build --profile development`). They don't work in Expo Go. Without the Firebase keys the app runs in on-device demo mode.
 
-### Other setup steps
+## Checks
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+```bash
+npm run typecheck
+npm run lint
+npm test
+```
 
-## Learn more
+The Firestore sharing rules have their own tests, which run in the Firestore emulator (needs Java):
 
-To learn more about developing your project with Expo, look at the following resources:
+```bash
+cd functions && npm install && npm run test:rules
+```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Layout
 
-## Join the community
+```
+src/app/            screens (Expo Router)
+src/components/     shared UI and the workout logger
+src/lib/            plan builder, progress maths, auth, storage
+firestore.rules     who can see what (crew and family sharing)
+functions/src       Cloud Functions: groups, invites and the Claude-powered plan builder
+functions/test      sharing-rule tests
+design/bicep_icon.py  renders every app icon/splash asset (marble bicep)
+```
 
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+Setup for Firebase, Apple, Google and Claude: [SETUP.md](SETUP.md).
