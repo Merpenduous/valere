@@ -13,6 +13,8 @@ export type OnboardingAnswers = {
   daysPerWeek: 2 | 3 | 4 | 5;
   /** Days the person chose to train, 0 = Monday ... 6 = Sunday. Older profiles may not have it. */
   trainingDays?: number[];
+  /** Days the person blacked out (long-press on the Plan screen). New plans leave them out. */
+  blackoutDays?: number[];
   minutes: 30 | 45 | 60;
   equipment: Equipment;
   limitations: Limitation[];

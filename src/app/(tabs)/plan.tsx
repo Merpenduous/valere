@@ -7,13 +7,18 @@ import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/component
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
-import { alternativeFor, DAY_NAMES, mondayOf, replaceExercise, todaysDay } from '@/lib/plan';
+import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, moveDays, replaceExercise, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
-import type { PlanDay } from '@/lib/types';
+import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 import { draftDayId } from '@/lib/workout-draft';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+function listDays(days: number[]): string {
+  const names = days.map((d) => DAY_NAMES[d]);
+  return names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
 
 function weekLabel(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number);
@@ -29,6 +34,12 @@ export default function PlanScreen() {
   const [rebuilding, setRebuilding] = useState(false);
   const [swapping, setSwapping] = useState<string | null>(null);
   const [swapNote, setSwapNote] = useState<{ dayId: string; text: string } | null>(null);
+  // Editing which weekdays the plan uses.
+  const [picks, setPicks] = useState<number[] | null>(null);
+  const [savingDays, setSavingDays] = useState(false);
+  const [dayNote, setDayNote] = useState<string | null>(null);
+  // Shown right away while a blackout change saves.
+  const [pendingBlackouts, setPendingBlackouts] = useState<number[] | null>(null);
 
   if (loading && !data) return <Loading />;
   const plan = data?.plan;
@@ -54,9 +65,70 @@ export default function PlanScreen() {
   // Re-read on every focus (data changes then), so it's fresh after a paused workout.
   const scannedCount = data?.profile?.answers?.scannedEquipment?.length ?? 0;
   const pausedDayId = data ? draftDayId(store.userId, store.userId) : null;
+  const answers = data?.profile?.answers ?? null;
+  const blackouts = pendingBlackouts ?? blackoutsOf(answers);
+  const blocked = new Set(blackouts);
+  const editing = picks !== null;
+  const stillPlanned = plan.days.map((d) => d.dayOfWeek).filter((d) => blocked.has(d));
+
+  async function saveAnswers(next: OnboardingAnswers) {
+    await store.saveProfile(data?.profile?.displayName ?? '', next);
+  }
+
+  async function toggleBlackout(dow: number) {
+    if (!answers) return;
+    const adding = !blocked.has(dow);
+    if (adding && 7 - blackouts.length - 1 < MIN_OPEN_DAYS) {
+      setDayNote(`Keep at least ${MIN_OPEN_DAYS} days open to train.`);
+      return;
+    }
+    const next = adding ? [...blackouts, dow].sort((a, b) => a - b) : blackouts.filter((d) => d !== dow);
+    setDayNote(null);
+    setPendingBlackouts(next);
+    if (adding && picks?.includes(dow)) setPicks(picks.filter((d) => d !== dow));
+    try {
+      await saveAnswers({ ...answers, blackoutDays: next });
+      await reload();
+    } catch {
+      setDayNote('Could not save that. Try again.');
+    } finally {
+      setPendingBlackouts(null);
+    }
+  }
+
+  function togglePick(dow: number) {
+    if (!picks) return;
+    if (blocked.has(dow)) {
+      setDayNote(`${DAY_NAMES[dow]} is blacked out. Long-press it to bring it back.`);
+      return;
+    }
+    setDayNote(null);
+    setPicks(picks.includes(dow) ? picks.filter((d) => d !== dow) : [...picks, dow].sort((a, b) => a - b));
+  }
+
+  async function saveDays() {
+    if (!plan || !picks || !answers || picks.length < 2 || picks.length > 5) return;
+    setSavingDays(true);
+    setDayNote(null);
+    try {
+      const next: OnboardingAnswers = {
+        ...answers,
+        daysPerWeek: picks.length as OnboardingAnswers['daysPerWeek'],
+        trainingDays: picks,
+      };
+      await saveAnswers(next);
+      // Same number of days: keep the workouts and move them. A new count needs new workouts.
+      await store.savePlan(picks.length === plan.days.length ? moveDays(plan, picks) : await generatePlan(next, store.social));
+      setPicks(null);
+      await reload();
+    } catch {
+      setDayNote('Could not save your days. Try again.');
+    } finally {
+      setSavingDays(false);
+    }
+  }
 
   async function rebuild() {
-    const answers = data?.profile?.answers;
     if (!answers) return;
     setRebuilding(true);
     try {
@@ -68,7 +140,6 @@ export default function PlanScreen() {
   }
 
   async function swap(day: PlanDay, index: number) {
-    const answers = data?.profile?.answers;
     if (!plan || !answers) return;
     const current = day.exercises[index];
     const next = alternativeFor(current, day, answers);
@@ -107,21 +178,89 @@ export default function PlanScreen() {
       <View style={styles.week} accessibilityLabel={`Training days: ${plan.days.map((d) => DAY_NAMES[d.dayOfWeek]).join(', ')}`}>
         {SHORT.map((d, i) => {
           const isToday = i === todayDow;
-          const train = planDays.has(i);
+          const off = blocked.has(i);
+          const train = editing ? picks.includes(i) : planDays.has(i);
+          const lit = isToday && !editing && !off;
           return (
-            <View
+            <Pressable
               key={i}
-              style={[
+              accessibilityRole="button"
+              accessibilityLabel={`${DAY_NAMES[i]}${off ? ', blacked out' : train ? ', training day' : ''}`}
+              accessibilityState={{ selected: train }}
+              accessibilityHint={
+                answers ? `${editing ? 'Tap to add or remove. ' : ''}Long-press to ${off ? 'bring this day back' : 'black out this day for new plans'}.` : undefined
+              }
+              accessibilityActions={answers ? [{ name: 'longpress', label: off ? 'Bring day back' : 'Black out day' }] : undefined}
+              onAccessibilityAction={() => toggleBlackout(i)}
+              onPress={editing ? () => togglePick(i) : undefined}
+              onLongPress={answers ? () => toggleBlackout(i) : undefined}
+              delayLongPress={350}
+              style={({ pressed }) => [
                 styles.day,
                 train && { borderColor: colors.blue },
-                isToday && { backgroundColor: colors.blue, borderColor: colors.blue },
+                editing && train && { backgroundColor: colors.blueSoft },
+                lit && { backgroundColor: colors.blue, borderColor: colors.blue },
+                off && styles.dayOff,
+                off && isToday && { borderColor: colors.blue },
+                pressed && { opacity: 0.7 },
               ]}>
-              <Text style={{ fontWeight: '700', color: isToday ? '#FFFFFF' : colors.ink }}>{d}</Text>
-              <View style={[styles.dot, { backgroundColor: isToday ? '#FFFFFF' : train ? colors.orange : 'transparent' }]} />
-            </View>
+              <Text
+                style={[
+                  { fontWeight: '700', color: lit || off ? '#FFFFFF' : colors.ink },
+                  off && { textDecorationLine: 'line-through', opacity: 0.6 },
+                ]}>
+                {d}
+              </Text>
+              {off ? (
+                <Text style={styles.offTag}>OFF</Text>
+              ) : (
+                <View style={[styles.dot, { backgroundColor: lit ? '#FFFFFF' : train ? colors.orange : 'transparent' }]} />
+              )}
+            </Pressable>
           );
         })}
       </View>
+      {editing ? (
+        <Text style={type.small}>
+          {picks.length < 2
+            ? `Pick at least 2 days (${picks.length} picked).`
+            : picks.length > 5
+              ? `Pick up to 5 days (${picks.length} picked).`
+              : picks.length === plan.days.length
+                ? `${picks.length} days. Your workouts move to the days you picked.`
+                : `${picks.length} days. Val will build new workouts for ${picks.length} days a week.`}
+        </Text>
+      ) : answers ? (
+        <Text style={type.small}>
+          {blackouts.length
+            ? `${listDays(blackouts)} ${blackouts.length === 1 ? 'is' : 'are'} blacked out, so new plans skip ${blackouts.length === 1 ? 'it' : 'them'}. Long-press to undo.`
+            : 'Long-press a day to black it out. New plans will leave it out.'}
+          {stillPlanned.length ? ` This week still has ${listDays(stillPlanned)}; tap Edit days to move ${stillPlanned.length === 1 ? 'it' : 'them'}.` : ''}
+        </Text>
+      ) : null}
+      {dayNote ? <Text style={[type.small, { color: colors.ink }]}>{dayNote}</Text> : null}
+      {editing ? (
+        <View style={styles.editRow}>
+          <Button label="Cancel" variant="outline" onPress={() => { setPicks(null); setDayNote(null); }} style={{ flex: 1 }} />
+          <Button
+            label="Save days"
+            loading={savingDays}
+            disabled={picks.length < 2 || picks.length > 5}
+            onPress={saveDays}
+            style={{ flex: 1 }}
+          />
+        </View>
+      ) : answers ? (
+        <Button
+          label="Edit days"
+          variant="ghost"
+          accessibilityHint="Choose which days of the week you train."
+          onPress={() => {
+            setDayNote(null);
+            setPicks(plan.days.map((day) => day.dayOfWeek).filter((day) => !blocked.has(day)).sort((a, b) => a - b));
+          }}
+        />
+      ) : null}
 
       <CoachCard title={plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
 
@@ -242,5 +381,8 @@ const styles = StyleSheet.create({
   },
   swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft },
   dot: { width: 6, height: 6, borderRadius: 3 },
+  dayOff: { backgroundColor: colors.ink, borderColor: colors.ink },
+  offTag: { fontSize: 8, lineHeight: 10, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.5, marginTop: -2 },
+  editRow: { flexDirection: 'row', gap: space.sm },
   exRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },
 });
