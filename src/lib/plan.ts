@@ -125,15 +125,76 @@ export const SCHEDULES: Record<OnboardingAnswers['daysPerWeek'], number[]> = {
   5: [0, 1, 2, 3, 4],
 };
 
+function validDays(days: number[] | undefined): number[] {
+  return [...new Set(days ?? [])].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort((a, b) => a - b);
+}
+
+/** Days the person blacked out, cleaned up and sorted. */
+export function blackoutsOf(answers: Pick<OnboardingAnswers, 'blackoutDays'> | null | undefined): number[] {
+  return validDays(answers?.blackoutDays);
+}
+
+/** Fewest open days a week can have, so there is always somewhere to train. */
+export const MIN_OPEN_DAYS = 2;
+
+/** Gap in days between two weekdays, going around the week. */
+function gap(a: number, b: number): number {
+  const d = Math.abs(a - b);
+  return Math.min(d, 7 - d);
+}
+
+/**
+ * Top `chosen` up to `n` days from `open`, each time taking the open day
+ * farthest from the days already chosen (earliest day on a tie).
+ */
+function spread(n: number, open: number[], chosen: number[]): number[] {
+  const out = [...chosen];
+  while (out.length < n) {
+    let best = -1;
+    let bestGap = -1;
+    for (const d of open) {
+      if (out.includes(d)) continue;
+      const g = out.length ? Math.min(...out.map((c) => gap(c, d))) : 7;
+      if (g > bestGap) {
+        best = d;
+        bestGap = g;
+      }
+    }
+    if (best < 0) break;
+    out.push(best);
+  }
+  return out.sort((a, b) => a - b);
+}
+
 /**
  * The days to train: the person's own picks when they match the days per week,
- * otherwise the default spread for that count.
+ * otherwise the default spread for that count. Blacked-out days are never
+ * used: a blacked-out pick or default day is swapped for the open day farthest
+ * from the others, and with too few open days the week gets fewer sessions.
  */
-export function scheduleFor(answers: Pick<OnboardingAnswers, 'daysPerWeek' | 'trainingDays'>): number[] {
-  const picked = [...new Set(answers.trainingDays ?? [])]
-    .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
-    .sort((a, b) => a - b);
-  return picked.length === answers.daysPerWeek ? picked : SCHEDULES[answers.daysPerWeek];
+export function scheduleFor(answers: Pick<OnboardingAnswers, 'daysPerWeek' | 'trainingDays' | 'blackoutDays'>): number[] {
+  const blocked = new Set(blackoutsOf(answers));
+  const open = [0, 1, 2, 3, 4, 5, 6].filter((d) => !blocked.has(d));
+  const n = Math.min(answers.daysPerWeek, open.length);
+  const picked = validDays(answers.trainingDays).filter((d) => !blocked.has(d));
+  if (picked.length === n) return picked;
+  // Picks that only fell short because of a blackout are kept, and topped up.
+  const lostToBlackout = validDays(answers.trainingDays).length === answers.daysPerWeek && picked.length < n;
+  if (lostToBlackout) return spread(n, open, picked);
+  const preset = SCHEDULES[answers.daysPerWeek];
+  if (preset.every((d) => !blocked.has(d))) return preset;
+  return spread(n, open, preset.filter((d) => !blocked.has(d)));
+}
+
+/**
+ * Answers with the schedule worked out, so the AI coach is asked for exactly
+ * the days the person can train (picks kept, blacked-out days left out).
+ */
+export function withSchedule(answers: OnboardingAnswers): OnboardingAnswers {
+  if (!answers.trainingDays?.length && !blackoutsOf(answers).length) return answers;
+  const trainingDays = scheduleFor(answers);
+  const daysPerWeek = Math.max(2, Math.min(answers.daysPerWeek, trainingDays.length)) as OnboardingAnswers['daysPerWeek'];
+  return { ...answers, daysPerWeek, trainingDays };
 }
 
 /**
@@ -141,11 +202,22 @@ export function scheduleFor(answers: Pick<OnboardingAnswers, 'daysPerWeek' | 'tr
  * the AI coach returns a plan on different days than the person picked.
  */
 export function applySchedule(plan: WeeklyPlan, answers: OnboardingAnswers): WeeklyPlan {
-  if (!answers.trainingDays?.length) return plan;
+  if (!answers.trainingDays?.length && !blackoutsOf(answers).length) return plan;
   const schedule = scheduleFor(answers);
-  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek).slice(0, schedule.length);
   if (days.length !== schedule.length) return plan;
-  return { ...plan, days: days.map((d, i) => ({ ...d, id: `day-${schedule[i]}`, dayOfWeek: schedule[i] })) };
+  return moveDays({ ...plan, days }, schedule);
+}
+
+/**
+ * Put a plan's sessions on new weekdays, keeping their order. `schedule`
+ * must have one day per session.
+ */
+export function moveDays(plan: WeeklyPlan, schedule: number[]): WeeklyPlan {
+  const target = [...schedule].sort((a, b) => a - b);
+  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+  if (days.length !== target.length) return plan;
+  return { ...plan, days: days.map((d, i) => ({ ...d, id: `day-${target[i]}`, dayOfWeek: target[i] })) };
 }
 
 export const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -229,7 +301,7 @@ export function buildRulePlan(answers: OnboardingAnswers, today = new Date()): W
     };
   });
 
-  const n = answers.daysPerWeek;
+  const n = days.length;
   const limits = answers.limitations.length
     ? ` Moves are chosen to go easy on your ${answers.limitations.join(' and ')}.`
     : '';

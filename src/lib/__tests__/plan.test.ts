@@ -6,11 +6,13 @@ import {
   buildRulePlan,
   isValidPlan,
   mondayOf,
+  moveDays,
   nextWeight,
   replaceExercise,
   SCHEDULES,
   scheduleFor,
   todaysDay,
+  withSchedule,
 } from '../plan';
 import type { OnboardingAnswers } from '../types';
 
@@ -169,5 +171,57 @@ describe('alternativeFor', () => {
     expect(swapped.days[0].exercises[0]).toBe(plank);
     expect(swapped.days[0].exercises.slice(1)).toEqual(plan.days[0].exercises.slice(1));
     expect(swapped.days[1]).toBe(plan.days[1]);
+  });
+});
+
+describe('blackout days', () => {
+  it('keeps the default spread when no default day is blacked out', () => {
+    expect(scheduleFor({ daysPerWeek: 3, blackoutDays: [5, 6] })).toEqual(SCHEDULES[3]);
+  });
+
+  it('never schedules a blacked-out day', () => {
+    for (const n of [2, 3, 4, 5] as const) {
+      const days = scheduleFor({ daysPerWeek: n, blackoutDays: [0, 2] });
+      expect(days).toHaveLength(n);
+      expect(days.some((d) => d === 0 || d === 2)).toBe(false);
+    }
+  });
+
+  it('keeps the other picks and fills in for a blacked-out one', () => {
+    const days = scheduleFor({ daysPerWeek: 3, trainingDays: [0, 2, 4], blackoutDays: [4] });
+    expect(days).toHaveLength(3);
+    expect(days).toEqual(expect.arrayContaining([0, 2]));
+    expect(days).not.toContain(4);
+  });
+
+  it('trains fewer days when too few are open', () => {
+    expect(scheduleFor({ daysPerWeek: 5, blackoutDays: [0, 1, 2, 3] })).toEqual([4, 5, 6]);
+  });
+
+  it('builds rule plans without blacked-out days', () => {
+    const plan = buildRulePlan(withSchedule({ ...base, blackoutDays: [0, 2, 4] }));
+    expect(plan.days).toHaveLength(3);
+    expect(plan.days.some((d) => [0, 2, 4].includes(d.dayOfWeek))).toBe(false);
+  });
+
+  it('moves AI days off blacked-out days', () => {
+    const ai = { ...buildRulePlan(base), source: 'ai' as const };
+    const moved = applySchedule(ai, withSchedule({ ...base, blackoutDays: [0] }));
+    expect(moved.days.map((d) => d.dayOfWeek)).not.toContain(0);
+    expect(moved.days).toHaveLength(3);
+  });
+});
+
+describe('moveDays', () => {
+  it('puts the same workouts on new days in order', () => {
+    const plan = buildRulePlan(base);
+    const moved = moveDays(plan, [5, 1, 3]);
+    expect(moved.days.map((d) => d.id)).toEqual(['day-1', 'day-3', 'day-5']);
+    expect(moved.days.map((d) => d.exercises)).toEqual(plan.days.map((d) => d.exercises));
+  });
+
+  it('leaves the plan alone when the count differs', () => {
+    const plan = buildRulePlan(base);
+    expect(moveDays(plan, [1, 2])).toBe(plan);
   });
 });

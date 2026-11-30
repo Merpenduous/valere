@@ -2,7 +2,7 @@ import { httpsCallable } from 'firebase/functions';
 
 import { firebase } from './firebase';
 import { cleanPlanCardio } from './cardio';
-import { applySchedule, buildRulePlan, isValidPlan, mondayOf, withRuleCardio } from './plan';
+import { applySchedule, buildRulePlan, isValidPlan, mondayOf, withRuleCardio, withSchedule } from './plan';
 import type { OnboardingAnswers, WeeklyPlan } from './types';
 
 /**
@@ -10,7 +10,9 @@ import type { OnboardingAnswers, WeeklyPlan } from './types';
  * there is no backend, the user isn't signed in, or the service fails, so
  * onboarding always finishes.
  */
-export async function generatePlan(answers: OnboardingAnswers, signedIn: boolean): Promise<WeeklyPlan> {
+export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean): Promise<WeeklyPlan> {
+  // Blacked-out days are resolved here, so both the coach and the rules skip them.
+  const answers = withSchedule(picked);
   const weekStart = mondayOf(new Date());
   if (firebase && signedIn) {
     try {
