@@ -1,0 +1,7 @@
+# Keep LF everywhere, including Windows checkouts. The OTA runtime version is a fingerprint of the
+# native-relevant files, so a CRLF checkout would hash differently from CI and updates would not match.
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.ttf binary
+*.otf binary

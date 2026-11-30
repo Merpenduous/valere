@@ -1,0 +1,43 @@
+name: Publish OTA update
+
+# Every merge to main ships the JavaScript to installed apps on the production channel.
+# Updates only reach builds with the same native fingerprint, so a change that needs
+# new native code waits for the next store build instead of breaking older ones.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'functions/**'
+      - 'docs/**'
+      - 'design/**'
+      - '**/*.md'
+      - 'firestore.rules'
+      - 'firestore.indexes.json'
+      - 'firebase.json'
+      - '.firebaserc'
+  workflow_dispatch:
+
+concurrency:
+  group: eas-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - name: Check for Expo token
+        if: env.EXPO_TOKEN == ''
+        run: echo "::warning::Add an EXPO_TOKEN repository secret (expo.dev > Account settings > Access tokens) to publish updates on merge."
+      - uses: actions/checkout@v4
+        if: env.EXPO_TOKEN != ''
+      - uses: actions/setup-node@v4
+        if: env.EXPO_TOKEN != ''
+        with:
+          node-version: 24
+          cache: npm
+      - if: env.EXPO_TOKEN != ''
+        run: npm ci
+      - if: env.EXPO_TOKEN != ''
+        run: npm run update -- production

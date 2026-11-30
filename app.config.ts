@@ -4,6 +4,7 @@ import type { ConfigContext, ExpoConfig } from 'expo/config';
 // See SETUP.md for where each one comes from.
 const bundleId = process.env.APP_BUNDLE_ID ?? 'com.bluegrassdigital.valere';
 const googleIosUrlScheme = process.env.GOOGLE_IOS_URL_SCHEME; // reversed iOS client ID
+const easProjectId = 'c91fa1dd-2f0d-4ead-90ed-1f35999c21ae';
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
@@ -15,6 +16,16 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   icon: './assets/images/icon.png',
   scheme: 'valere',
   userInterfaceStyle: 'light',
+  // Over-the-air updates (EAS Update). The fingerprint policy hashes everything native (dependencies,
+  // config plugins, modules/), so an update only reaches builds whose native code matches it.
+  // A change that needs new native code gets a new runtime version and has to ship as a store build.
+  runtimeVersion: { policy: 'fingerprint' },
+  updates: {
+    url: `https://u.expo.dev/${easProjectId}`,
+    // Check on every launch, but never hold the launch up: a downloaded update applies on the next start.
+    checkAutomatically: 'ON_LOAD',
+    fallbackToCacheTimeout: 0,
+  },
   ios: {
     bundleIdentifier: bundleId,
     usesAppleSignIn: true,
@@ -66,7 +77,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ],
   extra: {
     ...config.extra,
-    eas: { projectId: 'c91fa1dd-2f0d-4ead-90ed-1f35999c21ae' },
+    eas: { projectId: easProjectId },
   },
   experiments: {
     typedRoutes: true,

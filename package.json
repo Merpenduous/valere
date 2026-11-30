@@ -27,6 +27,7 @@
     "expo-status-bar": "~58.0.5",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-updates": "~58.0.23",
     "expo-web-browser": "~58.1.0",
     "firebase": "^13.4.0",
     "react": "19.3.0",
@@ -55,7 +56,8 @@
     "web": "expo start --web",
     "lint": "expo lint",
     "typecheck": "tsc --noEmit",
-    "test": "jest"
+    "test": "jest",
+    "update": "node scripts/publish-update.mjs"
   },
   "private": true,
   "jest": {
