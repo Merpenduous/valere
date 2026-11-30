@@ -13,6 +13,9 @@ export const colors = {
   greenSoft: '#E7F4EE',
   disabled: '#C3CAD4',
   placeholder: '#9AA4B2',
+  // Spartan crest red from the app icon; marks where you are (active tab).
+  crest: '#A8231B',
+  crestSoft: '#F7E6E4',
 } as const;
 
 export const radius = { sm: 10, md: 14, lg: 18 } as const;

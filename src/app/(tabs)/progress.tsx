@@ -51,7 +51,7 @@ export default function ProgressScreen() {
 
   if (stats.workouts === 0) {
     return (
-      <Screen>
+      <Screen tab={{ label: 'Progress', icon: 'progress' }}>
         <Text style={type.display}>Progress</Text>
         <CoachCard title="Nothing here yet">
           Finish your first workout and Val will start tracking your records, streaks, strength gains and cardio here.
@@ -81,7 +81,7 @@ export default function ProgressScreen() {
   const lastV = series[series.length - 1]?.value;
 
   return (
-    <Screen>
+    <Screen tab={{ label: 'Progress', icon: 'progress' }}>
       <Text style={type.display} accessibilityRole="header">
         Progress
       </Text>

@@ -29,7 +29,7 @@ export default function TodayScreen() {
 
   if (!plan) {
     return (
-      <Screen>
+      <Screen tab={{ label: 'Today', icon: 'workout' }}>
         <Text style={type.small}>{dateLabel}</Text>
         <Text style={type.display}>Today</Text>
         <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
@@ -48,7 +48,7 @@ export default function TodayScreen() {
   const pausedDayId = draftDayId(store.userId, store.userId);
 
   return (
-    <Screen>
+    <Screen tab={{ label: 'Today', icon: 'workout' }}>
       <Text style={type.small}>{dateLabel}</Text>
       <Text style={type.display} accessibilityRole="header">
         Today
