@@ -20,6 +20,7 @@ const ICONS = {
   swap: { ios: 'arrow.triangle.2.circlepath', android: 'refresh', web: 'refresh' },
   camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
+  info: { ios: 'info.circle', android: 'info', web: 'info' },
 } satisfies Record<string, SymbolName>;
 
 export type IconName = keyof typeof ICONS;

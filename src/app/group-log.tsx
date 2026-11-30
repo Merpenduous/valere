@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { CardioFields } from '@/components/cardio-fields';
+import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
 import { Avatar, Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { newSessionId, Stepper } from '@/components/workout-logger';
@@ -490,6 +491,7 @@ function GroupLogger({
             </Text>
             {nothingDoneHere ? <Button label="Remove" variant="ghost" onPress={removeExercise} style={{ minHeight: 40 }} /> : null}
           </View>
+          <HowToLink name={exercise} cue={planEx?.cue} />
           <View style={{ gap: space.xs }}>
             <Text style={type.label}>WHO’S DOING THIS?</Text>
             <View style={styles.wrap}>

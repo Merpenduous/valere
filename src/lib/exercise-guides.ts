@@ -1,0 +1,1364 @@
+// Step-by-step how-to guides for every exercise and cardio machine in Valere.
+//
+// Plans can name moves the app has never seen (Val writes some plans, and gym
+// scans add machine moves), so guides are found by matching words in the name,
+// not only by exact name. Anything still unmatched gets plain general steps for
+// its kind of equipment, plus Val's own cue for that move.
+
+import type { CardioMachine } from './types';
+
+export type ExerciseGuide = {
+  /** Heading for the guide, e.g. "Goblet squat". */
+  title: string;
+  /** What you need, e.g. "One dumbbell or kettlebell". */
+  gear: string;
+  /** Numbered steps, in order. Short and plain. */
+  steps: string[];
+  /** Form cues to keep in mind while you move. */
+  tips: string[];
+  /** When to stop or what to avoid. */
+  safety: string[];
+  /** True when no guide matched the name and these are general steps for its equipment. */
+  general?: boolean;
+};
+
+type Entry = Omit<ExerciseGuide, 'general'> & {
+  /**
+   * Word groups that identify the move. A name matches a group when it has
+   * every word in it; the group with the most words wins, so "leg curl" beats
+   * "curl".
+   */
+  match: string[];
+};
+
+// ---------- Strength library ----------
+
+const LIBRARY: Entry[] = [
+  // Squats
+  {
+    title: 'Goblet squat',
+    gear: 'One dumbbell or kettlebell',
+    match: ['goblet squat', 'goblet', 'dumbbell squat', 'kettlebell squat'],
+    steps: [
+      'Hold one dumbbell upright against your chest, both hands cupping the top end.',
+      'Stand with feet a little wider than your hips, toes turned out slightly.',
+      'Take a breath and brace your stomach.',
+      'Sit your hips down between your heels, keeping your chest up.',
+      'Go as low as you can while your heels stay flat.',
+      'Push the floor away to stand tall, and breathe out at the top.',
+    ],
+    tips: ['Knees follow the line of your toes.', 'Keep the weight close to your chest the whole time.', 'Elbows point down, not out.'],
+    safety: ['Only go as deep as feels comfortable on your knees and hips.', 'Stop if you feel sharp pain.'],
+  },
+  {
+    title: 'Box or chair squat',
+    gear: 'A sturdy box, bench or chair (a dumbbell if your plan lists a weight)',
+    match: ['box squat', 'chair squat', 'box goblet squat', 'chair goblet squat', 'bench squat', 'sit to stand'],
+    steps: [
+      'Stand in front of the box or chair, feet hip width apart, a step away from it.',
+      'If your plan lists a weight, hold a dumbbell against your chest.',
+      'Brace your stomach and push your hips back.',
+      'Bend your knees and sit down slowly until you lightly touch the seat.',
+      'Without flopping down, press through your whole foot and stand up tall.',
+    ],
+    tips: ['Touch the seat, don’t rest on it.', 'Lean your chest forward a little as you sit back.', 'Squeeze your glutes at the top.'],
+    safety: ['Make sure the chair can’t slide, for example against a wall.', 'Use a higher seat if your knees complain.'],
+  },
+  {
+    title: 'Bodyweight squat',
+    gear: 'Nothing',
+    match: ['squat', 'bodyweight squat', 'air squat'],
+    steps: [
+      'Stand with feet shoulder width apart, toes turned out slightly.',
+      'Reach your arms forward for balance.',
+      'Push your hips back and bend your knees as if sitting in a chair.',
+      'Lower until your thighs are about level with the floor, or as low as is comfortable.',
+      'Press through your heels to stand up tall.',
+    ],
+    tips: ['Chest stays up and proud.', 'Heels stay on the floor.', 'Knees follow your toes.'],
+    safety: ['Use a chair behind you to tap if balance is shaky.', 'Stop if your knees hurt, not just feel worked.'],
+  },
+  {
+    title: 'Barbell back squat',
+    gear: 'Barbell and squat rack',
+    match: ['back squat', 'barbell squat'],
+    steps: [
+      'Set the bar in the rack at about armpit height, and the safety arms just below your lowest squat.',
+      'Step under the bar and rest it across your upper back, not your neck.',
+      'Grip the bar just outside your shoulders, stand up to lift it, and take two small steps back.',
+      'Feet shoulder width apart. Breathe in and brace your stomach.',
+      'Sit your hips back and down, knees following your toes, until your thighs are about level.',
+      'Drive up through your whole foot, breathe out at the top, and rack the bar when done.',
+    ],
+    tips: ['Squeeze the bar to keep your upper back tight.', 'Eyes forward, chest up.', 'Keep the bar over the middle of your foot.'],
+    safety: ['Always set the safety arms.', 'Start with the empty bar until the movement feels smooth.'],
+  },
+  {
+    title: 'Front squat',
+    gear: 'Barbell and squat rack',
+    match: ['front squat'],
+    steps: [
+      'Set the bar in the rack at shoulder height, with safety arms set.',
+      'Step in so the bar rests on the front of your shoulders, close to your throat.',
+      'Hold it with fingertips under the bar, or cross your arms over it, elbows high.',
+      'Step back, feet shoulder width apart, and brace.',
+      'Squat straight down, keeping your elbows up and chest tall.',
+      'Stand back up and rack the bar when done.',
+    ],
+    tips: ['Elbows high keeps the bar from rolling forward.', 'Stay upright, like your back is against a wall.'],
+    safety: ['If the bar starts to slip forward, let it drop onto the safety arms.', 'Start light; wrist stretch helps.'],
+  },
+  {
+    title: 'Leg press',
+    gear: 'Leg press machine',
+    match: ['leg press', 'single leg press'],
+    steps: [
+      'Sit with your back and head flat against the pad.',
+      'Place feet hip width apart in the middle of the platform.',
+      'Press the platform up a little and release the safety handles.',
+      'Bend your knees slowly toward your chest until they reach about a right angle.',
+      'Push through your whole foot to straighten your legs, stopping just short of locking your knees.',
+      'Re-engage the safety handles before you get off.',
+    ],
+    tips: ['Knees track over your toes, not inward.', 'Keep your lower back pressed into the seat.', 'Lower slowly, push up smoothly.'],
+    safety: ['Never lock your knees straight at the top.', 'If your lower back lifts off the pad, don’t go as deep.'],
+  },
+  {
+    title: 'Hack squat',
+    gear: 'Hack squat machine',
+    match: ['hack squat'],
+    steps: [
+      'Stand on the platform with your back and shoulders against the pads.',
+      'Feet hip width apart, a little forward on the platform.',
+      'Release the safety handles.',
+      'Bend your knees and lower slowly until your thighs are about level.',
+      'Push through your whole foot to stand back up.',
+      'Lock the safety handles when finished.',
+    ],
+    tips: ['Back stays flat on the pad.', 'Knees follow your toes.'],
+    safety: ['Start with the sled empty or very light.', 'Don’t lock your knees at the top.'],
+  },
+  {
+    title: 'Smith machine squat',
+    gear: 'Smith machine',
+    match: ['smith squat', 'smith machine squat'],
+    steps: [
+      'Set the bar at shoulder height and the stoppers just below your lowest squat.',
+      'Step under so the bar rests on your upper back.',
+      'Place your feet slightly in front of the bar, shoulder width apart.',
+      'Twist the bar to unhook it, and brace your stomach.',
+      'Squat down until your thighs are about level, then stand back up.',
+      'Twist the bar back onto the hooks when done.',
+    ],
+    tips: ['Feet a little forward lets you sit back.', 'Keep your chest up.'],
+    safety: ['Always set the stoppers.', 'Know how to rehook the bar before you start.'],
+  },
+  {
+    title: 'Wall sit',
+    gear: 'A wall',
+    match: ['wall sit', 'wall squat'],
+    steps: [
+      'Stand with your back flat against a wall.',
+      'Walk your feet out about two feet in front of you.',
+      'Slide down until your knees are bent, as close to a right angle as is comfortable.',
+      'Keep your back on the wall and hold for the time in your plan.',
+      'Slide back up the wall to finish.',
+    ],
+    tips: ['Knees stay over your ankles, not past your toes.', 'Breathe steadily the whole time.'],
+    safety: ['Stay higher on the wall if your knees ache.'],
+  },
+
+  // Hinges and glutes
+  {
+    title: 'Romanian deadlift',
+    gear: 'Dumbbells or a barbell',
+    match: ['romanian deadlift', 'romanian', 'rdl', 'stiff leg deadlift'],
+    steps: [
+      'Stand tall holding the weights in front of your thighs, feet hip width apart.',
+      'Unlock your knees with a slight bend, and keep them there.',
+      'Push your hips straight back, letting the weights slide down the front of your legs.',
+      'Keep your back flat and lower until you feel a stretch in the backs of your legs.',
+      'Squeeze your glutes and drive your hips forward to stand tall.',
+    ],
+    tips: ['Think “close the car door with your hips.”', 'Weights stay close to your legs.', 'Neck in line with your back; look at the floor ahead.'],
+    safety: ['Stop lowering when your back starts to round.', 'Skip it or go very light if your lower back hurts.'],
+  },
+  {
+    title: 'Deadlift',
+    gear: 'Barbell (or dumbbells)',
+    match: ['deadlift', 'conventional deadlift', 'barbell deadlift'],
+    steps: [
+      'Stand with your feet hip width apart, the bar over the middle of your feet.',
+      'Push your hips back and grab the bar just outside your legs.',
+      'Shins touch the bar, back flat, chest up. Take a big breath and brace.',
+      'Push the floor away with your legs, keeping the bar close as it rises.',
+      'Stand tall with hips forward and shoulders back.',
+      'Lower the bar by pushing your hips back first, then bending your knees.',
+    ],
+    tips: ['Squeeze your armpits to keep the bar close.', 'Hips and shoulders rise together.'],
+    safety: ['Never round your lower back to reach the bar.', 'Start light; form first, weight later.'],
+  },
+  {
+    title: 'Trap bar deadlift',
+    gear: 'Trap (hex) bar',
+    match: ['trap bar', 'hex bar'],
+    steps: [
+      'Step inside the bar, feet hip width apart, centered.',
+      'Push your hips back, bend your knees, and grab the handles.',
+      'Back flat, chest up. Breathe in and brace.',
+      'Stand up by pushing the floor away.',
+      'Finish tall, then lower by sitting your hips back and down.',
+    ],
+    tips: ['Arms hang straight like ropes.', 'Look slightly ahead, not up.'],
+    safety: ['Keep your back flat from start to finish.'],
+  },
+  {
+    title: 'Glute bridge',
+    gear: 'Nothing (a mat helps)',
+    match: ['glute bridge', 'bridge', 'hip bridge'],
+    steps: [
+      'Lie on your back with knees bent, feet flat and hip width apart.',
+      'Rest your arms by your sides, palms down.',
+      'Tighten your stomach so your ribs stay down.',
+      'Push through your heels and lift your hips until your body is straight from knees to shoulders.',
+      'Squeeze your glutes for a second at the top.',
+      'Lower slowly back to the floor.',
+    ],
+    tips: ['Push through your heels, not your toes.', 'Don’t arch your lower back at the top.'],
+    safety: ['If your hamstrings cramp, bring your feet a little closer to you.'],
+  },
+  {
+    title: 'Single-leg glute bridge',
+    gear: 'Nothing (a mat helps)',
+    match: ['single leg glute bridge', 'single leg bridge', 'one leg bridge', 'one leg glute bridge'],
+    steps: [
+      'Lie on your back with knees bent and feet flat.',
+      'Lift one foot and straighten that leg, or hug that knee to your chest.',
+      'Press through the heel on the floor and lift your hips.',
+      'Keep your hips level, then squeeze at the top.',
+      'Lower slowly. Do all reps, then switch legs.',
+    ],
+    tips: ['Imagine a glass of water on your belly; don’t tip it.', 'Ribs stay down.'],
+    safety: ['Go back to two legs if your back or hamstring cramps.'],
+  },
+  {
+    title: 'Hip thrust',
+    gear: 'A bench (and a barbell or dumbbell if your plan lists a weight)',
+    match: ['hip thrust', 'barbell hip thrust'],
+    steps: [
+      'Sit on the floor with your upper back against the edge of a bench.',
+      'If using weight, rest it across your hips (a pad makes it comfortable).',
+      'Bend your knees with feet flat, about hip width apart.',
+      'Tuck your chin and push through your heels to lift your hips.',
+      'Stop when your body is flat from knees to shoulders and squeeze your glutes.',
+      'Lower your hips slowly toward the floor.',
+    ],
+    tips: ['Shins are straight up and down at the top.', 'Keep your chin tucked and eyes forward.'],
+    safety: ['Don’t over-arch your back at the top.', 'Use a pad under a barbell.'],
+  },
+  {
+    title: 'Kettlebell swing',
+    gear: 'One kettlebell',
+    match: ['swing', 'kettlebell swing'],
+    steps: [
+      'Stand with feet a little wider than hips, the kettlebell a foot in front of you.',
+      'Hinge at your hips, grab the handle with both hands, and tilt it toward you.',
+      'Hike it back between your legs like a football snap.',
+      'Snap your hips forward to swing it up to chest height. Your arms just guide it.',
+      'Let it fall back between your legs, hinging your hips to meet it, and repeat.',
+    ],
+    tips: ['It’s a hip snap, not a squat or an arm lift.', 'Squeeze your glutes hard at the top.'],
+    safety: ['Keep your back flat.', 'Clear space around you before you start.'],
+  },
+  {
+    title: 'Back extension',
+    gear: 'Back extension (45 degree) bench',
+    match: ['back extension', 'hyperextension', '45 degree', 'roman chair'],
+    steps: [
+      'Set the pad so it sits just below your hip bones.',
+      'Hook your heels under the foot pads.',
+      'Cross your arms over your chest.',
+      'Bend at your hips and lower your upper body slowly.',
+      'Squeeze your glutes to lift back up until your body is in a straight line.',
+    ],
+    tips: ['Move at the hips, not by bending your back.', 'Stop at straight; don’t lean back past it.'],
+    safety: ['Go slowly; skip it if it pinches your lower back.'],
+  },
+  {
+    title: 'Leg curl',
+    gear: 'Leg curl machine',
+    match: ['leg curl', 'hamstring curl', 'lying leg curl', 'seated leg curl'],
+    steps: [
+      'Adjust the machine so your knees line up with its pivot point.',
+      'Set the ankle pad just above your heels.',
+      'Hold the handles and keep your hips pressed down into the pad.',
+      'Curl your heels toward your glutes.',
+      'Pause, then lower slowly back to the start.',
+    ],
+    tips: ['Lower slower than you lift.', 'Keep your hips still.'],
+    safety: ['Start light; hamstrings cramp easily at first.'],
+  },
+  {
+    title: 'Cable pull-through',
+    gear: 'Cable machine with a rope',
+    match: ['pull through', 'cable pull through'],
+    steps: [
+      'Set the pulley at the bottom and attach a rope.',
+      'Face away from the machine, holding the rope between your legs.',
+      'Walk forward a couple of steps; feet a little wider than hips.',
+      'Push your hips back, letting the rope pull your hands through your legs.',
+      'Squeeze your glutes and drive your hips forward to stand tall.',
+    ],
+    tips: ['Arms just hold the rope; your hips do the work.', 'Flat back throughout.'],
+    safety: ['Stand far enough out that the weight never touches down mid-set.'],
+  },
+
+  // Single leg
+  {
+    title: 'Step-up',
+    gear: 'A sturdy box, bench or step (dumbbells optional)',
+    match: ['stepup', 'box stepup', 'dumbbell stepup'],
+    steps: [
+      'Stand facing the box. If using weight, hold dumbbells at your sides.',
+      'Place one whole foot flat on the box.',
+      'Lean slightly forward and push through that heel to stand up on the box.',
+      'Bring your other foot up to meet it, standing tall.',
+      'Step back down with the same foot you brought up last, slowly.',
+      'Do all reps on one leg, then switch.',
+    ],
+    tips: ['Let the top leg do the work; don’t push off the back foot.', 'Knee follows your toes.'],
+    safety: ['Use a lower step if your knee aches.', 'Make sure the box can’t tip or slide.'],
+  },
+  {
+    title: 'Split squat',
+    gear: 'Nothing (dumbbells optional)',
+    match: ['split squat', 'static lunge'],
+    steps: [
+      'Take a long step forward with one foot, back heel lifted.',
+      'Keep your feet hip width apart, like standing on train tracks.',
+      'Lower your back knee straight down toward the floor.',
+      'Stop just before it touches; front shin stays fairly upright.',
+      'Push through your front foot to rise. Do all reps, then switch legs.',
+    ],
+    tips: ['Move straight down and up, like an elevator.', 'Chest tall, hips square.'],
+    safety: ['Hold a wall or chair for balance.', 'Put a pad under your back knee if it bumps the floor.'],
+  },
+  {
+    title: 'Bulgarian split squat',
+    gear: 'A bench (dumbbells optional)',
+    match: ['bulgarian', 'rear foot elevated', 'rear foot elevated split squat'],
+    steps: [
+      'Stand about two feet in front of a bench, facing away.',
+      'Rest the top of one foot on the bench behind you.',
+      'Lower your back knee toward the floor, keeping your front heel down.',
+      'Go as low as is comfortable, then push through your front foot to rise.',
+      'Do all reps, then switch legs.',
+    ],
+    tips: ['Lean your chest forward a little.', 'Front knee follows your toes.'],
+    safety: ['Start with bodyweight; balance comes first.'],
+  },
+  {
+    title: 'Reverse lunge',
+    gear: 'Nothing (dumbbells optional)',
+    match: ['reverse lunge', 'lunge', 'back lunge'],
+    steps: [
+      'Stand tall with feet hip width apart.',
+      'Take a big step backward with one foot, landing on the ball of the foot.',
+      'Lower your back knee toward the floor until both knees are bent.',
+      'Front knee stays over your ankle.',
+      'Push through your front heel to step back to standing.',
+      'Switch legs, or do all reps on one side first.',
+    ],
+    tips: ['Step back softly, as if the floor is fragile.', 'Keep your chest up.'],
+    safety: ['Hold a wall for balance at first.', 'Take shorter steps if your knee is sore.'],
+  },
+  {
+    title: 'Walking lunge',
+    gear: 'Open floor space (dumbbells optional)',
+    match: ['walking lunge', 'forward lunge'],
+    steps: [
+      'Stand tall with feet together.',
+      'Step forward with one leg and lower until both knees are bent.',
+      'Front knee stays over your ankle; back knee hovers above the floor.',
+      'Push through the front foot and bring the back foot forward to stand.',
+      'Step out with the other leg and keep going.',
+    ],
+    tips: ['Take a long enough step that your front shin stays fairly upright.', 'Keep your torso tall.'],
+    safety: ['Clear the path ahead of you.'],
+  },
+  {
+    title: 'Leg extension',
+    gear: 'Leg extension machine',
+    match: ['leg extension', 'quad extension'],
+    steps: [
+      'Adjust the seat so your knees line up with the machine’s pivot.',
+      'Set the ankle pad just above your feet, on your shins.',
+      'Hold the handles and sit tall.',
+      'Straighten your legs to lift the pad.',
+      'Pause at the top, then lower slowly.',
+    ],
+    tips: ['Lower slower than you lift.', 'Keep your hips on the seat.'],
+    safety: ['Use light weight; skip it if it hurts your kneecaps.'],
+  },
+  {
+    title: 'Hip abduction',
+    gear: 'Hip abduction machine (or a band)',
+    match: ['abduction', 'abductor', 'hip abduction'],
+    steps: [
+      'Sit in the machine with the pads on the outside of your knees.',
+      'Sit tall and hold the handles.',
+      'Push your knees outward against the pads.',
+      'Pause when they’re as wide as is comfortable.',
+      'Bring them back together slowly.',
+    ],
+    tips: ['Move smoothly; don’t bounce.', 'Back stays against the seat.'],
+    safety: ['Stay in a comfortable range at first.'],
+  },
+  {
+    title: 'Hip adduction',
+    gear: 'Hip adduction machine',
+    match: ['adduction', 'adductor', 'hip adduction', 'inner thigh'],
+    steps: [
+      'Set the pads to a comfortable starting width before sitting.',
+      'Sit with the pads on the inside of your knees.',
+      'Squeeze your knees together.',
+      'Pause, then let them open slowly.',
+    ],
+    tips: ['Control the way back out.', 'Sit tall.'],
+    safety: ['Start with a narrow width; don’t force a big stretch.'],
+  },
+  {
+    title: 'Calf raise',
+    gear: 'A step or a calf raise machine (dumbbells optional)',
+    match: ['calf', 'calve', 'calf raise', 'standing calf raise', 'seated calf raise'],
+    steps: [
+      'Stand with the balls of your feet on a step, heels hanging off.',
+      'Hold a rail or wall for balance.',
+      'Lower your heels slowly below the step.',
+      'Push up onto your toes as high as you can.',
+      'Pause at the top, then lower slowly.',
+    ],
+    tips: ['Full range: all the way down, all the way up.', 'Keep your knees straight but not locked.'],
+    safety: ['Do them on flat floor if the step feels unsteady.'],
+  },
+
+  // Push (chest and arms)
+  {
+    title: 'Dumbbell bench press',
+    gear: 'Two dumbbells and a flat bench',
+    match: ['dumbbell bench press', 'dumbbell bench', 'dumbbell chest press', 'dumbbell press flat'],
+    steps: [
+      'Sit on the end of the bench with the dumbbells on your thighs.',
+      'Lie back, bringing the dumbbells to your chest as you go.',
+      'Plant your feet, and pinch your shoulder blades together.',
+      'Press the dumbbells straight up over your chest.',
+      'Lower slowly until they’re beside your chest, elbows at about 45 degrees.',
+      'Press back up. To finish, bring them to your chest and sit up.',
+    ],
+    tips: ['Elbows angle down toward your hips, not straight out.', 'Feet stay flat and still.'],
+    safety: ['Don’t drop dumbbells to the sides; lower them to your chest first.', 'Go lighter if your shoulder pinches.'],
+  },
+  {
+    title: 'Barbell bench press',
+    gear: 'Barbell, bench and rack',
+    match: ['bench press', 'barbell bench press', 'barbell bench'],
+    steps: [
+      'Lie on the bench with your eyes under the bar.',
+      'Grip the bar a little wider than your shoulders. Plant your feet.',
+      'Pinch your shoulder blades together and lift the bar off the rack.',
+      'Lower it slowly to the middle of your chest.',
+      'Press it back up over your shoulders.',
+      'Return it to the rack when done.',
+    ],
+    tips: ['Elbows angle toward your hips.', 'Bar moves in a slight arc back over your shoulders.'],
+    safety: ['Use a spotter or safety arms for anything heavy.', 'Never put a thumbless grip on the bar.'],
+  },
+  {
+    title: 'Incline dumbbell press',
+    gear: 'Two dumbbells and an adjustable bench',
+    match: ['incline press', 'incline bench', 'incline dumbbell press', 'incline bench press'],
+    steps: [
+      'Set the bench back to a low incline, about 30 degrees.',
+      'Sit with dumbbells on your thighs and lie back, bringing them to your shoulders.',
+      'Press the dumbbells up over your upper chest.',
+      'Lower slowly to the sides of your chest.',
+      'Press back up.',
+    ],
+    tips: ['Shoulder blades pinched back.', 'Elbows at about 45 degrees.'],
+    safety: ['A steeper bench works the shoulders more; keep it low if they’re sore.'],
+  },
+  {
+    title: 'Floor press',
+    gear: 'Two dumbbells',
+    match: ['floor press', 'dumbbell floor press'],
+    steps: [
+      'Sit on the floor with dumbbells next to your hips, knees bent.',
+      'Lie back with a dumbbell in each hand at your chest.',
+      'Press both straight up over your chest.',
+      'Lower until your upper arms rest on the floor; pause there.',
+      'Press back up.',
+    ],
+    tips: ['Elbows at about 45 degrees from your body.', 'Let your arms settle on the floor, don’t bounce.'],
+    safety: ['Roll to your side to set the dumbbells down safely.'],
+  },
+  {
+    title: 'Push-up',
+    gear: 'Nothing',
+    match: ['pushup', 'push up'],
+    steps: [
+      'Start on hands and toes, hands a little wider than your shoulders.',
+      'Make a straight line from head to heels; squeeze your glutes.',
+      'Bend your elbows to lower your chest toward the floor.',
+      'Stop just above the floor, elbows at about 45 degrees.',
+      'Push the floor away to straighten your arms.',
+    ],
+    tips: ['Body moves as one plank.', 'Look at the floor just ahead of your hands.'],
+    safety: ['Use the incline or knee version if your hips sag.'],
+  },
+  {
+    title: 'Incline push-up',
+    gear: 'A bench, counter or wall',
+    match: ['incline pushup', 'wall pushup', 'bench pushup', 'counter pushup'],
+    steps: [
+      'Place your hands on the edge of a bench or counter, a little wider than your shoulders.',
+      'Walk your feet back until your body is a straight line.',
+      'Bend your elbows to lower your chest to the edge.',
+      'Push away to straighten your arms.',
+    ],
+    tips: ['The higher the surface, the easier it is.', 'Squeeze your glutes to stay straight.'],
+    safety: ['Make sure the surface won’t slide or tip.'],
+  },
+  {
+    title: 'Knee push-up',
+    gear: 'A mat',
+    match: ['knee pushup', 'kneeling pushup'],
+    steps: [
+      'Start on your hands and knees, hands a little wider than shoulders.',
+      'Walk your hands forward so your body is straight from knees to head.',
+      'Lower your chest toward the floor.',
+      'Push back up.',
+    ],
+    tips: ['Hips stay in line, not sticking up.', 'Elbows at about 45 degrees.'],
+    safety: ['Pad your knees with a mat or towel.'],
+  },
+  {
+    title: 'Machine chest press',
+    gear: 'Chest press machine',
+    match: ['chest press', 'machine chest press', 'seated chest press'],
+    steps: [
+      'Set the seat so the handles line up with the middle of your chest.',
+      'Sit tall with your back against the pad, feet flat.',
+      'Grip the handles and press them forward until your arms are straight.',
+      'Bring them back slowly until you feel a light stretch in your chest.',
+    ],
+    tips: ['Shoulders stay down and back.', 'Don’t lock your elbows hard.'],
+    safety: ['Don’t let the weight stack slam between reps.'],
+  },
+  {
+    title: 'Chest fly',
+    gear: 'Pec deck machine or dumbbells',
+    match: ['fly', 'flye', 'pec deck', 'chest fly', 'pec fly'],
+    steps: [
+      'On a machine, set the seat so the handles are at chest height. With dumbbells, lie on a bench with them over your chest.',
+      'Keep a soft bend in your elbows.',
+      'Open your arms wide in an arc until you feel a stretch across your chest.',
+      'Squeeze your chest to bring your hands back together.',
+    ],
+    tips: ['Think “hug a big tree.”', 'Elbow bend stays the same the whole time.'],
+    safety: ['Don’t stretch further than is comfortable for your shoulders.'],
+  },
+  {
+    title: 'Cable crossover',
+    gear: 'Cable machine with two handles',
+    match: ['cable fly', 'crossover', 'cable crossover', 'cable chest fly'],
+    steps: [
+      'Set both pulleys above shoulder height and grab a handle in each hand.',
+      'Step forward into a split stance, arms out wide.',
+      'With a soft bend in your elbows, bring your hands down and together in front of your hips.',
+      'Squeeze, then let your arms open slowly.',
+    ],
+    tips: ['Lean forward slightly.', 'Keep the elbow bend fixed.'],
+    safety: ['Use light weight so the cables don’t pull your shoulders back.'],
+  },
+  {
+    title: 'Dip',
+    gear: 'Dip bars or an assisted dip machine',
+    match: ['dip', 'assisted dip', 'bench dip', 'tricep dip'],
+    steps: [
+      'Grip the bars and lift yourself up with straight arms (on the assisted machine, kneel on the pad).',
+      'Lean forward slightly and bend your elbows to lower your body.',
+      'Stop when your upper arms are about level with the floor.',
+      'Press back up to straight arms.',
+    ],
+    tips: ['Shoulders stay down, away from your ears.', 'Elbows point back, not out.'],
+    safety: ['Don’t go so deep that your shoulders hurt.', 'Use more assistance rather than cutting depth too short.'],
+  },
+  {
+    title: 'Triceps pushdown',
+    gear: 'Cable machine with a rope or bar',
+    match: ['pushdown', 'tricep', 'triceps', 'tricep pushdown', 'triceps pushdown'],
+    steps: [
+      'Set the pulley high and grab the rope or bar.',
+      'Stand tall, elbows tucked against your sides.',
+      'Push down until your arms are straight.',
+      'Pause, then let your hands rise slowly to about chest height.',
+    ],
+    tips: ['Only your forearms move; elbows stay pinned.', 'Don’t lean over the weight.'],
+    safety: ['Stop if your elbows ache.'],
+  },
+  {
+    title: 'Overhead triceps extension',
+    gear: 'One dumbbell or a cable',
+    match: ['overhead extension', 'triceps extension', 'tricep extension', 'overhead triceps extension', 'skull crusher'],
+    steps: [
+      'Hold one dumbbell with both hands over your head, arms straight.',
+      'Keep your elbows pointing forward, close to your head.',
+      'Bend your elbows to lower the weight behind your head.',
+      'Straighten your arms to lift it back up.',
+    ],
+    tips: ['Upper arms stay still.', 'Ribs down; don’t arch your back.'],
+    safety: ['Start light; go seated if standing feels wobbly.'],
+  },
+
+  // Pull (back and arms)
+  {
+    title: 'Seated cable row',
+    gear: 'Cable row machine',
+    match: ['seated row', 'cable row', 'seated cable row', 'low row'],
+    steps: [
+      'Sit on the bench with feet on the platform and knees slightly bent.',
+      'Grab the handle, sit tall, arms straight in front of you.',
+      'Pull the handle to your stomach, driving your elbows back.',
+      'Squeeze your shoulder blades together for a second.',
+      'Let your arms straighten slowly, keeping your back tall.',
+    ],
+    tips: ['Chest up; don’t rock back and forth.', 'Lead with your elbows, not your hands.'],
+    safety: ['Keep your back straight; don’t round forward to reach.'],
+  },
+  {
+    title: 'Lat pulldown',
+    gear: 'Lat pulldown machine',
+    match: ['pulldown', 'lat pulldown', 'lat', 'pull down'],
+    steps: [
+      'Set the knee pad so your thighs are snug under it.',
+      'Grab the bar a little wider than your shoulders and sit down.',
+      'Lean back slightly and lift your chest.',
+      'Pull the bar down to your upper chest, elbows driving toward your ribs.',
+      'Let the bar rise slowly until your arms are straight.',
+    ],
+    tips: ['Shoulders down, away from your ears.', 'Don’t swing your body to move the weight.'],
+    safety: ['Never pull the bar behind your neck.'],
+  },
+  {
+    title: 'One-arm dumbbell row',
+    gear: 'One dumbbell and a bench or chair',
+    match: ['one arm row', 'single arm row', 'dumbbell row', 'one arm dumbbell row', 'single arm dumbbell row'],
+    steps: [
+      'Put one hand and the same knee on a bench (or one hand on a chair seat).',
+      'Hold the dumbbell in the other hand, arm hanging straight.',
+      'Keep your back flat, like a tabletop.',
+      'Pull the dumbbell toward your hip, elbow close to your side.',
+      'Lower it slowly. Do all reps, then switch sides.',
+    ],
+    tips: ['Pull to your hip, not your chest.', 'Don’t twist your body to lift it.'],
+    safety: ['Keep your back flat and neck relaxed.'],
+  },
+  {
+    title: 'Bent-over row',
+    gear: 'Barbell or two dumbbells',
+    match: ['bent over row', 'barbell row', 'bentover row'],
+    steps: [
+      'Hold the weight in front of your thighs, feet hip width apart.',
+      'Bend your knees slightly and hinge forward until your chest is angled toward the floor.',
+      'Let your arms hang straight down.',
+      'Pull the weight toward your lower ribs.',
+      'Lower it slowly with control.',
+    ],
+    tips: ['Back stays flat the whole time.', 'Squeeze your shoulder blades at the top.'],
+    safety: ['Skip it or use the chest-supported version if your lower back is sore.'],
+  },
+  {
+    title: 'Machine row',
+    gear: 'Row machine with a chest pad, or a T-bar',
+    match: ['chest supported row', 'machine row', 'tbar row', 't bar row', 'tbar', 'seated machine row'],
+    steps: [
+      'Set the seat so the handles are at chest height with your chest on the pad.',
+      'Grab the handles, arms straight.',
+      'Pull your elbows back, squeezing your shoulder blades.',
+      'Return slowly until your arms are straight.',
+    ],
+    tips: ['Chest stays on the pad.', 'Lead with your elbows.'],
+    safety: ['Don’t let the weight yank your arms forward.'],
+  },
+  {
+    title: 'Inverted row',
+    gear: 'A low bar, rings or suspension straps',
+    match: ['inverted row', 'australian row', 'ring row', 'trx row', 'suspension row'],
+    steps: [
+      'Set a bar about waist height (a Smith machine bar works).',
+      'Lie under it and grab it with hands shoulder width apart.',
+      'Straighten your body from heels to head, heels on the floor.',
+      'Pull your chest up to the bar.',
+      'Lower slowly until your arms are straight.',
+    ],
+    tips: ['Squeeze your glutes to keep your hips up.', 'The more upright you stand, the easier it is.'],
+    safety: ['Make sure the bar is locked in place.'],
+  },
+  {
+    title: 'Towel row',
+    gear: 'A towel and a sturdy post or closed door',
+    match: ['towel row', 'door row', 'doorway row'],
+    steps: [
+      'Loop a towel around a sturdy post or the handles of a closed door.',
+      'Hold one end in each hand and step close, feet near the base.',
+      'Lean back until your arms are straight and your body is straight.',
+      'Pull your chest toward your hands, elbows back.',
+      'Lower back slowly.',
+    ],
+    tips: ['Walk your feet closer to make it harder.', 'Squeeze your shoulder blades.'],
+    safety: ['Test the post or door first; it must not move or open toward you.'],
+  },
+  {
+    title: 'Pull-up',
+    gear: 'A pull-up bar',
+    match: ['pullup', 'chinup', 'pull up', 'chin up'],
+    steps: [
+      'Grab the bar a little wider than your shoulders and hang with straight arms.',
+      'Pull your shoulders down away from your ears.',
+      'Pull your chest up toward the bar until your chin clears it.',
+      'Lower slowly to straight arms.',
+    ],
+    tips: ['Don’t kick or swing.', 'Think about driving your elbows to your back pockets.'],
+    safety: ['Use the assisted version or a band until you can do a few with good form.'],
+  },
+  {
+    title: 'Assisted pull-up',
+    gear: 'Assisted pull-up machine or a band',
+    match: ['assisted pullup', 'assisted chinup', 'band pullup', 'assisted pull up'],
+    steps: [
+      'Set the weight: on this machine, more weight means more help.',
+      'Kneel or stand on the platform and grab the handles above.',
+      'Pull your chest up toward the handles until your chin passes them.',
+      'Lower slowly until your arms are straight.',
+    ],
+    tips: ['Shoulders down before you pull.', 'Use less help over time.'],
+    safety: ['Step off carefully; the platform can spring up.'],
+  },
+  {
+    title: 'Band row',
+    gear: 'A resistance band',
+    match: ['band row', 'resistance band row'],
+    steps: [
+      'Anchor the band at chest height, or loop it around your feet while sitting.',
+      'Hold an end in each hand, arms straight.',
+      'Pull your hands toward your ribs, elbows back.',
+      'Squeeze your shoulder blades, then return slowly.',
+    ],
+    tips: ['Step further away for more tension.', 'Sit or stand tall.'],
+    safety: ['Check the band for nicks before using it.'],
+  },
+  {
+    title: 'Prone Y raise',
+    gear: 'A mat (very light dumbbells optional)',
+    match: ['y raise', 'prone y', 'prone y raise', 'prone'],
+    steps: [
+      'Lie face down with your arms stretched overhead in a Y shape, thumbs up.',
+      'Rest your forehead on a towel.',
+      'Squeeze your shoulder blades and lift both arms off the floor.',
+      'Hold for a second, then lower slowly.',
+    ],
+    tips: ['Small lift; don’t arch your lower back.', 'Keep your neck long.'],
+    safety: ['Stop if your shoulders pinch.'],
+  },
+  {
+    title: 'Face pull',
+    gear: 'Cable machine with a rope (or a band)',
+    match: ['face pull', 'cable face pull'],
+    steps: [
+      'Set the pulley at about head height and attach a rope.',
+      'Grab both ends with thumbs pointing back toward you.',
+      'Step back so your arms are straight.',
+      'Pull the rope toward your forehead, splitting the ends apart.',
+      'Finish with hands beside your ears and elbows high, then return slowly.',
+    ],
+    tips: ['Elbows stay high, level with your shoulders.', 'Squeeze your upper back.'],
+    safety: ['Use light weight; this is about control.'],
+  },
+  {
+    title: 'Reverse fly',
+    gear: 'Light dumbbells or a reverse fly machine',
+    match: ['reverse fly', 'rear delt', 'rear delt fly', 'reverse pec deck'],
+    steps: [
+      'Hinge forward with a flat back, or sit facing the machine pad.',
+      'Hold the weights with a soft bend in your elbows.',
+      'Raise your arms out to the sides until level with your shoulders.',
+      'Squeeze your shoulder blades, then lower slowly.',
+    ],
+    tips: ['Lead with your elbows.', 'Neck relaxed.'],
+    safety: ['Go light; small muscles.'],
+  },
+  {
+    title: 'Biceps curl',
+    gear: 'Dumbbells, a barbell or a cable',
+    match: ['curl', 'bicep curl', 'biceps curl', 'dumbbell curl', 'barbell curl', 'cable curl'],
+    steps: [
+      'Stand tall holding the weights at your sides, palms facing forward.',
+      'Keep your elbows close to your ribs.',
+      'Curl the weights up toward your shoulders.',
+      'Squeeze, then lower slowly until your arms are straight.',
+    ],
+    tips: ['Elbows stay still; don’t swing.', 'Lower slower than you lift.'],
+    safety: ['If you need to lean back, the weight is too heavy.'],
+  },
+  {
+    title: 'Hammer curl',
+    gear: 'Two dumbbells',
+    match: ['hammer curl'],
+    steps: [
+      'Stand tall with dumbbells at your sides, palms facing in.',
+      'Curl the weights up, keeping palms facing each other.',
+      'Squeeze at the top.',
+      'Lower slowly.',
+    ],
+    tips: ['Elbows pinned to your sides.', 'No swinging.'],
+    safety: ['Stop if your elbows ache.'],
+  },
+  {
+    title: 'Shrug',
+    gear: 'Dumbbells or a barbell',
+    match: ['shrug'],
+    steps: [
+      'Stand tall holding the weights at your sides.',
+      'Lift your shoulders straight up toward your ears.',
+      'Hold for a second.',
+      'Lower slowly.',
+    ],
+    tips: ['Straight up and down; don’t roll your shoulders.', 'Arms stay straight.'],
+    safety: ['Keep your neck relaxed.'],
+  },
+
+  // Press (shoulders)
+  {
+    title: 'Seated dumbbell shoulder press',
+    gear: 'Two dumbbells and a bench with back support',
+    match: ['shoulder press', 'dumbbell shoulder press', 'seated shoulder press', 'seated dumbbell shoulder press', 'overhead press', 'dumbbell press'],
+    steps: [
+      'Set the bench upright and sit with your back against it.',
+      'Lift the dumbbells to shoulder height, palms facing forward.',
+      'Brace your stomach and keep your ribs down.',
+      'Press the dumbbells straight up until your arms are nearly straight.',
+      'Lower slowly back to shoulder height.',
+    ],
+    tips: ['Don’t arch your back off the pad.', 'Wrists stay stacked over your elbows.'],
+    safety: ['Skip or go very light if your shoulder pinches.', 'Bring the dumbbells to your thighs before standing.'],
+  },
+  {
+    title: 'Barbell overhead press',
+    gear: 'Barbell and rack',
+    match: ['military press', 'barbell overhead press', 'standing press', 'barbell press overhead'],
+    steps: [
+      'Set the bar at shoulder height in the rack.',
+      'Grip just outside your shoulders and lift it onto the front of your shoulders.',
+      'Step back, feet hip width apart. Squeeze your glutes and brace.',
+      'Press the bar straight up, moving your head back slightly to let it pass.',
+      'Finish with the bar over the middle of your head, then lower to your shoulders.',
+    ],
+    tips: ['Squeeze your glutes so you don’t lean back.', 'Bar travels in a straight line.'],
+    safety: ['Start with the empty bar.', 'Don’t arch your lower back.'],
+  },
+  {
+    title: 'Machine shoulder press',
+    gear: 'Shoulder press machine',
+    match: ['machine shoulder press', 'shoulder press machine'],
+    steps: [
+      'Set the seat so the handles are at about shoulder height.',
+      'Sit with your back against the pad.',
+      'Press the handles up until your arms are nearly straight.',
+      'Lower slowly to shoulder height.',
+    ],
+    tips: ['Back stays on the pad.', 'Don’t shrug up toward your ears.'],
+    safety: ['Use light weight if your shoulders are sensitive.'],
+  },
+  {
+    title: 'Lateral raise',
+    gear: 'Light dumbbells (or a cable)',
+    match: ['lateral raise', 'side raise', 'dumbbell lateral raise', 'side lateral raise'],
+    steps: [
+      'Stand tall holding light dumbbells at your sides.',
+      'Keep a slight bend in your elbows.',
+      'Raise your arms out to the sides until they’re level with your shoulders.',
+      'Pause, then lower slowly.',
+    ],
+    tips: ['Lead with your elbows.', 'Stop at shoulder height.'],
+    safety: ['Go light; heavier weights make you swing.'],
+  },
+  {
+    title: 'Front raise',
+    gear: 'Light dumbbells or a plate',
+    match: ['front raise'],
+    steps: [
+      'Stand tall with weights in front of your thighs.',
+      'Raise them straight in front of you to shoulder height.',
+      'Pause, then lower slowly.',
+    ],
+    tips: ['Soft elbows.', 'No leaning back.'],
+    safety: ['Keep it light.'],
+  },
+  {
+    title: 'Pike push-up',
+    gear: 'Nothing',
+    match: ['pike', 'pike pushup'],
+    steps: [
+      'Start in a push-up position, then walk your feet in and lift your hips high, like an upside-down V.',
+      'Hands shoulder width apart.',
+      'Bend your elbows to lower the top of your head toward the floor.',
+      'Push back up to straight arms.',
+    ],
+    tips: ['Hips stay high.', 'Elbows angle back, not straight out.'],
+    safety: ['Lower slowly; don’t bump your head.', 'Skip if your shoulders hurt.'],
+  },
+  {
+    title: 'Wall slide',
+    gear: 'A wall',
+    match: ['wall slide', 'wall angel'],
+    steps: [
+      'Stand with your back against a wall, feet a few inches out.',
+      'Raise your arms into a goalpost shape, backs of your hands on the wall.',
+      'Slide your arms up the wall as high as you can while keeping contact.',
+      'Slide them back down to the goalpost.',
+    ],
+    tips: ['Lower back stays near the wall.', 'Move slowly.'],
+    safety: ['Only go as high as feels comfortable.'],
+  },
+  {
+    title: 'Landmine press',
+    gear: 'A barbell in a landmine or corner',
+    match: ['landmine', 'landmine press'],
+    steps: [
+      'Wedge one end of a barbell in a landmine or a corner.',
+      'Hold the other end at your shoulder with one hand.',
+      'Stand in a split stance and brace.',
+      'Press the bar up and forward until your arm is straight.',
+      'Lower slowly. Switch sides after your reps.',
+    ],
+    tips: ['Ribs down.', 'Reach forward at the top.'],
+    safety: ['Make sure the bar end can’t slide out.'],
+  },
+
+  // Core
+  {
+    title: 'Plank',
+    gear: 'A mat',
+    match: ['plank', 'front plank', 'forearm plank'],
+    steps: [
+      'Place your forearms on the floor, elbows under your shoulders.',
+      'Step your feet back so you’re on your toes.',
+      'Make a straight line from your head to your heels.',
+      'Squeeze your glutes and tighten your stomach.',
+      'Breathe steadily and hold for the time in your plan.',
+    ],
+    tips: ['Push the floor away with your forearms.', 'Don’t let your hips sag or pike up.'],
+    safety: ['Drop to your knees if your lower back starts to ache.'],
+  },
+  {
+    title: 'Side plank',
+    gear: 'A mat',
+    match: ['side plank'],
+    steps: [
+      'Lie on your side with your elbow under your shoulder.',
+      'Stack your feet, or bend your knees for an easier version.',
+      'Lift your hips until your body is a straight line.',
+      'Hold for the time in your plan, then switch sides.',
+    ],
+    tips: ['Push your hips up toward the ceiling.', 'Keep your head in line.'],
+    safety: ['Stop if your shoulder hurts.'],
+  },
+  {
+    title: 'Dead bug',
+    gear: 'A mat',
+    match: ['dead bug', 'deadbug'],
+    steps: [
+      'Lie on your back with arms reaching up toward the ceiling.',
+      'Lift your knees above your hips, bent at a right angle.',
+      'Press your lower back into the floor.',
+      'Slowly lower one arm overhead and the opposite leg toward the floor.',
+      'Bring them back, then switch sides. Each side counts as one rep.',
+    ],
+    tips: ['Lower back stays glued to the floor.', 'Move slowly and breathe out as you reach.'],
+    safety: ['Make the move smaller if your back lifts.'],
+  },
+  {
+    title: 'Bird dog',
+    gear: 'A mat',
+    match: ['bird dog', 'birddog'],
+    steps: [
+      'Start on hands and knees, hands under shoulders, knees under hips.',
+      'Tighten your stomach.',
+      'Reach one arm forward and the opposite leg back until both are straight.',
+      'Hold for a second, then return.',
+      'Switch sides.',
+    ],
+    tips: ['Hips stay level.', 'Reach long, not high.'],
+    safety: ['Pad your knees.'],
+  },
+  {
+    title: 'Crunch',
+    gear: 'A mat',
+    match: ['crunch', 'sit up', 'situp', 'ab crunch'],
+    steps: [
+      'Lie on your back, knees bent, feet flat.',
+      'Cross your arms over your chest or lightly touch your ears.',
+      'Tighten your stomach and curl your shoulders off the floor.',
+      'Pause, then lower slowly.',
+    ],
+    tips: ['Don’t pull on your head.', 'Breathe out as you curl up.'],
+    safety: ['Small range is fine; stop if your neck strains.'],
+  },
+  {
+    title: 'Pallof press',
+    gear: 'Cable machine or a band',
+    match: ['pallof', 'pallof press', 'anti rotation'],
+    steps: [
+      'Set the cable at chest height and stand sideways to it.',
+      'Hold the handle at your chest with both hands.',
+      'Step away until you feel tension.',
+      'Press the handle straight out in front of you, resisting the twist.',
+      'Hold for a second, bring it back. Switch sides after your reps.',
+    ],
+    tips: ['Hips and shoulders stay facing forward.', 'Squeeze your glutes.'],
+    safety: ['Start light; it’s harder than it looks.'],
+  },
+  {
+    title: 'Knee raise',
+    gear: 'A mat, bench or a hanging bar',
+    match: ['knee raise', 'leg raise', 'hanging knee raise', 'hanging leg raise', 'lying leg raise', 'captain chair'],
+    steps: [
+      'Lie on your back with hands under your hips, or hang from a bar or captain’s chair.',
+      'Tighten your stomach.',
+      'Bring your knees up toward your chest.',
+      'Lower your legs slowly without swinging.',
+    ],
+    tips: ['Slow on the way down.', 'Tilt your hips up at the top.'],
+    safety: ['Keep your lower back down if lying; stop if it arches.'],
+  },
+  {
+    title: 'Mountain climber',
+    gear: 'Nothing',
+    match: ['mountain climber'],
+    steps: [
+      'Start in a high push-up position.',
+      'Drive one knee toward your chest.',
+      'Switch legs, bringing the other knee in as the first goes back.',
+      'Keep alternating at a steady pace.',
+    ],
+    tips: ['Hips low and steady.', 'Shoulders over your hands.'],
+    safety: ['Slow it down if your wrists or back complain.'],
+  },
+  {
+    title: 'Farmer carry',
+    gear: 'Two dumbbells or kettlebells',
+    match: ['carry', 'farmer', 'farmer carry', 'farmers walk', 'suitcase carry'],
+    steps: [
+      'Stand between two weights, squat down and pick them up with a flat back.',
+      'Stand tall, shoulders back and down.',
+      'Walk with short, steady steps for the distance or time in your plan.',
+      'Squat down to set them down safely.',
+    ],
+    tips: ['Don’t lean to either side.', 'Grip tight and breathe.'],
+    safety: ['Clear your path first.', 'Set the weights down before your grip gives out.'],
+  },
+  {
+    title: 'Superman',
+    gear: 'A mat',
+    match: ['superman'],
+    steps: [
+      'Lie face down with arms stretched overhead.',
+      'Squeeze your glutes and lift your arms, chest and legs a few inches.',
+      'Hold for a second or two.',
+      'Lower slowly.',
+    ],
+    tips: ['Keep your neck long; look at the floor.', 'Small lift is plenty.'],
+    safety: ['Skip it if it pinches your lower back.'],
+  },
+  {
+    title: 'Burpee',
+    gear: 'Nothing',
+    match: ['burpee'],
+    steps: [
+      'Stand tall, then squat and put your hands on the floor.',
+      'Step or jump your feet back into a push-up position.',
+      'Step or jump your feet back in toward your hands.',
+      'Stand up, adding a small jump if you like.',
+    ],
+    tips: ['Stepping instead of jumping is fine.', 'Keep a steady rhythm.'],
+    safety: ['Skip the jump if your knees are sore.'],
+  },
+  {
+    title: 'Jumping jack',
+    gear: 'Nothing',
+    match: ['jumping jack', 'star jump'],
+    steps: [
+      'Stand with feet together and arms at your sides.',
+      'Jump your feet out wide as you raise your arms overhead.',
+      'Jump back to the start.',
+      'Repeat at a steady pace.',
+    ],
+    tips: ['Land softly on the balls of your feet.'],
+    safety: ['Step side to side instead of jumping if you need low impact.'],
+  },
+];
+
+// ---------- General fallbacks ----------
+
+type Kind = 'machine' | 'cable' | 'barbell' | 'dumbbell' | 'band' | 'bodyweight';
+
+const GENERAL: Record<Kind, Omit<ExerciseGuide, 'title' | 'general'>> = {
+  machine: {
+    gear: 'The machine',
+    steps: [
+      'Read the diagram sticker on the machine; it shows the move.',
+      'Adjust the seat and pads so the joint you’re moving lines up with the machine’s pivot (often a colored dot).',
+      'Set the pin to a light weight.',
+      'Sit or stand tall, grip the handles, and brace your stomach.',
+      'Move slowly through a comfortable range, about 2 seconds each way.',
+      'Return the weight under control so the stack doesn’t slam.',
+    ],
+    tips: ['Smooth and slow beats heavy and jerky.', 'Breathe out as you push or pull.'],
+    safety: ['Stop if you feel sharp pain.', 'Ask gym staff to show you the setup if it isn’t clear.'],
+  },
+  cable: {
+    gear: 'Cable machine',
+    steps: [
+      'Set the pulley height and attach the handle the move needs.',
+      'Pick a light weight with the pin.',
+      'Step out until there’s tension on the cable, and set your feet.',
+      'Brace your stomach and stand tall.',
+      'Pull or press slowly, then let the weight return under control.',
+    ],
+    tips: ['Don’t let the weight stack touch down mid-set.', 'Keep your body still; only the working joint moves.'],
+    safety: ['Stop if you feel sharp pain.'],
+  },
+  barbell: {
+    gear: 'Barbell',
+    steps: [
+      'Practice the move with an empty bar first.',
+      'Set up with feet planted and a firm grip.',
+      'Take a breath and brace your stomach before each rep.',
+      'Move the bar slowly and under control.',
+      'Rack or set the bar down carefully when done.',
+    ],
+    tips: ['Keep your back flat.', 'Bar stays close to your body.'],
+    safety: ['Use safety arms or a spotter for anything over your body.', 'Stop if you feel sharp pain.'],
+  },
+  dumbbell: {
+    gear: 'Dumbbells or a kettlebell',
+    steps: [
+      'Pick a light weight you could lift many more times than your plan asks.',
+      'Get into position with feet planted and your back flat.',
+      'Brace your stomach.',
+      'Move the weight slowly, about 2 seconds each way.',
+      'Set it down with control when you’re done.',
+    ],
+    tips: ['Keep your wrists straight.', 'Breathe out on the hard part.'],
+    safety: ['Stop if you feel sharp pain.'],
+  },
+  band: {
+    gear: 'A resistance band',
+    steps: [
+      'Check the band for nicks or tears.',
+      'Anchor it firmly, or stand on it, as the move needs.',
+      'Step to where there’s light tension.',
+      'Move slowly, and control the band on the way back.',
+    ],
+    tips: ['Step further away for more resistance.'],
+    safety: ['Never let go of a stretched band.'],
+  },
+  bodyweight: {
+    gear: 'Nothing special',
+    steps: [
+      'Clear some space and get into the starting position.',
+      'Tighten your stomach and stand or sit tall.',
+      'Move slowly through a comfortable range.',
+      'Pause briefly at the hardest point.',
+      'Return to the start with control, and breathe steadily.',
+    ],
+    tips: ['Quality reps over fast reps.'],
+    safety: ['Stop if you feel sharp pain or dizziness.'],
+  },
+};
+
+function kindOf(words: Set<string>): Kind {
+  if (words.has('machine') || words.has('smith') || words.has('seated')) return 'machine';
+  if (words.has('cable') || words.has('rope')) return 'cable';
+  if (words.has('barbell') || words.has('bar') || words.has('ez')) return 'barbell';
+  if (words.has('dumbbell') || words.has('kettlebell') || words.has('weighted')) return 'dumbbell';
+  if (words.has('band') || words.has('resistance')) return 'band';
+  return 'bodyweight';
+}
+
+// ---------- Matching ----------
+
+/** Lowercase words with spelling variants folded together ("Push-ups" -> "pushup"). */
+export function normalizeWords(text: string): string[] {
+  const t = text
+    .toLowerCase()
+    .replace(/[’']/g, '')
+    .replace(/\b(push|pull|step|sit|chin)[\s-]?ups?\b/g, '$1up')
+    .replace(/\bpull[\s-]?downs?\b/g, 'pulldown')
+    .replace(/\bpush[\s-]?downs?\b/g, 'pushdown')
+    .replace(/\bdb\b/g, 'dumbbell')
+    .replace(/\bkb\b/g, 'kettlebell')
+    .replace(/\bbb\b/g, 'barbell')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  if (!t) return [];
+  // Fold simple plurals so "raises" matches "raise" and "lunges" matches "lunge".
+  return t.split(' ').map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+}
+
+type Pattern = { entry: Entry; words: string[] };
+
+const PATTERNS: Pattern[] = LIBRARY.flatMap((entry) =>
+  [entry.title, ...entry.match].map((m) => ({ entry, words: normalizeWords(m) })),
+);
+
+function bestEntry(name: string): Entry | null {
+  const words = normalizeWords(name);
+  const set = new Set(words);
+  const joined = words.join(' ');
+  let best: { entry: Entry; score: number } | null = null;
+  for (const p of PATTERNS) {
+    if (!p.words.length || !p.words.every((w) => set.has(w))) continue;
+    // Exact names win outright; otherwise more words is more specific.
+    const score = p.words.join(' ') === joined ? 1000 : p.words.length;
+    if (!best || score > best.score) best = { entry: p.entry, score };
+  }
+  return best?.entry ?? null;
+}
+
+/**
+ * The how-to guide for a strength move. Always returns something: a written
+ * guide when the name matches one, otherwise general steps for its equipment.
+ * Val's cue for the move, when given, is added as the first form tip.
+ */
+export function guideFor(name: string, cue?: string | null): ExerciseGuide {
+  const title = name.trim() || 'Exercise';
+  const cueTip = cue?.trim();
+  const entry = bestEntry(title);
+  if (entry) {
+    return { title, gear: entry.gear, steps: entry.steps, tips: withCue(entry.tips, cueTip), safety: entry.safety };
+  }
+  const general = GENERAL[kindOf(new Set(normalizeWords(title)))];
+  return { ...general, title, tips: withCue(general.tips, cueTip), general: true };
+}
+
+function withCue(tips: string[], cue: string | undefined): string[] {
+  if (!cue) return tips;
+  const lower = cue.toLowerCase();
+  return [cue, ...tips.filter((t) => t.toLowerCase() !== lower)];
+}
+
+/** True when a written guide (not just general steps) exists for the name. */
+export function hasWrittenGuide(name: string): boolean {
+  return bestEntry(name) !== null;
+}
+
+/** Every written guide's title, for tests and a future browse screen. */
+export const GUIDE_TITLES: string[] = LIBRARY.map((e) => e.title);
+
+// ---------- Cardio ----------
+
+const CARDIO: Record<CardioMachine, Omit<ExerciseGuide, 'title' | 'general'>> = {
+  treadmill: {
+    gear: 'Treadmill',
+    steps: [
+      'Clip the safety key to your clothing before you start.',
+      'Stand on the side rails, press Start, and step onto the belt at a slow walk.',
+      'Raise the speed a little at a time until you reach your pace.',
+      'If your plan gives an incline, raise it once you’re walking steadily.',
+      'Walk tall, looking ahead, with arms swinging naturally.',
+      'For the last 2 to 3 minutes, lower the incline and speed to cool down, then press Stop.',
+    ],
+    tips: ['You should be able to talk in short sentences.', 'Let go of the rails on an incline walk if you can; holding on makes it easier than it looks.'],
+    safety: ['Wait for the belt to stop fully before stepping off.', 'Stop if you feel dizzy, faint or have chest pain.'],
+  },
+  bike: {
+    gear: 'Stationary bike',
+    steps: [
+      'Set the seat so your knee is slightly bent when the pedal is at the bottom.',
+      'Set the handlebars so you can reach them with a relaxed back.',
+      'Strap your feet into the pedals.',
+      'Start pedaling at a light resistance for 2 to 3 minutes to warm up.',
+      'Raise the resistance to your working effort for the time in your plan.',
+      'Finish with 2 minutes of easy pedaling.',
+    ],
+    tips: ['Keep a smooth, steady pedal stroke.', 'Relax your shoulders and grip.'],
+    safety: ['Seat too low strains your knees; raise it if they ache.', 'Stop if you feel dizzy or have chest pain.'],
+  },
+  elliptical: {
+    gear: 'Elliptical',
+    steps: [
+      'Hold the fixed handles and step onto the pedals one foot at a time.',
+      'Start moving at a slow, easy pace to warm up.',
+      'Grab the moving handles once you feel steady.',
+      'Raise the resistance or incline to your working effort.',
+      'Push and pull with your arms as your legs move.',
+      'Slow down for the last 2 minutes, then wait for the pedals to stop before stepping off.',
+    ],
+    tips: ['Keep your whole foot on the pedal.', 'Stand tall; don’t lean on the handles.'],
+    safety: ['Stop if you feel dizzy or have chest pain.'],
+  },
+  rower: {
+    gear: 'Rowing machine',
+    steps: [
+      'Sit on the seat and strap your feet in so the strap crosses the widest part of your foot.',
+      'Grab the handle with straight arms, knees bent, shins upright.',
+      'Push with your legs first, then lean back slightly, then pull the handle to your lower ribs.',
+      'Return in reverse: arms out, lean forward, then bend your knees.',
+      'Row at an easy pace for a few minutes, then settle into your working pace.',
+    ],
+    tips: ['Legs, body, arms on the way out. Arms, body, legs on the way back.', 'Most of the power comes from your legs.', 'Damper around 3 to 5 is plenty.'],
+    safety: ['Keep your back straight; don’t hunch.', 'Stop if your lower back hurts.'],
+  },
+  stairs: {
+    gear: 'Stair climber',
+    steps: [
+      'Hold the rails and step on, then press Start at the slowest speed.',
+      'Step with your whole foot on each stair.',
+      'Raise the speed slowly until you reach your working effort.',
+      'Stand tall and use the rails only lightly for balance.',
+      'Slow it down for the last 2 minutes, then stop the machine before stepping off.',
+    ],
+    tips: ['Don’t lean on the rails; it takes the work away.', 'Short, steady steps.'],
+    safety: ['Hold on if you feel unsteady.', 'Stop if you feel dizzy or have chest pain.'],
+  },
+  outdoor: {
+    gear: 'Comfortable shoes',
+    steps: [
+      'Pick a safe route with good footing and light.',
+      'Start with 5 minutes of easy walking to warm up.',
+      'Pick up to your working pace for the time in your plan.',
+      'Walk or run tall, with relaxed shoulders and arms swinging.',
+      'Finish with 3 to 5 minutes of easy walking.',
+    ],
+    tips: ['You should be able to talk in short sentences.', 'Short, quick steps are easier on your joints than long strides.'],
+    safety: ['Carry water and your phone.', 'Wear something bright near traffic.', 'Stop if you feel dizzy or have chest pain.'],
+  },
+  other: {
+    gear: 'Your cardio of choice',
+    steps: [
+      'Start easy for 3 to 5 minutes to warm up.',
+      'Build up to a steady effort where you can still talk in short sentences.',
+      'Keep that pace for the time in your plan.',
+      'Ease off for the last few minutes to cool down.',
+    ],
+    tips: ['Steady beats fast for building fitness.'],
+    safety: ['Stop if you feel dizzy, faint or have chest pain.'],
+  },
+};
+
+/** The how-to guide for a cardio machine, titled with the plan's name for it when given. */
+export function cardioGuideFor(machine: CardioMachine | string, name?: string | null, cue?: string | null): ExerciseGuide {
+  const g = CARDIO[(machine in CARDIO ? machine : 'other') as CardioMachine];
+  return { ...g, title: name?.trim() || g.gear, tips: withCue(g.tips, cue?.trim()) };
+}

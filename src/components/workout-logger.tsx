@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
 import { Button, Card, Chip, ErrorText, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
@@ -239,6 +240,7 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
           <Text style={{ fontWeight: '700' }}>Cue: </Text>
           {ex.cue}
         </Text>
+        <HowToLink name={ex.name} cue={ex.cue} />
         <Tip>
           {suggestion.reason} {suggestion.plan}
         </Tip>

@@ -40,6 +40,7 @@ function RootNavigator() {
         <Stack.Screen name="feedback/new" options={{ presentation: 'modal' }} />
         <Stack.Screen name="session/[id]" />
         <Stack.Screen name="group-log" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="how-to" options={{ presentation: 'modal' }} />
       </Stack.Protected>
     </Stack>
   );

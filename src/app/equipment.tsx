@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
@@ -19,6 +20,7 @@ function ExerciseLine({ e }: { e: ScannedExercise }) {
       <View style={{ flex: 1 }}>
         <Text style={[type.body, { fontWeight: '600' }]}>{e.name}</Text>
         <Text style={type.small}>{e.cue}</Text>
+        <HowToLink name={e.name} cue={e.cue} />
       </View>
       <Text style={[type.small, { fontWeight: '700' }]}>
         {e.reps}

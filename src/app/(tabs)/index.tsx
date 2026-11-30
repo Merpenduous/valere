@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
 import { Button, Card, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
@@ -106,6 +107,7 @@ function DayCard({ day, done, paused, early }: { day: PlanDay; done: boolean; pa
             <Text style={[type.body, { fontWeight: '600' }]}>{e.name}</Text>
             <Text style={type.small}>{e.startWeightLb === null ? 'Bodyweight' : `Start: ${e.startWeightLb} lb`}</Text>
             {e.cue ? <Text style={[type.small, { fontStyle: 'italic' }]}>{e.cue}</Text> : null}
+            <HowToLink name={e.name} cue={e.cue} />
           </View>
           <Text style={[type.small, { fontWeight: '700' }]}>
             {e.sets} × {e.reps}
@@ -115,9 +117,10 @@ function DayCard({ day, done, paused, early }: { day: PlanDay; done: boolean; pa
       ))}
       {(day.cardio ?? []).map((c, i) => (
         <View key={`cardio-${i}`} style={styles.exRow}>
-          <View style={{ flex: 1 }}>
+          <View style={{ flex: 1, gap: 2 }}>
             <Text style={[type.body, { fontWeight: '600' }]}>{c.name}</Text>
             <Text style={type.small}>{planCardioLabel(c)}</Text>
+            <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
           </View>
           <Text style={[type.small, { fontWeight: '700' }]}>CARDIO</Text>
         </View>

@@ -1,5 +1,6 @@
 import { type KeyboardTypeOptions, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { HowToLink } from '@/components/how-to-link';
 import { Card, Chip, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { type CardioForm, entrySummary, MACHINES, machineSpec } from '@/lib/cardio';
@@ -46,6 +47,7 @@ export function CardioFields({ form, onChange, cue, last, title, onRemove }: Pro
     <Card>
       <View style={styles.head}>
         <Text style={[type.heading, { flex: 1 }]}>{title ?? spec.label}</Text>
+        <HowToLink machine={form.machine} name={title} cue={cue} />
         {onRemove ? (
           <Pressable onPress={onRemove} accessibilityRole="button" accessibilityLabel={`Remove ${spec.label}`} hitSlop={8}>
             <Text style={[type.small, { color: colors.blue, fontWeight: '700' }]}>Remove</Text>
