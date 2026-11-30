@@ -34,7 +34,7 @@ export default function PlanScreen() {
   const plan = data?.plan;
   if (!plan) {
     return (
-      <Screen>
+      <Screen tab={{ label: 'Plan', icon: 'plan' }}>
         <Text style={type.display}>Your plan</Text>
         <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
         <Button label="Set up my plan" onPress={() => router.push('/onboarding')} />
@@ -89,7 +89,7 @@ export default function PlanScreen() {
   }
 
   return (
-    <Screen>
+    <Screen tab={{ label: 'Plan', icon: 'plan' }}>
       <View style={styles.headRow}>
         <View>
           <Text style={type.small}>Week of {weekLabel(thisWeek)}</Text>

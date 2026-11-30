@@ -21,7 +21,7 @@ export default function PartnersScreen() {
 
   if (!store.social) {
     return (
-      <Screen>
+      <Screen tab={{ label: 'Partners', icon: 'partners' }}>
         <Text style={type.display}>Partners</Text>
         <CoachCard title="Better together">
           Training groups need an account so your partners can see your progress. Sign in with Apple or Google to invite
@@ -37,7 +37,7 @@ export default function PartnersScreen() {
   const current = picked === NEW ? null : (list.find((g) => g.id === picked) ?? list[0] ?? null);
 
   return (
-    <Screen>
+    <Screen tab={{ label: 'Partners', icon: 'partners' }}>
       <Text style={type.display} accessibilityRole="header">
         Partners
       </Text>
