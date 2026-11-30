@@ -14,14 +14,34 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FeedbackButton } from '@/components/feedback-button';
+import { Icon, type IconName } from '@/components/icon';
 import { colors, radius, space, type } from '@/constants/theme';
 
-export function Screen({ children, footer, scroll = true }: { children: ReactNode; footer?: ReactNode; scroll?: boolean }) {
+type ScreenTab = { label: string; icon: IconName };
+
+export function Screen({
+  children,
+  footer,
+  scroll = true,
+  tab,
+}: {
+  children: ReactNode;
+  footer?: ReactNode;
+  scroll?: boolean;
+  /** On a bottom-tab screen, shows which tab you are on at the top. */
+  tab?: ScreenTab;
+}) {
   // The app draws edge to edge, so Android no longer resizes the window for the
   // keyboard. Pad the screen ourselves so focused fields and the footer stay visible.
   return (
     <SafeAreaView style={styles.screen} edges={['top']}>
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, tab && styles.topBarWithTab]}>
+        {tab ? (
+          <View style={styles.tabBadge} accessibilityLabel={`${tab.label} tab`}>
+            <Icon name={tab.icon} size={14} color={colors.crest} />
+            <Text style={styles.tabBadgeText}>{tab.label.toUpperCase()}</Text>
+          </View>
+        ) : null}
         <FeedbackButton />
       </View>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
@@ -175,6 +195,19 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },
   // Holds the feedback icon; collapses to a sliver when the pill is hidden.
   topBar: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: space.xl, paddingTop: space.sm },
+  topBarWithTab: { justifyContent: 'space-between', alignItems: 'center' },
+  tabBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 999,
+    backgroundColor: colors.crestSoft,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.crest,
+  },
+  tabBadgeText: { fontSize: 11, fontWeight: '800', letterSpacing: 1.2, color: colors.crest },
   scroll: { padding: space.xl, paddingTop: space.lg, gap: space.lg, paddingBottom: space.xxl },
   footer: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xl, backgroundColor: colors.bg, gap: space.sm },
   button: {

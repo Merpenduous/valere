@@ -1,12 +1,12 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Button, Chip, ErrorText, ProgressBar, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
 import { parseBirthYear } from '@/lib/coach';
-import { DAY_NAMES, SCHEDULES } from '@/lib/plan';
+import { blackoutsOf, DAY_NAMES, scheduleFor, SCHEDULES } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import type { Equipment, Experience, Goal, Limitation, OnboardingAnswers } from '@/lib/types';
 
@@ -51,17 +51,38 @@ export default function Onboarding() {
   const [limits, setLimits] = useState<Limitation[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Blacked-out days from an earlier setup carry over and can't be picked.
+  const [blackouts, setBlackouts] = useState<number[]>([]);
+
+  useEffect(() => {
+    let live = true;
+    store
+      .getProfile()
+      .then((p) => {
+        const b = blackoutsOf(p?.answers);
+        if (!live || !b.length) return;
+        setBlackouts(b);
+        setTrainingDays(scheduleFor({ daysPerWeek: 3, blackoutDays: b }));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [store]);
+
+  const need = Math.min(days, 7 - blackouts.length);
 
   function toggleGoal(g: Goal) {
     setGoals((cur) => (cur.includes(g) ? cur.filter((x) => x !== g) : [...cur, g].slice(-2)));
   }
   function chooseDayCount(n: OnboardingAnswers['daysPerWeek']) {
     setDays(n);
-    setTrainingDays(SCHEDULES[n]);
+    setTrainingDays(blackouts.length ? scheduleFor({ daysPerWeek: n, blackoutDays: blackouts }) : SCHEDULES[n]);
   }
   function toggleTrainingDay(d: number) {
+    if (blackouts.includes(d)) return;
     // Keep at most `days` picks; a new pick replaces the oldest one.
-    setTrainingDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].slice(-days)));
+    setTrainingDays((cur) => (cur.includes(d) ? cur.filter((x) => x !== d) : [...cur, d].slice(-need)));
   }
   function toggleLimit(l: Limitation) {
     setLimits((cur) => (cur.includes(l) ? cur.filter((x) => x !== l) : [...cur, l]));
@@ -80,6 +101,7 @@ export default function Onboarding() {
       minutes,
       equipment,
       limitations: limits,
+      blackoutDays: blackouts.length ? blackouts : undefined,
     };
     try {
       await store.saveProfile(name.trim(), answers);
@@ -127,7 +149,7 @@ export default function Onboarding() {
           <Button
             label={busy ? 'Val is building your plan…' : 'Build my plan'}
             loading={busy}
-            disabled={trainingDays.length !== days}
+            disabled={trainingDays.length !== need}
             onPress={finish}
           />
           <Button label="Back" variant="ghost" onPress={() => setStep(1)} disabled={busy} />
@@ -174,9 +196,9 @@ export default function Onboarding() {
       <Section
         title="Which days?"
         sub={
-          trainingDays.length === days
-            ? 'Tap a day to swap it out.'
-            : `Pick ${days - trainingDays.length} more day${days - trainingDays.length === 1 ? '' : 's'}.`
+          trainingDays.length === need
+            ? `Tap a day to swap it out.${blackouts.length ? ' Faded days are blacked out.' : ''}`
+            : `Pick ${need - trainingDays.length} more day${need - trainingDays.length === 1 ? '' : 's'}.`
         }>
         <Row>
           {DAY_NAMES.map((name, i) => (
@@ -185,7 +207,7 @@ export default function Onboarding() {
               label={name.slice(0, 2)}
               selected={trainingDays.includes(i)}
               onPress={() => toggleTrainingDay(i)}
-              style={styles.dayChip}
+              style={[styles.dayChip, blackouts.includes(i) && { opacity: 0.35 }]}
             />
           ))}
         </Row>
