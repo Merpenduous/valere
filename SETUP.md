@@ -60,6 +60,15 @@ npx expo run:android
 npx eas-cli@latest build --profile development --platform ios
 ```
 
+## 6. Over-the-air updates
+
+Store builds include `expo-updates`, so most changes reach installed apps without a new build or store review. Each build profile listens on the channel of the same name (`development`, `preview`, `production`).
+
+- **Automatic.** Every merge to `main` runs `.github/workflows/eas-update.yml`, which publishes to the `production` channel. It needs an `EXPO_TOKEN` repository secret (expo.dev, Account settings, Access tokens).
+- **By hand.** `npm run update` publishes to `production` with the last commit's subject as the message; `npm run update -- preview "Fix tabs"` picks another channel and message.
+- **When a store build is still needed.** The runtime version is a fingerprint of the native side: dependencies with native code, config plugins, `app.config.ts`, icons and `modules/`. If a change alters it, the update is published for the new fingerprint and only reaches builds made after it, so older installs keep working and the change waits for the next `eas build`.
+- Phones check on launch and apply a downloaded update the next time the app starts.
+
 ## Things to know
 
 - **Demo mode.** If you tap “Try it without an account”, data stays on that phone. It is not moved to an account if you sign in later.
