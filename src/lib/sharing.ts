@@ -23,7 +23,8 @@ export const SHARING_INFO: Record<SharingKey, { title: string; short: string; de
   workouts: {
     title: 'Full workouts and plan',
     short: 'Workouts',
-    detail: 'Your plan, every set, rep and weight, plus your age, experience and sore spots so their phone suggests the right weights for you.',
+    detail:
+      'Your plan, every set, rep and weight, and your runs with any notes you write on them, plus your age, experience and sore spots so their phone suggests the right weights for you.',
     sensitive: true,
   },
   health: {

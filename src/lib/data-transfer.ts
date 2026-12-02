@@ -6,8 +6,20 @@
 // any spreadsheet with date, exercise, weight and reps columns.
 //
 // Everything here is pure, so it is tested without a phone.
-import { cleanEntry } from './cardio';
-import type { CardioEntry, CardioMachine, Effort, LoggedSet, Profile, WeeklyPlan, WorkoutSession } from './types';
+import { cleanEntry, cleanPlanCardio } from './cardio';
+import { cleanRunnerProfile, paceSecPerMile } from './run';
+import type {
+  CardioEntry,
+  CardioMachine,
+  Effort,
+  LoggedSet,
+  OnboardingAnswers,
+  Profile,
+  RunDetail,
+  RunnerProfile,
+  WeeklyPlan,
+  WorkoutSession,
+} from './types';
 
 // ---------- CSV ----------
 
@@ -113,6 +125,10 @@ export const CSV_HEADER = [
   'Floors',
   'Stroke rate',
   'Cadence (rpm)',
+  // Added for runs. New columns go at the end so older files still line up.
+  'Run type',
+  'Pace (min/mi)',
+  'Notes',
 ] as const;
 
 const MACHINE_LABEL: Record<CardioMachine, string> = {
@@ -125,7 +141,28 @@ const MACHINE_LABEL: Record<CardioMachine, string> = {
   other: 'Other cardio',
 };
 
-/** One row per set and per cardio stretch, oldest first. Opens in any spreadsheet and imports back. */
+const RUN_TYPE_LABEL: Record<RunDetail['kind'], string> = {
+  run_walk: 'Run/walk',
+  easy: 'Easy run',
+  long: 'Long run',
+  tempo: 'Tempo run',
+  intervals: 'Intervals',
+  race: 'Race',
+  free: 'Run',
+};
+
+/** "Long run" or "long" -> 'long'. Null when the cell isn't a kind of run. */
+function runKindFrom(raw: string | undefined): RunDetail['kind'] | null {
+  const t = raw?.trim().toLowerCase();
+  if (!t) return null;
+  const hit = (Object.entries(RUN_TYPE_LABEL) as [RunDetail['kind'], string][]).find(([kind, label]) => kind === t || label.toLowerCase() === t);
+  return hit?.[0] ?? null;
+}
+
+/**
+ * One row per set and per cardio stretch, oldest first. Opens in any spreadsheet and imports back.
+ * A run adds how it felt, its type, its pace (worked out from time and distance) and its notes.
+ */
 export function sessionsToCsv(sessions: WorkoutSession[]): string {
   const rows: (string | number | null | undefined)[][] = [[...CSV_HEADER]];
   const sorted = [...sessions].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
@@ -135,6 +172,7 @@ export function sessionsToCsv(sessions: WorkoutSession[]): string {
       rows.push([date, s.title, 'Strength', set.exercise, set.setIndex + 1, set.weightLb, set.reps, set.effort ?? '']);
     }
     for (const c of s.cardio ?? []) {
+      const pace = paceSecPerMile(c);
       rows.push([
         date,
         s.title,
@@ -143,7 +181,7 @@ export function sessionsToCsv(sessions: WorkoutSession[]): string {
         '',
         '',
         '',
-        '',
+        c.run?.effort ?? '',
         round(c.durationSec / 60, 2),
         c.distance,
         c.distance != null ? (c.machine === 'rower' ? 'm' : 'mi') : '',
@@ -156,6 +194,9 @@ export function sessionsToCsv(sessions: WorkoutSession[]): string {
         c.floors,
         c.strokeRate,
         c.cadenceRpm,
+        c.run ? RUN_TYPE_LABEL[c.run.kind] : '',
+        c.run && pace !== null ? round(pace / 60, 2) : '',
+        c.run?.notes ?? '',
       ]);
     }
   }
@@ -193,6 +234,8 @@ export type ImportResult = {
   sessions: WorkoutSession[];
   /** Only a Valere backup carries a plan. */
   plan: WeeklyPlan | null;
+  /** The running program in a Valere backup, checked. Null in every other file. */
+  runner: RunnerProfile | null;
   /** Rows that couldn't be read (no date, no exercise...). */
   skippedRows: number;
   /** Warm-up sets left out so they don't skew records and weight suggestions. */
@@ -313,6 +356,16 @@ const CARDIO_WORDS: [RegExp, CardioMachine][] = [
   [/\brun|jog|walk|hike|sprint/i, 'outdoor'],
   [/cardio|aerobic|swim|skierg|jump rope/i, 'other'],
 ];
+
+/** A run or a jog by name, and not a walk. Used to mark runs in Strong and Hevy exports. */
+function isRunName(name: string): boolean {
+  return /\b(run|running|jog|jogging)\b/i.test(name) && !/walk/i.test(name);
+}
+
+/** A Strong or Hevy cardio row: an outdoor run or jog comes in as a run with no plan behind it. */
+function importedCardio(exercise: string, entry: CardioEntry): CardioEntry {
+  return entry.machine === 'outdoor' && isRunName(exercise) ? { ...entry, run: { kind: 'free', source: 'manual' } } : entry;
+}
 
 function machineFor(name: string): CardioMachine | null {
   for (const [re, m] of CARDIO_WORDS) if (re.test(name)) return m;
@@ -471,11 +524,16 @@ function readStrong(rows: string[][], unit: WeightUnit, userId: string, b = new 
     const machine = machineFor(exercise);
     if (machine && !reps && (secs || dist)) {
       const du = (r[col.distUnit]?.trim().toLowerCase() || (unit === 'kg' ? 'km' : 'mi')) as 'mi' | 'km' | 'm';
-      b.addCardio(start, title, end, {
-        machine,
-        durationSec: Math.round(secs ?? 0),
-        distance: cardioDistance(machine, dist, du === 'm' || du === 'km' ? du : 'mi'),
-      });
+      b.addCardio(
+        start,
+        title,
+        end,
+        importedCardio(exercise, {
+          machine,
+          durationSec: Math.round(secs ?? 0),
+          distance: cardioDistance(machine, dist, du === 'm' || du === 'km' ? du : 'mi'),
+        }),
+      );
       continue;
     }
     const repCount = reps ?? secs;
@@ -529,11 +587,16 @@ function readHevy(rows: string[][], unit: WeightUnit, userId: string) {
     const dist = num(r[distCol]);
     const machine = machineFor(exercise);
     if (machine && !reps && (secs || dist)) {
-      b.addCardio(start, title, end, {
-        machine,
-        durationSec: Math.round(secs ?? 0),
-        distance: cardioDistance(machine, dist, distUnit),
-      });
+      b.addCardio(
+        start,
+        title,
+        end,
+        importedCardio(exercise, {
+          machine,
+          durationSec: Math.round(secs ?? 0),
+          distance: cardioDistance(machine, dist, distUnit),
+        }),
+      );
       continue;
     }
     const repCount = reps ?? secs;
@@ -576,6 +639,9 @@ function readSpreadsheet(rows: string[][], unit: WeightUnit, userId: string) {
     floors: h.find('floors'),
     stroke: h.find('stroke rate', 'spm'),
     cadence: h.find('cadence (rpm)', 'cadence', 'rpm'),
+    // Pace is not read: it is worked out from time and distance.
+    runType: h.find('run type'),
+    notes: h.find('notes'),
   };
   if (col.date === -1 || col.exercise === -1) {
     throw new ImportError(
@@ -606,6 +672,7 @@ function readSpreadsheet(rows: string[][], unit: WeightUnit, userId: string) {
         const v = num(r[i]);
         return v === null ? null : Math.round(v);
       };
+      const runKind = runKindFrom(r[col.runType]);
       b.addCardio(start, title, null, {
         machine,
         durationSec: Math.round(secs ?? 0),
@@ -619,6 +686,8 @@ function readSpreadsheet(rows: string[][], unit: WeightUnit, userId: string) {
         floors: int(col.floors),
         strokeRate: int(col.stroke),
         cadenceRpm: int(col.cadence),
+        // A spreadsheet can't say how a run was tracked, so it comes back as typed in by hand.
+        run: runKind ? { kind: runKind, source: 'manual', effort: effortFrom(r[col.effort]), notes: r[col.notes] } : null,
       });
       continue;
     }
@@ -678,7 +747,26 @@ function readBackup(text: string, userId: string): ImportResult {
     });
   }
   const plan = data.plan && Array.isArray(data.plan.days) ? data.plan : null;
-  return { format: 'valere-backup', sessions, plan, skippedRows: skipped, skippedWarmups: 0, unitKnown: true };
+  const runner = cleanRunnerProfile(data.profile?.answers?.runner);
+  return { format: 'valere-backup', sessions, plan: plan && cleanBackupPlan(plan), runner, skippedRows: skipped, skippedWarmups: 0, unitKnown: true };
+}
+
+/** The backup's plan with each day's cardio, planned runs included, checked the same way as a plan from the coach. */
+function cleanBackupPlan(plan: WeeklyPlan): WeeklyPlan {
+  return { ...plan, days: plan.days.map((d) => (d && Array.isArray(d.cardio) ? { ...d, cardio: cleanPlanCardio(d.cardio) } : d)) };
+}
+
+/**
+ * The answers to save so a backup's running program comes back, or null when
+ * nothing should change: the backup has none, there is no profile to put it
+ * on, or the person already has a running program (theirs always wins).
+ */
+export function withRestoredRunner(
+  current: OnboardingAnswers | null | undefined,
+  runner: RunnerProfile | null | undefined,
+): OnboardingAnswers | null {
+  if (!current || !runner || current.runner) return null;
+  return { ...current, runner };
 }
 
 /** Reads any supported file into workouts for this person. Throws ImportError with a plain message. */
@@ -702,6 +790,7 @@ export function parseImport(text: string, opts: { userId: string; unit: WeightUn
     format,
     sessions,
     plan: null,
+    runner: null,
     skippedRows: b.skippedRows,
     skippedWarmups: b.skippedWarmups,
     unitKnown: format === 'valere-csv' || unitKnown,

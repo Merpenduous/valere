@@ -4,6 +4,7 @@ import { HowToLink } from '@/components/how-to-link';
 import { Card, Chip, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { type CardioForm, entrySummary, MACHINES, machineSpec } from '@/lib/cardio';
+import { isRunMachine } from '@/lib/run';
 import type { CardioEntry, CardioMachine } from '@/lib/types';
 
 // A treadmill can decline, so incline needs a minus sign. Android's number
@@ -37,7 +38,8 @@ export function CardioFields({ form, onChange, cue, last, title, onRemove }: Pro
       const v = form.values[f.key];
       if (v !== undefined) values[f.key] = v;
     }
-    onChange({ machine, time: form.time, values });
+    // A logged run keeps its run details when it moves between outside and the treadmill.
+    onChange({ machine, time: form.time, values, ...(form.run && isRunMachine(machine) ? { run: form.run } : {}) });
   }
 
   const [mins, secs = ''] = form.time.split(':');

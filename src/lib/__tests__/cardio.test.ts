@@ -19,7 +19,8 @@ import {
 } from '../cardio';
 import { buildRulePlan, isValidPlan, ruleCardio, withRuleCardio } from '../plan';
 import { computeStats } from '../progress';
-import type { CardioEntry, OnboardingAnswers, WorkoutSession } from '../types';
+import { buildRunWeek, plannedMinutes } from '../run-program';
+import type { CardioEntry, CardioMachine, OnboardingAnswers, PlanRun, RunDetail, RunnerProfile, WorkoutSession } from '../types';
 
 function session(startedAt: string, cardio: CardioEntry[], sets: WorkoutSession['sets'] = []): WorkoutSession {
   return { id: startedAt, userId: 'u', loggedBy: 'u', planDayId: null, title: 'Treadmill', startedAt, finishedAt: startedAt, sets, cardio };
@@ -96,6 +97,103 @@ describe('cleanEntry', () => {
   it('drops nulls, stray fields and bad numbers', () => {
     const dirty = { ...treadmill, strokeRate: 30, calories: null, speedMph: NaN } as CardioEntry;
     expect(cleanEntry(dirty)).toEqual(treadmill);
+  });
+});
+
+describe('run details on an entry', () => {
+  const run: RunDetail = {
+    kind: 'long',
+    source: 'gps',
+    effort: 'right',
+    notes: 'Felt strong on the hill.',
+    plannedMinutes: 40,
+    stepsDone: 3,
+    stepsTotal: 3,
+    movingSec: 2280,
+    splits: [
+      { mi: 1, sec: 620 },
+      { mi: 2, sec: 610 },
+    ],
+  };
+  const logged: CardioEntry = { machine: 'outdoor', durationSec: 2400, distance: 3.8, run };
+
+  it('keeps a run outside and on a treadmill, and strips it from every other machine', () => {
+    expect(cleanEntry(logged)).toEqual(logged);
+    expect(cleanEntry({ ...logged, machine: 'treadmill' })).toEqual({ ...logged, machine: 'treadmill' });
+    for (const machine of ['bike', 'elliptical', 'rower', 'stairs', 'other'] as CardioMachine[]) {
+      expect(cleanEntry({ machine, durationSec: 600, run })).toEqual({ machine, durationSec: 600 });
+    }
+    // An unknown machine is saved as other cardio, so it is not a run either.
+    expect(cleanEntry({ machine: 'jetpack' as CardioMachine, durationSec: 600, run })).toEqual({ machine: 'other', durationSec: 600 });
+  });
+
+  it('leaves no run key at all when there is no run', () => {
+    for (const none of [undefined, null]) {
+      expect(Object.keys(cleanEntry({ machine: 'outdoor', durationSec: 600, run: none }))).toEqual(['machine', 'durationSec']);
+    }
+  });
+
+  it('needs a known kind and source', () => {
+    const bad = [{ kind: 'sprint', source: 'gps' }, { kind: 'easy', source: 'watch' }, { kind: 'easy' }, { source: 'gps' }, 'easy', 7, [], true];
+    for (const raw of bad) {
+      expect(cleanEntry({ machine: 'outdoor', durationSec: 600, run: raw as unknown as RunDetail })).toEqual({ machine: 'outdoor', durationSec: 600 });
+    }
+    expect(cleanEntry({ machine: 'outdoor', durationSec: 600, run: { kind: 'free', source: 'manual' } }).run).toEqual({ kind: 'free', source: 'manual' });
+  });
+
+  it('rebuilds hostile run details from the fields it knows and drops the rest', () => {
+    const hostile = {
+      kind: 'easy',
+      source: 'timer',
+      effort: 'brutal',
+      notes: `  ${'x'.repeat(600)}  `,
+      plannedMinutes: -5,
+      stepsDone: Infinity,
+      stepsTotal: '8',
+      movingSec: NaN,
+      splits: [
+        { mi: 1, sec: 600, lat: 36.9, lng: -86.4 },
+        { mi: 0, sec: 600 },
+        { mi: 2, sec: -1 },
+        { mi: '3', sec: 600 },
+        null,
+        ...Array.from({ length: 40 }, (_, i) => ({ mi: i + 2, sec: 600 })),
+      ],
+      route: [[36.9, -86.4]],
+      __proto__: { admin: true },
+      userId: 'someone-else',
+    } as unknown as RunDetail;
+    const out = cleanEntry({ machine: 'treadmill', durationSec: 1800, run: hostile }).run!;
+    expect(Object.keys(out).sort()).toEqual(['kind', 'notes', 'source', 'splits']);
+    expect(out.notes).toHaveLength(500);
+    expect(out.splits).toHaveLength(30);
+    expect(out.splits![0]).toEqual({ mi: 1, sec: 600 });
+    expect(JSON.stringify(out)).not.toMatch(/lat|route|admin|someone-else|null/);
+  });
+
+  it('drops empty notes and empty splits instead of saving blanks', () => {
+    const out = cleanEntry({ machine: 'outdoor', durationSec: 600, run: { kind: 'easy', source: 'manual', effort: null, notes: '   ', splits: [] } }).run;
+    expect(out).toEqual({ kind: 'easy', source: 'manual' });
+    expect(JSON.parse(JSON.stringify(out))).toEqual(out);
+  });
+
+  it('survives the edit form untouched, so fixing a typo does not erase the run', () => {
+    const form = toForm(logged);
+    expect(form.run).toBe(run);
+    expect(fromForm(form)).toEqual({ entry: logged });
+    expect(fromForm({ ...form, time: '41', values: { ...form.values, distance: '3.9' } })).toEqual({
+      entry: { machine: 'outdoor', durationSec: 2460, distance: 3.9, run },
+    });
+  });
+
+  it('stops being a run when the form is switched to another machine', () => {
+    expect(fromForm({ ...toForm(logged), machine: 'bike' })).toEqual({ entry: { machine: 'bike', durationSec: 2400, distance: 3.8 } });
+    expect(toForm({ machine: 'bike', durationSec: 600, run })).not.toHaveProperty('run');
+  });
+
+  it('adds no run key to a form for plain cardio', () => {
+    expect(toForm(treadmill)).not.toHaveProperty('run');
+    expect(fromForm(toForm(treadmill))).toEqual({ entry: treadmill });
   });
 });
 
@@ -211,6 +309,108 @@ describe('cardio in plans', () => {
       { machine: 'rower', name: 'Rower', minutes: 8, inclinePct: null, cue: '' },
     ]);
     expect(cleanPlanCardio(undefined)).toEqual([]);
+  });
+
+  const easyRun: PlanRun = {
+    kind: 'easy',
+    blocks: [
+      { reps: 1, steps: [{ kind: 'warmup', seconds: 300 }] },
+      { reps: 1, steps: [{ kind: 'run', seconds: 1200 }] },
+      { reps: 1, steps: [{ kind: 'cooldown', seconds: 300 }] },
+    ],
+    distanceMi: null,
+    week: 3,
+    of: 12,
+  };
+  const runItem = (run: unknown, extra: Record<string, unknown> = {}) => ({ machine: 'outdoor', name: 'Easy run', minutes: 30, cue: '', run, ...extra });
+
+  it('keeps a planned run outside and on a treadmill only', () => {
+    expect(cleanPlanCardio([runItem(easyRun)])).toEqual([{ machine: 'outdoor', name: 'Easy run', minutes: 30, inclinePct: null, cue: '', run: easyRun }]);
+    expect(cleanPlanCardio([runItem(easyRun, { machine: 'treadmill' })])[0].run).toEqual(easyRun);
+    expect(cleanPlanCardio([runItem(easyRun, { machine: 'bike' })])[0]).not.toHaveProperty('run');
+    expect(cleanPlanCardio([runItem(null)])[0]).not.toHaveProperty('run');
+  });
+
+  it('rebuilds a planned run from the fields it knows', () => {
+    const noisy = {
+      ...easyRun,
+      distanceMi: -3,
+      runIndex: 2,
+      pace: 'fast',
+      blocks: easyRun.blocks.map((b) => ({ ...b, note: 'x', steps: b.steps.map((st) => ({ ...st, seconds: st.seconds + 0.4, mph: 9 })) })),
+    };
+    expect(cleanPlanCardio([runItem(noisy)])[0].run).toEqual(easyRun);
+    expect(cleanPlanCardio([runItem({ ...easyRun, kind: 'race', distanceMi: 3.1 })])[0].run).toMatchObject({ kind: 'race', distanceMi: 3.1 });
+  });
+
+  it('drops a planned run that is wrong anywhere, keeping the cardio itself', () => {
+    const block = (reps: unknown, steps: unknown) => ({ ...easyRun, blocks: [{ reps, steps }] });
+    const step = { kind: 'run', seconds: 600 };
+    const bad: unknown[] = [
+      'easy',
+      { ...easyRun, kind: 'free' },
+      { ...easyRun, kind: 'sprint' },
+      { ...easyRun, blocks: [] },
+      { ...easyRun, blocks: 'none' },
+      { ...easyRun, blocks: Array.from({ length: 13 }, () => easyRun.blocks[0]) },
+      { ...easyRun, week: 0 },
+      { ...easyRun, of: 2.5 },
+      { ...easyRun, week: '3' },
+      block(0, [step]),
+      block(31, [step]),
+      block(1.5, [step]),
+      block(1, []),
+      block(1, Array.from({ length: 9 }, () => step)),
+      block(1, [{ kind: 'skip', seconds: 600 }]),
+      block(1, [{ kind: 'run', seconds: 0 }]),
+      block(1, [{ kind: 'run', seconds: 4 * 3600 + 1 }]),
+      block(1, [{ kind: 'run', seconds: NaN }]),
+      // Each step is allowed, but the whole run adds up to more than four hours.
+      block(30, [step]),
+    ];
+    for (const run of bad) {
+      expect(cleanPlanCardio([runItem(run)])).toEqual([{ machine: 'outdoor', name: 'Easy run', minutes: 30, inclinePct: null, cue: '' }]);
+    }
+  });
+
+  it('does not cut off a long run or race day, but still caps plain cardio at two hours', () => {
+    const runner: RunnerProfile = {
+      goal: 'half',
+      ability: 'run_60min',
+      runsPerWeek: 4,
+      surface: 'outdoor',
+      startedOn: '2026-01-05',
+      step: 0,
+      stepWeek: '2026-01-05',
+    };
+    let longest = 0;
+    for (let step = 0; step < 12; step++) {
+      const today = new Date(2026, 0, 5 + 7 * step);
+      const runs = buildRunWeek({ ...runner, step, stepWeek: '2026-01-05' }, null, today);
+      const items = runs.map((run) => ({ machine: 'outdoor', name: 'Run', minutes: plannedMinutes(run), cue: '', run }));
+      // One a day in the app; cleaned one at a time here because a day holds at most three items.
+      for (const item of items) {
+        expect(cleanPlanCardio([item])).toEqual([{ ...item, inclinePct: null }]);
+        longest = Math.max(longest, item.minutes);
+      }
+    }
+    // The half marathon plan really does go past the two hours plain cardio is held to.
+    expect(longest).toBeGreaterThan(120);
+    expect(cleanPlanCardio([{ machine: 'outdoor', name: 'Long walk', minutes: 130, cue: '' }])).toEqual([]);
+    expect(cleanPlanCardio([runItem({ ...easyRun, kind: 'bogus' }, { minutes: 130 })])).toEqual([]);
+    expect(cleanPlanCardio([runItem(easyRun, { minutes: 241 })])).toEqual([]);
+    expect(cleanPlanCardio([runItem(easyRun, { minutes: 240 })])).toHaveLength(1);
+  });
+
+  it('logs a planned run as that kind of run, typed in by hand', () => {
+    expect(formFromPlan({ machine: 'outdoor', name: 'Easy run', minutes: 30, cue: '', run: easyRun })).toEqual({
+      machine: 'outdoor',
+      time: '30',
+      values: {},
+      run: { kind: 'easy', source: 'manual', plannedMinutes: 30 },
+    });
+    expect(formFromPlan({ machine: 'bike', name: 'Ride', minutes: 30, cue: '', run: easyRun })).not.toHaveProperty('run');
+    expect(formFromPlan({ machine: 'outdoor', name: 'Walk', minutes: 30, cue: '' })).not.toHaveProperty('run');
   });
 
   it('prefills the logger from the plan', () => {

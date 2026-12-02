@@ -156,6 +156,20 @@ describe('buildSessions', () => {
     expect(res.sessions[1].cardio?.[0]).toEqual({ machine: 'treadmill', durationSec: 1200, inclinePct: 8, avgHeartRate: 130 });
     expect(res.sessions[2].sets).toEqual([]);
   });
+  it('carries a planned run through to the saved workout, and only on a machine you can run on', () => {
+    const run = { kind: 'easy' as const, source: 'manual' as const, plannedMinutes: 30 };
+    const withRuns: GroupLogDraft = {
+      ...draft,
+      cardio: {
+        ben: { machine: 'outdoor', time: '30', values: { distance: '3' }, run },
+        cat: { machine: 'bike', time: '30', values: {}, run },
+      },
+    };
+    const res = buildSessions(withRuns, '2026-11-29T11:45:00Z');
+    expect(res.errors).toEqual([]);
+    expect(res.sessions.find((s) => s.userId === 'ben')?.cardio).toEqual([{ machine: 'outdoor', durationSec: 1800, distance: 3, run }]);
+    expect(res.sessions.find((s) => s.userId === 'cat')?.cardio).toEqual([{ machine: 'bike', durationSec: 1800 }]);
+  });
   it('saves nothing while someone’s cardio needs fixing, and says whose', () => {
     const bad: GroupLogDraft = { ...draft, cardio: { ben: { machine: 'treadmill', time: 'abc', values: {} } } };
     const res = buildSessions(bad, '2026-11-29T11:45:00Z');

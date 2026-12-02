@@ -1,7 +1,9 @@
 // Cardio: which numbers each machine shows, turning typed values into a
 // saved entry and back, and the summaries the progress screen shows.
 import { mondayOf } from './plan';
-import type { CardioEntry, CardioMachine, PlanCardio, WorkoutSession } from './types';
+import { cleanPlanRun, cleanRunDetail, isRunMachine, PLAN_RUN_MAX_MINUTES } from './run';
+import { plannedMinutes } from './run-program';
+import type { CardioEntry, CardioMachine, PlanCardio, RunDetail, WorkoutSession } from './types';
 
 /** The optional numbers a cardio entry can carry (everything but machine, time and run details). */
 export type CardioField = Exclude<keyof CardioEntry, 'machine' | 'durationSec' | 'run'>;
@@ -95,6 +97,8 @@ export type CardioForm = {
   /** Minutes ("30") or minutes and seconds ("32:15"). */
   time: string;
   values: Partial<Record<CardioField, string>>;
+  /** Run details that ride along untouched, so editing the numbers of a logged run doesn't erase them. */
+  run?: RunDetail | null;
 };
 
 /** "32:15" -> 1935, "30" -> 1800, "22.5" -> 1350. Null when it isn't a time. */
@@ -132,12 +136,17 @@ export function emptyForm(machine: CardioMachine = 'treadmill'): CardioForm {
   return { machine, time: '', values: {} };
 }
 
-/** A form prefilled from Val's plan: the minutes and starting incline. */
+/**
+ * A form prefilled from Val's plan: the minutes and starting incline. A
+ * planned run is logged as that kind of run, typed in by hand.
+ */
 export function formFromPlan(c: PlanCardio): CardioForm {
   const values: CardioForm['values'] = {};
   const spec = machineSpec(c.machine);
   if (c.inclinePct != null && spec.fields.some((f) => f.key === 'inclinePct')) values.inclinePct = String(c.inclinePct);
-  return { machine: spec.id, time: c.minutes > 0 ? String(c.minutes) : '', values };
+  const form: CardioForm = { machine: spec.id, time: c.minutes > 0 ? String(c.minutes) : '', values };
+  if (c.run && isRunMachine(spec.id)) form.run = { kind: c.run.kind, source: 'manual', plannedMinutes: plannedMinutes(c.run) };
+  return form;
 }
 
 export function toForm(e: CardioEntry): CardioForm {
@@ -146,7 +155,9 @@ export function toForm(e: CardioEntry): CardioForm {
     const v = e[f.key];
     if (typeof v === 'number') values[f.key] = String(v);
   }
-  return { machine: machineSpec(e.machine).id, time: formatDuration(e.durationSec), values };
+  const form: CardioForm = { machine: machineSpec(e.machine).id, time: formatDuration(e.durationSec), values };
+  if (e.run && isRunMachine(form.machine)) form.run = e.run;
+  return form;
 }
 
 /** The entry to save, or a plain-language reason it can't be saved yet. */
@@ -169,16 +180,26 @@ export function fromForm(form: CardioForm): { entry: CardioEntry } | { error: st
     }
     entry[f.key] = n;
   }
+  // A run stays a run only outside or on a treadmill.
+  if (form.run && isRunMachine(spec.id)) entry.run = form.run;
   return { entry };
 }
 
-/** Only the numbers that belong to the machine, so stray fields never reach the database. */
+/**
+ * Only the numbers that belong to the machine, so stray fields never reach the
+ * database. Run details are checked field by field and kept only for a run
+ * outside or on a treadmill.
+ */
 export function cleanEntry(e: CardioEntry): CardioEntry {
   const spec = machineSpec(e.machine);
   const out: CardioEntry = { machine: spec.id, durationSec: Math.max(0, Math.round(Number(e.durationSec) || 0)) };
   for (const f of spec.fields) {
     const v = e[f.key];
     if (typeof v === 'number' && Number.isFinite(v)) out[f.key] = v;
+  }
+  if (isRunMachine(spec.id)) {
+    const run = cleanRunDetail(e.run);
+    if (run) out.run = run;
   }
   return out;
 }
@@ -287,22 +308,37 @@ export function lastCardioOn(sessions: WorkoutSession[], machine: CardioMachine)
 
 // ---------- Plans ----------
 
-/** Cardio in a plan that came back from the AI service, with anything odd dropped. */
+/** The longest one stretch of plain cardio on a plan may be, in minutes. */
+const PLAN_CARDIO_MAX_MINUTES = 120;
+const PLAN_CARDIO_MAX_PER_DAY = 3;
+
+/**
+ * Cardio in a plan that came back from the AI service or a backup, with
+ * anything odd dropped. A planned run is kept only outside or on a treadmill.
+ * Plain cardio stops at 120 minutes; an item with a sound planned run may be
+ * longer (a half marathon long run is about 130 minutes with its walks, race
+ * day about 160), up to the limit planned runs have.
+ */
 export function cleanPlanCardio(list: unknown): PlanCardio[] {
   if (!Array.isArray(list)) return [];
-  return list
-    .filter(
-      (c): c is PlanCardio =>
-        !!c && typeof c === 'object' && isCardioMachine(c.machine) && typeof c.minutes === 'number' && c.minutes > 0 && c.minutes <= 120,
-    )
-    .slice(0, 3)
-    .map((c) => ({
+  const out: PlanCardio[] = [];
+  for (const c of list) {
+    if (!c || typeof c !== 'object' || !isCardioMachine(c.machine)) continue;
+    if (typeof c.minutes !== 'number' || !(c.minutes > 0)) continue;
+    const run = isRunMachine(c.machine) ? cleanPlanRun(c.run) : null;
+    if (c.minutes > (run ? PLAN_RUN_MAX_MINUTES : PLAN_CARDIO_MAX_MINUTES)) continue;
+    const item: PlanCardio = {
       machine: c.machine,
       name: typeof c.name === 'string' && c.name.trim() ? c.name.trim().slice(0, 60) : machineSpec(c.machine).label,
       minutes: Math.round(c.minutes),
       inclinePct: typeof c.inclinePct === 'number' ? c.inclinePct : null,
       cue: typeof c.cue === 'string' ? c.cue.slice(0, 200) : '',
-    }));
+    };
+    if (run) item.run = run;
+    out.push(item);
+    if (out.length >= PLAN_CARDIO_MAX_PER_DAY) break;
+  }
+  return out;
 }
 
 /** "Treadmill · 12 min · 6% incline" for the plan screen. */

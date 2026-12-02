@@ -122,6 +122,11 @@ function read<T>(k: string, fallback: T): T {
   }
 }
 
+/** Cardio is checked the same way as in Firestore, so the demo store never keeps what an account would drop. */
+function cleanCardio(s: WorkoutSession): WorkoutSession {
+  return s.cardio ? { ...s, cardio: s.cardio.map(cleanEntry) } : s;
+}
+
 export class LocalStore implements Store {
   readonly userId = 'local';
   readonly social = false;
@@ -146,7 +151,7 @@ export class LocalStore implements Store {
   }
   async saveSession(session: WorkoutSession) {
     const all = await this.listSessions();
-    localStorage.setItem(LS.sessions, JSON.stringify([...all.filter((s) => s.id !== session.id), session]));
+    localStorage.setItem(LS.sessions, JSON.stringify([...all.filter((s) => s.id !== session.id), cleanCardio(session)]));
   }
   async updateSession(session: WorkoutSession) {
     await this.saveSession(session);
@@ -159,7 +164,7 @@ export class LocalStore implements Store {
     return this.listSessions();
   }
   async importSessions(sessions: WorkoutSession[]) {
-    const incoming = new Map(sessions.map((s) => [s.id, { ...s, userId: this.userId, loggedBy: this.userId }]));
+    const incoming = new Map(sessions.map((s) => [s.id, { ...cleanCardio(s), userId: this.userId, loggedBy: this.userId }]));
     const all = (await this.listSessions()).filter((s) => !incoming.has(s.id));
     localStorage.setItem(LS.sessions, JSON.stringify([...all, ...incoming.values()]));
   }

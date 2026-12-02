@@ -17,6 +17,7 @@ import {
   parseImport,
   sessionsToCsv,
   type WeightUnit,
+  withRestoredRunner,
 } from '@/lib/data-transfer';
 import { deleteAllHealthData } from '@/lib/sleep-store';
 import { useFocusData } from '@/lib/use-async';
@@ -149,6 +150,12 @@ export default function DataScreen() {
       if (preview.result.plan && !data!.plan) {
         await store.savePlan(preview.result.plan);
         planNote = ' Your plan from the backup is back too.';
+      }
+      if (preview.result.runner) {
+        // Only when there is no running program here already: the one on this account always wins.
+        const profile = await store.getProfile();
+        const answers = withRestoredRunner(profile?.answers, preview.result.runner);
+        if (profile && answers) await store.saveProfile(profile.displayName, answers);
       }
       setDone(`Added ${plural(preview.fresh.length, 'workout')} to your history.${planNote}`);
       setPicked(null);
