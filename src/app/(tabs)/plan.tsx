@@ -411,6 +411,12 @@ export default function PlanScreen() {
         accessibilityHint="Val uses these to pick your weights and how fast to add more."
         onPress={() => router.push('/about-you')}
       />
+      <Button
+        label={answers?.runner ? 'Running plan' : 'Train for a run'}
+        variant="outline"
+        accessibilityHint={answers?.runner ? 'Change or stop your running program.' : 'Add a running program around your lifting days.'}
+        onPress={() => router.push('/runner')}
+      />
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
       <Button
         label="Log cardio"
