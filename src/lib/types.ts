@@ -20,6 +20,67 @@ export type OnboardingAnswers = {
   limitations: Limitation[];
   /** Machines and gear the person scanned with the camera. Val plans around them. */
   scannedEquipment?: ScannedEquipment[];
+  /** Set when the person is following a running program. Older profiles don't have it. */
+  runner?: RunnerProfile | null;
+};
+
+// ---------- Running ----------
+
+/** What the runner is training for. `first_5k` is the run/walk program for people new to running. */
+export type RunGoal = 'first_5k' | '5k' | '10k' | 'half';
+/** The longest the person can run without stopping today. */
+export type RunAbility = 'none' | 'run_5min' | 'run_15min' | 'run_30min' | 'run_60min';
+export type RunKind = 'run_walk' | 'easy' | 'long' | 'tempo' | 'intervals' | 'race';
+export type RunStepKind = 'warmup' | 'run' | 'walk' | 'tempo' | 'hard' | 'recover' | 'cooldown';
+
+export type RunnerProfile = {
+  goal: RunGoal;
+  ability: RunAbility;
+  runsPerWeek: 3 | 4;
+  /** Days the person likes to run, 0 = Monday ... 6 = Sunday. */
+  runDays?: number[];
+  /** Day for the long run, 0 = Monday ... 6 = Sunday. */
+  longRunDay?: number;
+  /** Race day as YYYY-MM-DD, when there is one. */
+  raceDate?: string | null;
+  surface: 'outdoor' | 'treadmill';
+  /** Monday of the week the program started, as YYYY-MM-DD. */
+  startedOn: string;
+  /** Where the runner is in the program, counted in weeks from 0. */
+  step: number;
+  /** Monday of the week `step` applies to, as YYYY-MM-DD. */
+  stepWeek: string;
+  /** This week repeats the step about 10% lighter, with no tempo or interval run, after a week that felt hard. */
+  lighter?: boolean;
+};
+
+/** One stretch of a run, repeated `reps` times: "run 2 min, walk 2 min" x 6. */
+export type RunBlock = { reps: number; steps: { kind: RunStepKind; seconds: number }[] };
+
+/** One planned run. `week` of `of` is where it sits in the program. */
+export type PlanRun = {
+  kind: RunKind;
+  blocks: RunBlock[];
+  /** Miles, when the run is a set distance (race day). */
+  distanceMi?: number | null;
+  week: number;
+  of: number;
+};
+
+/** What a logged run adds to a cardio entry. */
+export type RunDetail = {
+  kind: RunKind | 'free';
+  source: 'manual' | 'timer' | 'gps';
+  effort?: Effort | null;
+  /** Up to 500 characters. */
+  notes?: string;
+  plannedMinutes?: number;
+  stepsDone?: number;
+  stepsTotal?: number;
+  /** Seconds spent moving, when the phone tracked it. */
+  movingSec?: number;
+  /** Time for each mile, up to 30. */
+  splits?: { mi: number; sec: number }[];
 };
 
 /** Movement pattern an exercise trains. Matches the slots the plan builder fills. */
@@ -77,6 +138,8 @@ export type PlanCardio = {
   inclinePct?: number | null;
   /** One plain tip on pace or effort. */
   cue: string;
+  /** The planned run, when this cardio is a run from the running program. */
+  run?: PlanRun | null;
 };
 
 export type PlanDay = {
@@ -124,6 +187,8 @@ export type CardioEntry = {
   floors?: number | null;
   strokeRate?: number | null;
   cadenceRpm?: number | null;
+  /** Set when this entry is a run. */
+  run?: RunDetail | null;
 };
 
 export type WorkoutSession = {

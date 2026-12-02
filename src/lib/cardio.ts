@@ -3,8 +3,8 @@
 import { mondayOf } from './plan';
 import type { CardioEntry, CardioMachine, PlanCardio, WorkoutSession } from './types';
 
-/** The optional numbers a cardio entry can carry (everything but machine and time). */
-export type CardioField = Exclude<keyof CardioEntry, 'machine' | 'durationSec'>;
+/** The optional numbers a cardio entry can carry (everything but machine, time and run details). */
+export type CardioField = Exclude<keyof CardioEntry, 'machine' | 'durationSec' | 'run'>;
 
 export type FieldSpec = {
   key: CardioField;
