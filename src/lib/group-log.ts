@@ -62,18 +62,24 @@ export function partnerCandidates(groups: Group[], me: string): (GroupPerson & {
   return [...mine, ...others];
 }
 
-/** Starting rows for one person on an exercise: Val's suggestion from their history, age and effort, else the plan's. */
+/**
+ * Starting rows for one person on an exercise: Val's suggestion from their history, age and effort, else the plan's.
+ * `now` is the moment the suggestion is for (how long since they last did the lift decides whether the weight goes up).
+ * Left out, it is the time on the phone.
+ */
 export function startingRows(
   history: WorkoutSession[],
   exercise: string,
   plan?: PlanExercise,
   profile: CoachProfile | null = null,
+  now?: Date,
 ): GroupRow[] {
   const s = suggestLoad(
     history,
     exercise,
     plan ?? null,
     profile,
+    now,
   );
   const sets = plan?.sets ?? DEFAULT_SETS;
   if (!plan && s.change === 'start') s.reps = DEFAULT_REPS;
@@ -151,7 +157,7 @@ export function newGroupDraft(opts: {
     entries: Object.fromEntries(
       exercises.map((name) => {
         const pe = plan.find((p) => p.name === name);
-        return [name, Object.fromEntries(opts.people.map((p) => [p.userId, startingRows(opts.histories[p.userId] ?? [], name, pe, opts.profiles?.[p.userId] ?? null)]))];
+        return [name, Object.fromEntries(opts.people.map((p) => [p.userId, startingRows(opts.histories[p.userId] ?? [], name, pe, opts.profiles?.[p.userId] ?? null, opts.now)]))];
       }),
     ),
     sessionIds: Object.fromEntries(opts.people.map((p) => [p.userId, opts.newId()])),

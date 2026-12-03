@@ -201,6 +201,21 @@ describe('choosing who does each exercise', () => {
     expect(isOn(d, 'Plank', 'ben')).toBe(true);
     expect(isUsableGroupDraft(d, 'me', Date.parse('2026-11-29T12:05:00Z'))).toBe(true);
   });
+  it('works out each person’s starting weight as of the moment it is given, not the clock on the machine', () => {
+    const start = (now: Date) =>
+      newGroupDraft({
+        loggedBy: 'me',
+        people: [{ userId: 'ben', name: 'Ben' }],
+        plan: [{ name: 'Bench press', sets: 2, reps: 8, startWeightLb: 45, cue: '' }],
+        histories: { ben: history },
+        newId: () => 'id',
+        now,
+      }).entries['Bench press'].ben[0].weightLb;
+    // Ben last benched 95 on 25 November. Four days on, the same weight again; once enough days have passed, the next step up.
+    expect(start(new Date('2026-11-29T12:00:00Z'))).toBe(95);
+    expect(start(new Date('2026-12-06T12:00:00Z'))).toBe(100);
+    expect(startingRows(history, 'Bench press', { name: 'Bench press', sets: 2, reps: 8, startWeightLb: 45, cue: '' }, null, new Date('2026-11-29T12:00:00Z'))[0].weightLb).toBe(95);
+  });
   it('a person switched off an exercise has none of its sets saved, and switching back keeps them', () => {
     const off = toggleOn(draft, 'Bench press', 'ben');
     expect(isOn(off, 'Bench press', 'ben')).toBe(false);
