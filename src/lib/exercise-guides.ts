@@ -38,9 +38,14 @@ type Entry = Omit<ExerciseGuide, 'general'> & {
   /**
    * Word groups that identify the move. A name matches a group when it has
    * every word in it; the group with the most words wins, so "leg curl" beats
-   * "curl".
+   * "curl". A word written "!word" rules the group out when the name has it:
+   * "ohp !dumbbell" matches "OHP" but not "Dumbbell OHP".
    */
   match: string[];
+  /** Names that match only when they are the whole name, e.g. "bicycle": "Bicycles" but not "Stationary bicycle". */
+  only?: string[];
+  /** Words that rule this guide out whichever group matched, e.g. "cable" for a floor move. */
+  not?: string[];
   /**
    * The least equipment the move needs, on the same scale as the onboarding
    * answer: nothing, home dumbbells, or a gym. Val is only offered the titles
@@ -555,7 +560,7 @@ const LIBRARY: Entry[] = [
     title: 'Push-up',
     needs: 'bodyweight',
     gear: 'Nothing',
-    match: ['pushup', 'push up', 'pressup'],
+    match: ['pushup', 'push up', 'pressup !leg'],
     steps: [
       'Start on hands and toes, hands a little wider than your shoulders.',
       'Make a straight line from head to heels; squeeze your glutes.',
@@ -917,7 +922,7 @@ const LIBRARY: Entry[] = [
     title: 'Seated dumbbell shoulder press',
     needs: 'dumbbells',
     gear: 'Two dumbbells and a bench with back support',
-    match: ['shoulder press', 'dumbbell shoulder press', 'seated shoulder press', 'seated dumbbell shoulder press', 'overhead press', 'dumbbell press'],
+    match: ['shoulder press', 'dumbbell shoulder press', 'seated shoulder press', 'seated dumbbell shoulder press', 'overhead press', 'dumbbell press', 'dumbbell ohp', 'kettlebell ohp'],
     steps: [
       'Set the bench upright and sit with your back against it.',
       'Lift the dumbbells to shoulder height, palms facing forward.',
@@ -932,7 +937,7 @@ const LIBRARY: Entry[] = [
     title: 'Barbell overhead press',
     needs: 'gym',
     gear: 'Barbell and rack',
-    match: ['military press', 'barbell overhead press', 'standing press', 'barbell press overhead', 'ohp'],
+    match: ['military press', 'barbell overhead press', 'standing press', 'barbell press overhead', 'ohp !dumbbell !kettlebell !machine', 'smith ohp'],
     steps: [
       'Set the bar at shoulder height in the rack.',
       'Grip just outside your shoulders and lift it onto the front of your shoulders.',
@@ -947,7 +952,7 @@ const LIBRARY: Entry[] = [
     title: 'Machine shoulder press',
     needs: 'gym',
     gear: 'Shoulder press machine',
-    match: ['machine shoulder press', 'shoulder press machine', 'seated machine shoulder press'],
+    match: ['machine shoulder press', 'shoulder press machine', 'seated machine shoulder press', 'machine ohp !smith'],
     steps: [
       'Set the seat so the handles are at about shoulder height.',
       'Sit with your back against the pad.',
@@ -1206,24 +1211,30 @@ const LIBRARY: Entry[] = [
     title: 'Sumo deadlift',
     needs: 'dumbbells',
     gear: 'One kettlebell or dumbbell, or a barbell',
-    match: ['sumo deadlift', 'kettlebell sumo deadlift', 'dumbbell sumo deadlift'],
+    match: ['sumo deadlift', 'kettlebell sumo deadlift', 'dumbbell sumo deadlift', 'barbell sumo deadlift'],
     steps: [
-      'Stand with your feet wider than your shoulders, toes turned out a little, the weight on the floor between your feet.',
-      'Push your hips back and bend your knees until you can grip the weight with straight arms.',
+      'Stand with your feet wider than your shoulders, toes turned out a little. A barbell sits over the middle of your feet; a kettlebell or dumbbell sits on the floor between them.',
+      'Push your hips back and bend your knees until you can grip the weight with straight arms, hands inside your knees.',
       'Back flat, chest up. Take a breath and brace your stomach.',
       'Push the floor away and stand tall, keeping the weight close to your body.',
       'Lower it the same way: hips back first, then bend your knees.',
     ],
     tips: ['Knees follow the line of your toes.', 'Arms stay straight; your legs do the lifting.'],
-    safety: ['Never round your lower back to reach the weight.', 'Start light; form first, weight later.'],
+    safety: [
+      'Never round your lower back to reach the weight.',
+      'If you can’t reach a low dumbbell or kettlebell with a flat back, raise it on a step or a weight plate.',
+      'Start light; form first, weight later.',
+    ],
   },
   {
     title: 'Good morning',
     needs: 'bodyweight',
     gear: 'Nothing (a light bar if your plan lists a weight)',
     match: ['good morning', 'bodyweight good morning', 'barbell good morning'],
+    not: ['smith', 'machine', 'cable'],
     steps: [
       'Stand with feet hip width apart, hands across your chest or lightly behind your head.',
+      'If your plan lists a weight, rest the bar across your upper back, not on your neck, and hold it with both hands. Start with no weight or a light bar.',
       'Unlock your knees with a slight bend, and keep them there.',
       'Brace your stomach and push your hips straight back, letting your chest tip forward.',
       'Stop when you feel a stretch in the backs of your legs, or when your back wants to round.',
@@ -1250,7 +1261,7 @@ const LIBRARY: Entry[] = [
   {
     title: 'Squat jump',
     needs: 'bodyweight',
-    gear: 'Nothing',
+    gear: 'Nothing (these steps are for the no-weight version)',
     match: ['squat jump', 'jump squat', 'jumping squat', 'dumbbell jump squat'],
     steps: [
       'Stand with feet shoulder width apart.',
@@ -1266,7 +1277,8 @@ const LIBRARY: Entry[] = [
     title: 'Donkey kick',
     needs: 'bodyweight',
     gear: 'A mat',
-    match: ['donkey kick', 'quadruped kickback', 'quadruped hip extension'],
+    match: ['donkey kick', 'donkey kickback', 'quadruped kickback', 'quadruped hip extension'],
+    not: ['cable', 'smith', 'machine'],
     steps: [
       'Get on all fours, hands under your shoulders and knees under your hips.',
       'Tighten your stomach so your back stays flat.',
@@ -1311,7 +1323,7 @@ const LIBRARY: Entry[] = [
     title: 'Lateral band walk',
     needs: 'gym',
     gear: 'A small loop band',
-    match: ['lateral band walk', 'band walk', 'monster walk', 'band side step', 'lateral walk', 'band lateral walk'],
+    match: ['lateral band walk', 'band walk', 'monster walk', 'band side step', 'lateral walk !treadmill !bear !plank', 'band lateral walk'],
     steps: [
       'Check the band for nicks or tears, then put it around your legs just above your knees.',
       'Stand with feet hip width apart, knees slightly bent, hips pushed back a little.',
@@ -1386,7 +1398,7 @@ const LIBRARY: Entry[] = [
     title: 'Triceps kickback',
     needs: 'dumbbells',
     gear: 'One light dumbbell and a bench or chair',
-    match: ['tricep kickback', 'triceps kickback', 'dumbbell kickback', 'dumbbell tricep kickback', 'dumbbell triceps kickback'],
+    match: ['tricep kickback', 'triceps kickback', 'dumbbell kickback !glute !donkey', 'dumbbell tricep kickback', 'dumbbell triceps kickback'],
     steps: [
       'Put one hand on a bench or chair and lean forward with a flat back.',
       'Hold the dumbbell in the other hand, upper arm tucked against your side, elbow bent.',
@@ -1401,7 +1413,7 @@ const LIBRARY: Entry[] = [
     title: 'Russian twist',
     needs: 'bodyweight',
     gear: 'A mat (a light weight optional)',
-    match: ['russian twist', 'seated twist'],
+    match: ['russian twist', 'seated twist !machine !cable !torso !spinal !stretch'],
     steps: [
       'Sit on the floor with your knees bent and heels on the floor.',
       'Lean back a little with a straight back until you feel your stomach working.',
@@ -1416,7 +1428,8 @@ const LIBRARY: Entry[] = [
     title: 'Bicycle crunch',
     needs: 'bodyweight',
     gear: 'A mat',
-    match: ['bicycle crunch', 'bicycle', 'bicycle kick'],
+    match: ['bicycle crunch', 'bicycle kick', 'air bicycle', 'lying bicycle'],
+    only: ['bicycle'],
     steps: [
       'Lie on your back with your fingertips lightly behind your ears.',
       'Lift your knees over your hips and curl your shoulders off the floor.',
@@ -1445,6 +1458,7 @@ const LIBRARY: Entry[] = [
     needs: 'bodyweight',
     gear: 'A mat',
     match: ['hollow hold', 'hollow body hold', 'hollow body', 'hollow'],
+    not: ['rock'],
     steps: [
       'Lie on your back with your knees pulled in over your hips.',
       'Press your lower back into the floor and lift your head and shoulders a little.',
@@ -1460,11 +1474,12 @@ const LIBRARY: Entry[] = [
     needs: 'gym',
     gear: 'Cable machine with one handle (or a band)',
     match: ['woodchop', 'wood chop', 'woodchopper', 'cable chop', 'cable woodchop', 'band woodchop'],
+    not: ['dumbbell', 'kettlebell', 'medicine', 'plate'],
     steps: [
       'Set the pulley at about shoulder height and pick a light weight.',
       'Stand sideways to the machine, feet shoulder width apart, and hold the handle with both hands.',
       'Step away until there’s tension on the cable. Brace your stomach.',
-      'With arms nearly straight, pull the handle across your body to the far side, turning your shoulders and letting your back foot pivot.',
+      'With arms nearly straight, pull the handle across your body to the far side, turning your shoulders and letting the foot nearer the machine pivot.',
       'Return slowly. Switch sides after your reps.',
     ],
     tips: ['Hips and shoulders turn together.', 'Control the way back.'],
@@ -1585,11 +1600,18 @@ export function normalizeWords(text: string): string[] {
   });
 }
 
-type Pattern = { entry: Entry; words: string[] };
+type Pattern = { entry: Entry; words: string[]; not: string[]; whole: boolean };
 
-const PATTERNS: Pattern[] = LIBRARY.flatMap((entry) =>
-  [entry.title, ...entry.match].map((m) => ({ entry, words: normalizeWords(m) })),
-);
+function toPattern(entry: Entry, group: string, whole: boolean): Pattern {
+  const parts = group.split(/\s+/);
+  const not = [...(entry.not ?? []), ...parts.filter((w) => w.startsWith('!')).map((w) => w.slice(1))];
+  return { entry, words: normalizeWords(parts.filter((w) => !w.startsWith('!')).join(' ')), not: not.flatMap(normalizeWords), whole };
+}
+
+const PATTERNS: Pattern[] = LIBRARY.flatMap((entry) => [
+  ...[entry.title, ...entry.match].map((m) => toPattern(entry, m, false)),
+  ...(entry.only ?? []).map((m) => toPattern(entry, m, true)),
+]);
 
 function bestEntry(name: string): Entry | null {
   const words = normalizeWords(name);
@@ -1598,8 +1620,11 @@ function bestEntry(name: string): Entry | null {
   let best: { entry: Entry; score: number } | null = null;
   for (const p of PATTERNS) {
     if (!p.words.length || !p.words.every((w) => set.has(w))) continue;
+    if (p.not.some((w) => set.has(w))) continue;
+    const exact = p.words.join(' ') === joined;
+    if (p.whole && !exact) continue;
     // Exact names win outright; otherwise more words is more specific.
-    const score = p.words.join(' ') === joined ? 1000 : p.words.length;
+    const score = exact ? 1000 : p.words.length;
     if (!best || score > best.score) best = { entry: p.entry, score };
   }
   return best?.entry ?? null;

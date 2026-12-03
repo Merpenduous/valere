@@ -23,7 +23,7 @@ const EXPECTED: Record<string, string[]> = {
   'Romanian deadlift': ['RDL', 'DB RDL', 'Dumbbell RDLs', 'Dumbbell Romanian deadlifts', 'Barbell Romanian deadlift', 'Stiff-leg deadlift', 'Stiff-legged deadlift'],
   Deadlift: ['Deadlifts', 'Conventional deadlift', 'Barbell deadlift', 'Dumbbell deadlift', 'Kettlebell deadlift'],
   'Trap bar deadlift': ['Trap-bar deadlift', 'Hex bar deadlift', 'Trap bar deadlifts'],
-  'Sumo deadlift': ['Sumo deadlifts', 'KB sumo deadlift', 'Kettlebell sumo deadlift'],
+  'Sumo deadlift': ['Sumo deadlifts', 'KB sumo deadlift', 'Kettlebell sumo deadlift', 'Barbell sumo deadlift', 'BB sumo deadlift'],
   'Good morning': ['Good mornings', 'Bodyweight good morning', 'Barbell good mornings'],
   'Glute bridge': ['Glute bridges', 'Hip bridge', 'Banded glute bridge', 'Barbell glute bridge', 'Glute bridge hold'],
   'Single-leg glute bridge': ['Single leg glute bridges', 'Single-leg bridge', 'One-leg glute bridge'],
@@ -38,11 +38,11 @@ const EXPECTED: Record<string, string[]> = {
   'Reverse lunge': ['Reverse lunges', 'Dumbbell reverse lunge', 'Lunges', 'Dumbbell lunges', 'Back lunge'],
   'Walking lunge': ['Walking lunges', 'DB walking lunge', 'Forward lunge'],
   'Lateral lunge': ['Lateral lunges', 'Side lunge', 'Dumbbell lateral lunge'],
-  'Squat jump': ['Squat jumps', 'Jump squat', 'Jump squats'],
+  'Squat jump': ['Squat jumps', 'Jump squat', 'Jump squats', 'Dumbbell jump squat'],
   'Leg extension': ['Leg extensions', 'Seated leg extension', 'Leg extension machine', 'Quad extension'],
   'Hip abduction': ['Hip abduction machine', 'Seated hip abduction', 'Abductor machine'],
   'Hip adduction': ['Hip adduction machine', 'Seated hip adduction', 'Adductor machine'],
-  'Donkey kick': ['Donkey kicks', 'Quadruped hip extension'],
+  'Donkey kick': ['Donkey kicks', 'Quadruped hip extension', 'Dumbbell donkey kickback'],
   Clamshell: ['Clamshells', 'Banded clamshell', 'Clam shells'],
   'Side-lying leg raise': ['Side-lying leg raises', 'Side leg raises', 'Side-lying hip abduction'],
   'Lateral band walk': ['Banded lateral walk', 'Lateral band walks', 'Monster walk', 'Band side steps', 'Banded side step'],
@@ -60,7 +60,7 @@ const EXPECTED: Record<string, string[]> = {
   Dip: ['Dips', 'Assisted dips', 'Assisted dip machine', 'Tricep dips', 'Bench dips'],
   'Triceps pushdown': ['Triceps pushdowns', 'Tricep pushdown', 'Tricep rope pushdown', 'Cable tricep push-down', 'Rope push-downs'],
   'Overhead triceps extension': ['Overhead tricep extension', 'DB overhead triceps extension', 'Triceps extensions', 'Skull crushers', 'Cable triceps extension'],
-  'Triceps kickback': ['Tricep kickbacks', 'Dumbbell triceps kickback', 'DB tricep kickback'],
+  'Triceps kickback': ['Tricep kickbacks', 'Dumbbell triceps kickback', 'DB tricep kickback', 'Dumbbell kickback', 'DB kickbacks'],
   'Seated cable row': ['Seated cable rows', 'Seated row', 'Seated rows', 'Cable row', 'Low cable row', 'Cable seated row'],
   'Lat pulldown': ['Lat pulldowns', 'Lat pull-down', 'Lat pull down', 'Lat pulldown machine', 'Wide-grip lat pulldown', 'Cable lat pulldown', 'Pulldowns'],
   'Straight-arm pulldown': ['Straight arm pulldown', 'Straight-arm lat pulldown', 'Cable straight-arm pulldowns'],
@@ -80,9 +80,9 @@ const EXPECTED: Record<string, string[]> = {
   'Biceps curl': ['Bicep curls', 'Biceps curls', 'DB curls', 'Dumbbell bicep curl', 'Barbell curl', 'BB curl', 'EZ-bar curl', 'Cable curls', 'Seated dumbbell curl'],
   'Hammer curl': ['Hammer curls', 'DB hammer curl', 'Dumbbell hammer curls'],
   Shrug: ['Shrugs', 'Dumbbell shrugs', 'DB shrug', 'Barbell shrug'],
-  'Seated dumbbell shoulder press': ['Shoulder press', 'DB shoulder press', 'Seated DB shoulder press', 'Dumbbell shoulder presses', 'Overhead press', 'Dumbbell overhead press', 'Seated dumbbell press'],
+  'Seated dumbbell shoulder press': ['Shoulder press', 'DB shoulder press', 'Seated DB shoulder press', 'Dumbbell shoulder presses', 'Overhead press', 'Dumbbell overhead press', 'Seated dumbbell press', 'Dumbbell OHP', 'Seated DB OHP'],
   'Barbell overhead press': ['Military press', 'Barbell OHP', 'OHP', 'Standing barbell overhead press', 'BB overhead press'],
-  'Machine shoulder press': ['Shoulder press machine', 'Seated machine shoulder press', 'Seated shoulder press machine', 'Machine shoulder presses'],
+  'Machine shoulder press': ['Shoulder press machine', 'Seated machine shoulder press', 'Seated shoulder press machine', 'Machine shoulder presses', 'Machine OHP'],
   'Arnold press': ['Arnold presses', 'DB Arnold press', 'Seated Arnold press'],
   'Lateral raise': ['Lateral raises', 'DB lateral raises', 'Side lateral raise', 'Lat raises', 'DB lat raise', 'Cable lateral raise', 'Seated lateral raise', 'Machine lateral raise'],
   'Front raise': ['Front raises', 'DB front raise', 'Plate front raise'],
@@ -94,10 +94,10 @@ const EXPECTED: Record<string, string[]> = {
   'Dead bug': ['Dead bugs', 'Deadbug', 'Dead-bug'],
   'Bird dog': ['Bird dogs', 'Bird-dog', 'Birddog'],
   Crunch: ['Crunches', 'Sit-ups', 'Situps', 'Ab crunch', 'Curl-up'],
-  'Bicycle crunch': ['Bicycle crunches', 'Bicycles'],
+  'Bicycle crunch': ['Bicycle crunches', 'Bicycles', 'Bicycle', 'Bicycle kicks', 'Air bicycle'],
   'Reverse crunch': ['Reverse crunches'],
   'Hollow hold': ['Hollow body hold', 'Hollow holds'],
-  'Russian twist': ['Russian twists', 'Weighted Russian twist'],
+  'Russian twist': ['Russian twists', 'Weighted Russian twist', 'Seated twist', 'Seated Russian twist'],
   'Pallof press': ['Pallof presses', 'Cable Pallof press', 'Band Pallof press', 'Banded anti-rotation press'],
   'Cable woodchop': ['Cable woodchops', 'Wood chop', 'Cable wood chops', 'Woodchopper', 'Band woodchop'],
   'Knee raise': ['Knee raises', 'Hanging knee raises', 'Hanging leg raise', 'Lying leg raises', 'Leg raises', 'Captain’s chair knee raise'],
@@ -140,6 +140,49 @@ describe('guide coverage for names a coach writes', () => {
       expect([name, guideTitleFor(name)]).toEqual([name, null]);
       expect(guideFor(name).general).toBe(true);
     }
+  });
+
+  it('keeps a guide away from a different move that shares its words', () => {
+    // Each of these once opened the guide named in the comment.
+    const general = [
+      // Bicycle crunch: a bike in a strength list is not a floor crunch.
+      'Stationary bicycle', 'Recumbent bicycle', 'Upright bicycle', 'Bicycle ride',
+      // Russian twist: machine, cable and stretch twists are not the floor move.
+      'Seated torso twist machine', 'Seated twist machine', 'Seated cable twist', 'Seated spinal twist',
+      // Triceps kickback
+      'Dumbbell glute kickback',
+      // Lateral band walk
+      'Treadmill lateral walk', 'Lateral bear walk',
+      // Cable woodchop: the steps set up a pulley.
+      'Dumbbell woodchop', 'Medicine ball woodchop',
+      // Hollow hold
+      'Hollow rock', 'Hollow body rock',
+      // Good morning and Donkey kick: the written steps are the free-standing and floor versions.
+      'Smith machine good morning', 'Cable good morning', 'Cable donkey kick', 'Smith machine donkey kick',
+      // Push-up
+      'Leg press ups',
+    ];
+    for (const name of general) {
+      expect([name, guideTitleFor(name)]).toEqual([name, null]);
+      expect(guideFor(name).general).toBe(true);
+    }
+    // A bike, machine or cable name gets the general steps for that equipment, not the floor ones.
+    expect(guideFor('Seated cable twist').gear).toBe(guideFor('Rotary torso machine').gear);
+    expect(guideFor('Cable good morning').gear).toBe(guideFor('Cable glute kickback').gear);
+    expect(guideFor('Dumbbell woodchop').gear).toBe(guideFor('Dumbbell Zercher thing').gear);
+    // Barbell-only words stay off the dumbbell and machine presses, and the other way round.
+    expect(guideTitleFor('Kettlebell OHP')).toBe('Seated dumbbell shoulder press');
+    expect(guideTitleFor('Smith machine OHP')).toBe('Barbell overhead press');
+  });
+
+  it('writes the weighted variants into the steps it sends them to', () => {
+    const sumo = guideFor('Barbell sumo deadlift');
+    expect(sumo.steps.join(' ')).toMatch(/barbell sits over the middle of your feet/);
+    expect(sumo.steps.join(' ')).toMatch(/hands inside your knees/);
+    expect(sumo.safety.join(' ')).toMatch(/raise it on a step or a weight plate/);
+    expect(guideFor('Barbell good morning').steps.join(' ')).toMatch(/across your upper back, not on your neck/);
+    expect(guideFor('Dumbbell jump squat').gear).toMatch(/no-weight version/);
+    expect(guideFor('Cable woodchop').steps.join(' ')).not.toMatch(/back foot/);
   });
 });
 
