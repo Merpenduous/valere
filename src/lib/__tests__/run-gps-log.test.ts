@@ -3,7 +3,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import { cleanEntry, fromForm } from '../cardio';
-import { cleanRunDraft, loadRunDraft, loadRunGpsChoice, type RunDraft, runDraftKey, saveRunDraft, saveRunGpsChoice } from '../run-draft';
+import { cleanRunDraft, loadRunDraft, loadRunGpsChoice, type RunDraft, runDraftKey, runGpsKey, saveRunDraft, saveRunGpsChoice } from '../run-draft';
 import { addFix, type Fix, type GpsState, initial, METERS_PER_MILE, toDraft } from '../run-gps';
 import { gpsRunEntry, gpsRunForm, splitText, timerRunForm } from '../run-log';
 import { planRunWeek } from '../run-program';
@@ -193,11 +193,27 @@ describe('the draft of a run being measured', () => {
   });
 
   it('remembers the choice to use GPS, off until chosen', () => {
-    expect(loadRunGpsChoice()).toBe(false);
-    saveRunGpsChoice(true);
-    expect(loadRunGpsChoice()).toBe(true);
-    saveRunGpsChoice(false);
-    expect(loadRunGpsChoice()).toBe(false);
+    expect(loadRunGpsChoice('me')).toBe(false);
+    saveRunGpsChoice('me', true);
+    expect(loadRunGpsChoice('me')).toBe(true);
+    saveRunGpsChoice('me', false);
+    expect(loadRunGpsChoice('me')).toBe(false);
+  });
+
+  it('keeps the choice per person: turning GPS on does not turn it on for whoever signs in next on the same phone', () => {
+    saveRunGpsChoice('me', true);
+    expect(loadRunGpsChoice('me')).toBe(true);
+    expect(loadRunGpsChoice('ben')).toBe(false);
+    saveRunGpsChoice('ben', true);
+    saveRunGpsChoice('me', false);
+    expect(loadRunGpsChoice('ben')).toBe(true);
+    expect(loadRunGpsChoice('me')).toBe(false);
+    // Nobody signed in: nothing is read or written.
+    saveRunGpsChoice('', true);
+    expect(loadRunGpsChoice('')).toBe(false);
+    // Kept under a "valere." key, so it goes with everything else when an account is deleted. Nothing device-wide is left.
+    expect(runGpsKey('me')).toBe('valere.runGps.me');
+    expect(localStorage.getItem('valere.runGps')).toBeNull();
   });
 });
 

@@ -1,4 +1,5 @@
 import type { ConfigContext, ExpoConfig } from 'expo/config';
+import { type ConfigPlugin, withInfoPlist } from 'expo/config-plugins';
 
 // Values that differ per developer account come from environment variables.
 // See SETUP.md for where each one comes from.
@@ -6,7 +7,19 @@ const bundleId = process.env.APP_BUNDLE_ID ?? 'com.bluegrassdigital.valere';
 const googleIosUrlScheme = process.env.GOOGLE_IOS_URL_SCHEME; // reversed iOS client ID
 const easProjectId = 'c91fa1dd-2f0d-4ead-90ed-1f35999c21ae';
 
-export default ({ config }: ConfigContext): ExpoConfig => ({
+// iOS background modes Valere must not declare. expo-task-manager (which the location updates during a run depend
+// on) adds "fetch" to every app that includes it, but nothing in Valere fetches in the background or registers a
+// background fetch task, and an app should not declare a mode it does not use. The only mode left is "location".
+const UNUSED_IOS_BACKGROUND_MODES = ['fetch'];
+
+const withoutUnusedBackgroundModes: ConfigPlugin = (cfg) =>
+  withInfoPlist(cfg, (c) => {
+    const modes = c.modResults.UIBackgroundModes;
+    if (Array.isArray(modes)) c.modResults.UIBackgroundModes = modes.filter((m) => !UNUSED_IOS_BACKGROUND_MODES.includes(m));
+    return c;
+  });
+
+const app = ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Valere',
   slug: 'valere',
@@ -113,3 +126,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     reactCompiler: true,
   },
 });
+
+// Check with `npx expo config --type introspect`: UIBackgroundModes must be exactly ["location"].
+export default (ctx: ConfigContext): ExpoConfig => withoutUnusedBackgroundModes(app(ctx));

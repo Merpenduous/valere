@@ -65,17 +65,51 @@ async function askForNotification(): Promise<void> {
   }
 }
 
+// Starting takes a while (the phone is asked about permission, then asked to
+// start), and the run screen can be left, or the run finished, at any point in
+// it. Every start and stop takes the next number here, and a start that finds
+// a later number once it gets an answer knows it was overtaken: stopping
+// always wins, and of two starts the later one does.
+let latest = 0;
+/** The start that location is on for, or is being switched on for. Null once stopped. */
+let owner: number | null = null;
+
 /**
  * Start measuring. Must be called while the app is on screen (Android will
  * not start the service otherwise). Fixes go to `onFixes` and nowhere else.
+ * With `ask`, a phone that has not been asked for location yet is asked
+ * first. If `stopTracking` (or another start) is called before this one has
+ * finished, this one comes to nothing: it answers 'cancelled', its `onFixes`
+ * is never called, and it leaves location off unless the later start has it.
  * These settings are engineering defaults, to be tuned on real phones.
  */
-export async function startTracking(onFixes: (fixes: Fix[]) => void): Promise<GpsAnswer> {
+export async function startTracking(onFixes: (fixes: Fix[]) => void, { ask = false }: { ask?: boolean } = {}): Promise<GpsAnswer> {
+  const mine = ++latest;
+  // From here on, whoever was listening before gets nothing more (see the listener below).
+  owner = mine;
+  const overtaken = () => mine !== latest;
+  /** Leave without measuring: location is switched off unless a later start now has it. */
+  const leave = async (res: GpsAnswer): Promise<GpsAnswer> => {
+    if (owner === mine) owner = null;
+    if (owner === null) {
+      setRunFixSink(null);
+      await stopRunLocation();
+    }
+    return res;
+  };
   const location = runLocationModule();
-  const state = await check();
-  if (!location || state !== 'ok') return state;
+  let state = await check();
+  if (overtaken()) return leave('cancelled');
+  if (state === 'ask' && ask) {
+    state = await request();
+    if (overtaken()) return leave('cancelled');
+  }
+  if (!location || state !== 'ok') return leave(state);
   try {
-    setRunFixSink(onFixes);
+    // Only the start that location is on for is listened to: a fix that turns up for one that was overtaken goes nowhere.
+    setRunFixSink((fixes) => {
+      if (owner === mine) onFixes(fixes);
+    });
     await location.startLocationUpdatesAsync(RUN_LOCATION_TASK, {
       accuracy: location.Accuracy.Highest,
       // Android: at most a fix every two seconds. Filtering is done in run-gps.ts, so no minimum distance.
@@ -97,16 +131,19 @@ export async function startTracking(onFixes: (fixes: Fix[]) => void): Promise<Gp
         killServiceOnDestroy: true,
       },
     });
+    // Stopped while the phone was starting: what has just come on goes straight off again.
+    if (overtaken()) return leave('cancelled');
     return 'ok';
   } catch {
     // Android reports several different causes with the same error, so no guessing which.
-    setRunFixSink(null);
-    return 'failed';
+    return leave(overtaken() ? 'cancelled' : 'failed');
   }
 }
 
-/** Stop measuring. Safe to call when nothing is running. */
+/** Stop measuring. Safe to call when nothing is running, and it beats any start still in progress. */
 export async function stopTracking(): Promise<void> {
+  latest++;
+  owner = null;
   setRunFixSink(null);
   await stopRunLocation();
 }
