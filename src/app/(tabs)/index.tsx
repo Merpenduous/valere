@@ -8,7 +8,7 @@ import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
 import { DAY_NAMES, mondayOf, todaysDay } from '@/lib/plan';
-import { dayParts, type DayParts, ensureRunWeek, hasRun, runRoute, runRowLabel, runWeekNote } from '@/lib/run-plan';
+import { dayParts, type DayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote } from '@/lib/run-plan';
 import { runDraftDayId } from '@/lib/run-draft';
 import { runLabel } from '@/lib/run-program';
 import type { PlanDay } from '@/lib/types';
@@ -148,22 +148,26 @@ function DayCard({ day, done: logged, parts, paused, runPaused, early }: DayCard
           </Text>
         </View>
       ))}
-      {(day.cardio ?? []).map((c, i) => (
-        <View key={`cardio-${i}`} style={styles.exRow}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
-            <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
-            {c.run && c.cue ? <Text style={[type.small, { fontStyle: 'italic' }]}>{c.cue}</Text> : null}
-            {c.run && runStarted ? (
-              <Text style={type.small}>You logged part of this run, and that counts for something. It is still here if you want another go.</Text>
-            ) : null}
-            <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+      {(day.cardio ?? []).map((c, i) => {
+        // Each run on the day has its own tick (a day has two only when two were done on it).
+        const tick = c.run ? (parts.runs[runIndex(day, i)] ?? 'open') : null;
+        return (
+          <View key={`cardio-${i}`} style={styles.exRow}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
+              <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
+              {c.run && c.cue ? <Text style={[type.small, { fontStyle: 'italic' }]}>{c.cue}</Text> : null}
+              {tick === 'started' ? (
+                <Text style={type.small}>You logged part of this run, and that counts for something. It is still here if you want another go.</Text>
+              ) : null}
+              <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+            </View>
+            <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
+              {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
+            </Text>
           </View>
-          <Text style={[type.small, { fontWeight: '700' }, c.run && parts.run ? { color: colors.green } : null]}>
-            {c.run ? (parts.run ? 'RUN · DONE' : runStarted ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
-          </Text>
-        </View>
-      ))}
+        );
+      })}
       {lifts || !withRun ? (
         <Button
           label={paused ? 'Resume workout' : liftsDone ? 'Do it again' : early ? 'Start it today' : 'Start workout'}

@@ -84,6 +84,12 @@ export type RunnerProfile = {
   longCapMin?: number;
   /** This week no easy run is longer than this many minutes. Set when the runs a week change, so no single run grows that week. */
   easyCapMin?: number;
+  /**
+   * The longest run really done in the three weeks before this one, in
+   * minutes of running, from the log. Written each time the program moves on
+   * (left off when nothing was logged). Race day is held to it.
+   */
+  recentLongMin?: number;
   /** Race day is behind the runner and the plan had not finished building, so it carries on building with no race at the end. */
   building?: boolean;
 };
@@ -109,6 +115,8 @@ export type RunDetail = {
   /** Up to 500 characters. */
   notes?: string;
   plannedMinutes?: number;
+  /** Minutes of running in the planned run: no walk breaks, and not the walk at each end. Saved with the run so a week's running can be added up later. */
+  plannedRunMinutes?: number;
   stepsDone?: number;
   stepsTotal?: number;
   /** Seconds spent moving, when the phone tracked it. */

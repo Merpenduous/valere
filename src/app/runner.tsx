@@ -94,7 +94,7 @@ function Form({ loaded }: { loaded: RunnerLoaded }) {
   const dayIssue = issues.find((i) => i.field === 'longRunDay');
   const restart = existing ? restartsProgram(existing, form) : false;
   // What would be saved, so the summary is of exactly that.
-  const preview = issues.length ? null : existing ? editRunnerProfile(existing, form, today, answers) : newRunnerProfile(form, today, answers);
+  const preview = issues.length ? null : existing ? editRunnerProfile(existing, form, today, answers, loaded.sessions) : newRunnerProfile(form, today, answers);
   const summary = preview ? runnerSummary(preview, answers, today) : [];
   const warnings = preview ? runnerWarnings(form, answers, loaded.plan, today, loaded.sessions) : [];
   // A half marathon whose race date leaves too few weeks: the 10K is offered with one tap.

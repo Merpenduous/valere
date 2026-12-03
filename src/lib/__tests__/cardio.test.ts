@@ -407,7 +407,8 @@ describe('cardio in plans', () => {
       machine: 'outdoor',
       time: '30',
       values: {},
-      run: { kind: 'easy', source: 'manual', plannedMinutes: 30 },
+      // The running in it (20 of the 30 minutes; the rest is the walk at each end) is saved too, for adding up a week's running.
+      run: { kind: 'easy', source: 'manual', plannedMinutes: 30, plannedRunMinutes: 20 },
     });
     expect(formFromPlan({ machine: 'bike', name: 'Ride', minutes: 30, cue: '', run: easyRun })).not.toHaveProperty('run');
     expect(formFromPlan({ machine: 'outdoor', name: 'Walk', minutes: 30, cue: '' })).not.toHaveProperty('run');

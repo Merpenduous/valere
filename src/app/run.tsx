@@ -13,7 +13,7 @@ import { type CardioForm, fromForm, lastCardioOn } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
 import { clearRunDraft, loadRunDraft, saveRunDraft } from '@/lib/run-draft';
 import { formPace, manualRunForm, manualRunStart, paceLabel, runMachine, runWhenChoices, saveRun, timerRunForm, withRunFeel } from '@/lib/run-log';
-import { runKindName, runRowLabel } from '@/lib/run-plan';
+import { runKindName, runRowLabel, runToStart } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import {
   clockText,
@@ -81,7 +81,8 @@ export default function RunScreen() {
   }
   if (!data) return <Loading />;
   const day = data.plan?.days.find((d) => d.id === params.day) ?? null;
-  const planned = day?.cardio?.find((c) => c.run) ?? null;
+  // A day has two runs only when one was already done on it; the one still to do is the one to start.
+  const planned = day ? runToStart(day, data.plan, data.history, new Date()) : null;
   // Cardio that is not a run is logged on the cardio screen.
   if (day && !planned && day.cardio?.length) return <Redirect href={{ pathname: '/cardio', params }} />;
   const base = params.session ? (data.history.find((s) => s.id === params.session) ?? null) : null;
@@ -517,7 +518,11 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
             </View>
           ) : null}
           <Text style={type.small}>
-            {daysAgo === 0 ? 'Logged for today.' : `Logged for ${whens[daysAgo]?.label === 'Yesterday' ? 'yesterday' : whens[daysAgo]?.label}, so it counts in the right week.`}
+            {earlier && daysAgo <= 1
+              ? `Pick the day it was. Until you do, it is logged for ${daysAgo === 0 ? 'today' : 'yesterday'}.`
+              : daysAgo === 0
+                ? 'Logged for today.'
+                : `Logged for ${whens[daysAgo]?.label === 'Yesterday' ? 'yesterday' : whens[daysAgo]?.label}, so it counts in the right week.`}
           </Text>
         </Card>
       ) : null}

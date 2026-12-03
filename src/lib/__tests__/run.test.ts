@@ -110,6 +110,8 @@ describe('lastWeekRuns', () => {
       easyWeeks: 0,
       // Typed in by hand, so the 30 minutes are taken as typed.
       longestRecentMin: 30,
+      // Three runs of 30 minutes: the most running done in a week lately.
+      mostRecentWeekMin: 90,
     });
     expect(last.efforts).toHaveLength(3);
     expect(advanceKind(last)).toBe('advance');
@@ -163,7 +165,7 @@ describe('lastWeekRuns', () => {
   });
 
   it('counts someone who has never logged a run from the week being looked back on', () => {
-    expect(lastWeekRuns([], plan, WEEK, now)).toEqual({ planned: 3, completed: 0, efforts: [], longRunHard: false, longRunMissed: true, weeksSinceLastRun: 1, easyWeeks: 0, longestRecentMin: null });
+    expect(lastWeekRuns([], plan, WEEK, now)).toEqual({ planned: 3, completed: 0, efforts: [], longRunHard: false, longRunMissed: true, weeksSinceLastRun: 1, easyWeeks: 0, longestRecentMin: null, mostRecentWeekMin: null });
     expect(lastWeekRuns([], plan, WEEK, new Date(2026, 11, 7, 9, 0)).weeksSinceLastRun).toBe(3);
     expect(advanceKind(lastWeekRuns([], plan, WEEK, now))).toBe('repeat');
   });
@@ -202,6 +204,6 @@ describe('lastWeekRuns', () => {
 
   it('does not fall over on a bad week start or a workout with a bad date', () => {
     const odd = { ...on(2026, 11, 16, [ran()]), startedAt: 'not a date' };
-    expect(lastWeekRuns([odd], plan, 'nope', now)).toEqual({ planned: 3, completed: 0, efforts: [], longRunHard: false, longRunMissed: false, weeksSinceLastRun: 0, easyWeeks: 0, longestRecentMin: null });
+    expect(lastWeekRuns([odd], plan, 'nope', now)).toEqual({ planned: 3, completed: 0, efforts: [], longRunHard: false, longRunMissed: false, weeksSinceLastRun: 0, easyWeeks: 0, longestRecentMin: null, mostRecentWeekMin: null });
   });
 });

@@ -107,6 +107,8 @@ describe('a guided run', () => {
           effort: 'right',
           notes: 'Legs felt good after the third one.',
           plannedMinutes: plannedMinutes(run),
+          // The running in it, walk breaks left out: what the week's running is added up from.
+          plannedRunMinutes: 8,
           stepsDone: 18,
           stepsTotal: 18,
           movingSec: 2040,

@@ -7,6 +7,8 @@ import { lastWeekRuns, matchWeekRuns, plannedRuns, runDone, type RunTick, weekRu
 import {
   advanceRunner,
   isHardRun,
+  type LastWeekRuns,
+  type LeftOffReason,
   type PlacedRun,
   type PlaceLimits,
   placeRuns,
@@ -15,6 +17,7 @@ import {
   planRunWeek,
   plannedMinutes,
   raceDayOf,
+  trainingMinutes,
 } from './run-program';
 import type { Store } from './store';
 import type { OnboardingAnswers, PlanCardio, PlanDay, PlanRun, Profile, RunKind, RunnerProfile, WeeklyPlan, WorkoutSession } from './types';
@@ -113,6 +116,8 @@ export type RunPlan = {
   plan: WeeklyPlan;
   /** Runs there was no open day for. Never dropped silently: the screen says so. */
   unplaced: PlanRun[];
+  /** Why they were left off: the week was already part-way through, or it had no open day for them. */
+  leftOff?: LeftOffReason | null;
   /** Rules the week could not keep. The runs are still on the plan. */
   compromises: PlacementCompromise[];
 };
@@ -132,8 +137,8 @@ export type WeekDone = {
 /**
  * Which of this week's runs are done, from the logged workouts, by the one
  * definition of done (`matchWeekRuns`). A done run is pinned to the weekday
- * it was done on. When two were done on the same day only the first keeps a
- * place on the plan; the other is done all the same and is not planned again.
+ * it was done on. When two were done on the same day, both stay on that day:
+ * a run that is done never comes off the week.
  */
 export function weekDone(runs: PlanRun[], sessions: WorkoutSession[], today: Date): WeekDone {
   const logged = weekRuns(sessions, mondayOf(today));
@@ -144,8 +149,7 @@ export function weekDone(runs: PlanRun[], sessions: WorkoutSession[], today: Dat
       rest.push(m.run);
       return;
     }
-    const dayOfWeek = (new Date(m.logged.at).getDay() + 6) % 7;
-    if (!fixed.some((f) => f.dayOfWeek === dayOfWeek)) fixed.push({ run: m.run, dayOfWeek, index });
+    fixed.push({ run: m.run, dayOfWeek: (new Date(m.logged.at).getDay() + 6) % 7, index });
   });
   const hardDays = logged.filter((r) => r.kind !== 'free' && isHardRun(r.kind) && runDone(r, null)).map((r) => (new Date(r.at).getDay() + 6) % 7);
   return { fixed, rest, hardDays: [...new Set(hardDays)], earliest: (today.getDay() + 6) % 7 };
@@ -183,7 +187,7 @@ export function withRuns(plan: WeeklyPlan, runWeek: PlanRun[], answers: Onboardi
   const toPlace = done ? done.rest : runWeek;
   // Race day only overrides a blackout in the week that has the race.
   const raceDay = toPlace.some((r) => r.kind === 'race') ? raceDayOf(runner) : null;
-  const { placed, unplaced, compromises } = placeRuns(strength, toPlace, blackoutsOf(answers), runner.longRunDay, {
+  const { placed, unplaced, leftOff, compromises } = placeRuns(strength, toPlace, blackoutsOf(answers), runner.longRunDay, {
     ...limits,
     raceDay,
     runDays: runner.runDays,
@@ -195,11 +199,12 @@ export function withRuns(plan: WeeklyPlan, runWeek: PlanRun[], answers: Onboardi
   for (const { run, dayOfWeek } of placed) {
     const item = runCardio(run, runner.surface);
     const at = days.findIndex((d) => d.dayOfWeek === dayOfWeek);
-    if (at >= 0) days[at] = { ...days[at], cardio: [...(days[at].cardio ?? []), item] };
-    else days.push({ id: `day-${dayOfWeek}`, dayOfWeek, title: item.name, exercises: [], cardio: [item] });
+    if (at < 0) days.push({ id: `day-${dayOfWeek}`, dayOfWeek, title: item.name, exercises: [], cardio: [item] });
+    // A second run on a day that is only runs (both were done that day): the day is no longer named after the first one.
+    else days[at] = { ...days[at], ...(days[at].exercises.length ? {} : { title: 'Two runs' }), cardio: [...(days[at].cardio ?? []), item] };
   }
   days.sort((a, b) => a.dayOfWeek - b.dayOfWeek);
-  return { plan: { ...plan, days }, unplaced, compromises };
+  return { plan: { ...plan, days }, unplaced, leftOff, compromises };
 }
 
 /**
@@ -312,6 +317,7 @@ const COMPROMISE_ORDER: PlacementCompromise[] = [
   'long_run_eased',
   'quality_made_easy',
   'long_run_day',
+  'long_run_day_gone',
   'long_run_before_race',
   'no_rest_day',
   'after_leg_day',
@@ -321,6 +327,7 @@ const COMPROMISE_ORDER: PlacementCompromise[] = [
 const COMPROMISE_TEXT: Record<PlacementCompromise, string> = {
   hard_runs_close: 'Two of your harder runs are on back-to-back days this week. There was no way to space them out.',
   long_run_day: 'Your long run is not on the day you picked this week. That day was not open.',
+  long_run_day_gone: 'Your long run is not on the day you picked this week. That day had already gone by when the week was set out.',
   long_run_before_race: 'Your long run is earlier than usual this week, so there are at least 4 days between it and race day.',
   long_run_eased: 'Your long run is a short easy run this week. No open day was far enough from race day for a long one.',
   quality_made_easy: 'Your tempo or interval run is an easy run this week. The only day for it was right next to another hard run.',
@@ -329,19 +336,50 @@ const COMPROMISE_TEXT: Record<PlacementCompromise, string> = {
   on_leg_day: 'One of your harder runs shares a day with leg work this week. There was no better day for it.',
 };
 
+/** A run as it is named in a sentence: "your long run", "one easy run", "2 easy runs". */
+const RUN_NOUNS: Record<RunKind, [one: string, many: string]> = {
+  run_walk: ['one run/walk session', 'run/walk sessions'],
+  easy: ['one easy run', 'easy runs'],
+  long: ['your long run', 'long runs'],
+  tempo: ['your tempo run', 'tempo runs'],
+  intervals: ['your interval run', 'interval runs'],
+  race: ['race day', 'race days'],
+};
+
+function listWords(words: string[]): string {
+  return words.length <= 2 ? words.join(' and ') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
+}
+
+/**
+ * The sentences for runs that were left off the week: which runs, why, and
+ * that it does not count against the runner. The app left them off, so
+ * nothing here says the runner missed anything.
+ */
+export function leftOffNote(unplaced: PlanRun[], why: LeftOffReason | null | undefined): string | null {
+  if (!unplaced.length) return null;
+  const kinds = (Object.keys(RUN_NOUNS) as RunKind[]).filter((k) => unplaced.some((r) => r.kind === k));
+  const names = kinds.map((k) => {
+    const n = unplaced.filter((r) => r.kind === k).length;
+    return n === 1 ? RUN_NOUNS[k][0] : `${n} ${RUN_NOUNS[k][1]}`;
+  });
+  const one = unplaced.length === 1;
+  const reason =
+    why === 'week_under_way'
+      ? `The week was already part-way through when its runs were set out, and Val does not squeeze runs into the days that are left.`
+      : `There was no open day for ${one ? 'it' : 'them'} this week.`;
+  return `Left off this week: ${listWords(names)}. ${reason} ${one ? 'It does' : 'They do'} not count as missed.`;
+}
+
 /**
  * What the week's runs had to give up, in plain words, or null when
- * everything fit. Runs with no open day come first, then every rule that
- * gave way, the most important first. Nothing is left out: a week with no
- * rest day always says so.
+ * everything fit. Runs that were left off come first (which ones and why),
+ * then every rule that gave way, the most important first. Nothing is left
+ * out: a week with no rest day always says so.
  */
-export function placementNote(result: Pick<RunPlan, 'unplaced' | 'compromises'>): string | null {
+export function placementNote(result: Pick<RunPlan, 'unplaced' | 'compromises' | 'leftOff'>): string | null {
   const parts: string[] = [];
-  const n = result.unplaced.length;
-  if (n > 0) {
-    const names = result.unplaced.map((r) => RUN_NAMES[r.kind].toLowerCase()).join(', ');
-    parts.push(`There was no open day left this week for ${n === 1 ? 'one run' : `${n} runs`} (${names}), so ${n === 1 ? 'it is' : 'they are'} left off rather than squeezed in.`);
-  }
+  const left = leftOffNote(result.unplaced, result.leftOff);
+  if (left) parts.push(left);
   for (const c of COMPROMISE_ORDER) if (result.compromises.includes(c)) parts.push(COMPROMISE_TEXT[c]);
   return parts.length ? parts.join(' ') : null;
 }
@@ -372,9 +410,12 @@ export function planPlacement(plan: WeeklyPlan, answers: OnboardingAnswers | nul
     plan.days.filter((d) => d.exercises.length > 0),
     placed,
     runner.longRunDay,
-    { latestLong: week.limits.latestLong, raceDay: placed.some((p) => p.run.kind === 'race') ? raceDayOf(runner) : null, prevHardDay: runner.prevHardDay },
+    { latestLong: week.limits.latestLong, raceDay: placed.some((p) => p.run.kind === 'race') ? raceDayOf(runner) : null, prevHardDay: runner.prevHardDay, earliest: (today.getDay() + 6) % 7 },
   );
-  return { plan, unplaced, compromises };
+  // Why a run is not on the plan: when the whole week, set out from Monday, has a day for every run, it was the days already gone.
+  const whole = unplaced.length ? withRuns(plan, week.runs, answers, week.limits) : null;
+  const leftOff: LeftOffReason | null = whole ? (whole.unplaced.length ? 'no_open_day' : 'week_under_way') : null;
+  return { plan, unplaced, leftOff, compromises };
 }
 
 /**
@@ -384,9 +425,37 @@ export function planPlacement(plan: WeeklyPlan, answers: OnboardingAnswers | nul
  * the days, or the week has moved on since they were placed), it is worked
  * out from the days they are really on, so the line never describes a week
  * the person does not have. A run that is on the plan and already done is
- * never reported as left off.
+ * never reported as left off. When the week is held shorter than the plan
+ * has it, a last sentence says so and why (`weekHoldNote`).
  */
 export function runWeekNote(plan: WeeklyPlan, answers: OnboardingAnswers | null | undefined, today: Date, sessions: WorkoutSession[]): string | null {
+  const parts = [weekPlacementNote(plan, answers, today, sessions), weekHoldNote(answers, today)].filter(Boolean);
+  return parts.length ? parts.join(' ') : null;
+}
+
+/**
+ * The line for a week that is held shorter than the plan has it, so the
+ * runner is not left wondering why the runs shrank: how much running the
+ * week has, how much the plan has, and why. Null when the week is as the
+ * plan has it, give or take a couple of minutes. Nothing in it is about
+ * what the runner did or did not do.
+ */
+export function weekHoldNote(answers: OnboardingAnswers | null | undefined, today: Date): string | null {
+  const runner = answers?.runner;
+  // An easy-run hold is only ever set when the whole week is being held.
+  if (!answers || !runner || runner.easyCapMin === undefined) return null;
+  const minutes = (p: RunnerProfile) => trainingMinutes(planRunWeek(p, answers, today).runs);
+  const { longCapMin: _long, easyCapMin: _easy, ...asPlanned } = runner;
+  const held = minutes(runner);
+  const planned = minutes(asPlanned);
+  if (planned - held < HOLD_NOTE_FROM_MIN) return null;
+  return `This week has about ${held} minutes of running where the plan has ${planned}. Val keeps each week close to what you have really been running lately, so nothing jumps. Run these and next week builds from here.`;
+}
+
+/** A week held by fewer minutes than this is not worth a line. */
+const HOLD_NOTE_FROM_MIN = 3;
+
+function weekPlacementNote(plan: WeeklyPlan, answers: OnboardingAnswers | null | undefined, today: Date, sessions: WorkoutSession[]): string | null {
   if (!answers?.runner) return null;
   const ruled = replaceRuns(plan, answers, today, sessions);
   if (JSON.stringify(placedRuns(plan)) === JSON.stringify(placedRuns(ruled.plan))) return placementNote(ruled);
@@ -408,18 +477,43 @@ export type DayParts = {
   run: boolean | null;
   /** Where the run stands: done, started (logged but stopped well short, and still open to do), or open. */
   runStatus: RunTick | null;
+  /** Where each run on the day stands, in the order they are on the day. A day normally has one. */
+  runs: RunTick[];
 };
 
-/** Where each run on the plan stands this week, by the id of its day. */
-export function runTicks(plan: Pick<WeeklyPlan, 'days'>, sessions: WorkoutSession[], now: Date): Map<string, RunTick> {
+/** Where every run on the plan stands this week, by the id of its day, in the order the runs are on that day. */
+export function runTicksByDay(plan: Pick<WeeklyPlan, 'days'>, sessions: WorkoutSession[], now: Date): Map<string, RunTick[]> {
   const byDay = new Map<string, RunTick[]>();
   for (const m of matchWeekRuns(plannedRuns(plan), weekRuns(sessions, mondayOf(now)))) {
     if (m.dayId != null) byDay.set(m.dayId, [...(byDay.get(m.dayId) ?? []), m.status]);
   }
+  return byDay;
+}
+
+/** Where each run on the plan stands this week, by the id of its day. */
+export function runTicks(plan: Pick<WeeklyPlan, 'days'>, sessions: WorkoutSession[], now: Date): Map<string, RunTick> {
   const out = new Map<string, RunTick>();
-  // A day normally has one run. With two, the day is done when both are.
-  for (const [id, list] of byDay) out.set(id, list.every((x) => x === 'done') ? 'done' : list.some((x) => x !== 'open') ? 'started' : 'open');
+  // A day normally has one run. With two (both done that day, or one done on race day), the day is done when both are,
+  // and started only when one of them was cut short: a done run next to one still to do is simply a day with a run to do.
+  for (const [id, list] of runTicksByDay(plan, sessions, now)) out.set(id, list.every((x) => x === 'done') ? 'done' : list.includes('started') ? 'started' : 'open');
   return out;
+}
+
+/** Which of a day's runs the cardio item at `cardioIndex` is: 0 for the first run on the day, 1 for the second. */
+export function runIndex(day: Pick<PlanDay, 'cardio'>, cardioIndex: number): number {
+  return (day.cardio ?? []).slice(0, cardioIndex).filter((c) => c.run).length;
+}
+
+/**
+ * The run "Start run" opens for a day: the first one on it that is not done
+ * yet, or the first one when they all are (to run it again). Null for a day
+ * with no run.
+ */
+export function runToStart(day: PlanDay, plan: Pick<WeeklyPlan, 'days'> | null | undefined, sessions: WorkoutSession[], now: Date): PlanCardio | null {
+  const runs = (day.cardio ?? []).filter((c) => c.run);
+  if (runs.length < 2 || !plan) return runs[0] ?? null;
+  const ticks = runTicksByDay(plan, sessions, now).get(day.id) ?? [];
+  return runs.find((_, i) => ticks[i] !== 'done') ?? runs[0];
 }
 
 /**
@@ -445,22 +539,30 @@ export function dayParts(day: PlanDay, sessions: WorkoutSession[], now: Date, pl
     lifts: day.exercises.length ? mine.some((s) => s.sets.length > 0) : null,
     run: runStatus === null ? null : runStatus === 'done',
     runStatus,
+    runs: runStatus === null ? [] : (runTicksByDay(plan, sessions, now).get(day.id) ?? []),
   };
 }
 
-/** Lifting sessions and runs on the plan, and how many of them are done this week. `started` counts runs logged but stopped well short. */
+/**
+ * Lifting sessions and runs on the plan, and how many of them are done this
+ * week. Each run counts for itself, so two runs done on one day are two.
+ * `started` counts runs logged but stopped well short.
+ */
 export function weekParts(plan: Pick<WeeklyPlan, 'days'>, sessions: WorkoutSession[], now: Date): { done: number; total: number; started: number } {
   let done = 0;
   let total = 0;
   let started = 0;
+  for (const m of matchWeekRuns(plannedRuns(plan), weekRuns(sessions, mondayOf(now)))) {
+    total++;
+    if (m.status === 'done') done++;
+    if (m.status === 'started') started++;
+  }
   for (const day of plan.days) {
     const parts = dayParts(day, sessions, now, plan);
-    for (const part of [parts.lifts, parts.run]) {
-      if (part === null) continue;
+    if (parts.lifts !== null) {
       total++;
-      if (part) done++;
+      if (parts.lifts) done++;
     }
-    if (parts.runStatus === 'started') started++;
     // A day of plain cardio counts once, done when anything was logged for it.
     if (parts.lifts === null && parts.run === null) {
       total++;
@@ -539,6 +641,16 @@ export function ensureRunWeek(store: WeekStore, today: Date = new Date(), loaded
   return work;
 }
 
+/**
+ * How the week the runner is leaving went, read from the log and the plan it
+ * was run from. Only the runs that were on the plan count as planned: a run
+ * the app left off the week was never offered, so it is never held against
+ * the runner.
+ */
+export function lastWeekFor(runner: RunnerProfile, plan: WeeklyPlan | null, sessions: WorkoutSession[], today: Date): LastWeekRuns {
+  return lastWeekRuns(sessions, plan, runner.stepWeek, today, runner.runsPerWeek, runner.startedOn);
+}
+
 async function rollWeek(store: WeekStore, today: Date, loaded?: Loaded): Promise<RunWeekResult> {
   const profile = loaded ? loaded.profile : await store.getProfile();
   const answers = profile?.answers ?? null;
@@ -554,12 +666,7 @@ async function rollWeek(store: WeekStore, today: Date, loaded?: Loaded): Promise
 
   let nextAnswers = answers;
   const sessions = loaded ? loaded.sessions : await store.listSessions();
-  // What the program had for the week being left, so a run that never got a day on the plan still counts as missed.
-  const was = new Date(`${runner.stepWeek}T12:00:00`);
-  const program = stepStale && !Number.isNaN(was.getTime()) ? planRunWeek(runner, answers, was).runs : undefined;
-  const moved = stepStale
-    ? advanceRunner(runner, lastWeekRuns(sessions, plan, runner.stepWeek, today, runner.runsPerWeek, runner.startedOn, program), today, answers)
-    : runner;
+  const moved = stepStale ? advanceRunner(runner, lastWeekFor(runner, plan, sessions, today), today, answers) : runner;
   // Remember last week's last hard run, so this week (now, and whenever the
   // runs are placed again) keeps a hard run off the day after it.
   const next = planStale ? withPrevHardDay(moved, lastHardDay(plan, sessions, weekBefore(week))) : moved;

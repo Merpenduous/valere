@@ -35,6 +35,7 @@ import {
   longMinutes,
   placeRuns,
   planRunWeek,
+  type ProgramOptions,
   programWeeks,
   type RunModifiers,
   RUN_WALK_STAGES,
@@ -128,7 +129,7 @@ function runner(over: Partial<RunnerProfile> = {}): RunnerProfile {
 }
 
 /** Live a program week by week doing every run, and hand back each week's profile and runs. */
-function live(first: RunnerProfile, weeks: number, mods: RunModifiers = adult): { p: RunnerProfile; runs: PlanRun[]; phase: string; date: Date }[] {
+function live(first: RunnerProfile, weeks: number, mods: RunModifiers = adult, opts: ProgramOptions = {}): { p: RunnerProfile; runs: PlanRun[]; phase: string; date: Date }[] {
   const out: { p: RunnerProfile; runs: PlanRun[]; phase: string; date: Date }[] = [];
   let p = first;
   const from = first.stepWeek;
@@ -138,9 +139,9 @@ function live(first: RunnerProfile, weeks: number, mods: RunModifiers = adult): 
       const was = out[w - 1].runs;
       // The longest run of the last three weeks, as the log would give it.
       const recent = Math.max(...out.slice(-3).flatMap((x) => x.runs.map(runningMinutes)));
-      p = advanceRunner(p, good(was.length, { longestRecentMin: recent }), date, mods);
+      p = advanceRunner(p, good(was.length, { longestRecentMin: recent }), date, mods, opts);
     }
-    const wk = planRunWeek(p, mods, date);
+    const wk = planRunWeek(p, mods, date, opts);
     out.push({ p, runs: wk.runs, phase: wk.phase, date });
   }
   return out;
@@ -283,7 +284,7 @@ describe('finding 1: placing the runs again part-way through the week keeps the 
     const sunday = replaceRuns(now.plan, now.profile.answers, at(6), []);
     expect(runDays(sunday.plan).map((d) => d.dayOfWeek)).toEqual([6]);
     expect(sunday.unplaced).toHaveLength(2);
-    expect(placementNote(sunday)).toMatch(/no open day left this week for 2 runs .*left off rather than squeezed in/);
+    expect(placementNote(sunday)).toMatch(/^Left off this week: one easy run and your tempo run\. The week was already part-way through/);
     // On a Monday the whole week is open, exactly as before.
     expect(replaceRuns(now.plan, now.profile.answers, at(0), []).unplaced).toEqual([]);
   });
@@ -350,7 +351,7 @@ describe('finding 1: placing the runs again part-way through the week keeps the 
     expect(weekParts(now.plan, now.sessions, at(2)).done).toBe(1);
   });
 
-  it('opening the app late in the week puts the runs on the days that are left, and counts the ones left off as missed', async () => {
+  it('opening the app late in the week puts the runs on the days that are left, and the ones left off are not held against the runner', async () => {
     await seedWeek7();
     // Not opened again until the Friday of the next week.
     const friday = at(4, 9, MON, 1);
@@ -360,13 +361,13 @@ describe('finding 1: placing the runs again part-way through the week keeps the 
     expect(runDays(plan).every((d) => d.dayOfWeek >= 4)).toBe(true);
     expect(runsOf(plan).length).toBeLessThan(3);
     const now = await load();
-    expect(runWeekNote(plan, now.profile.answers, friday, now.sessions)).toMatch(/no open day left this week/);
-    // Do the runs that were placed. One of three was never on the plan: it still counts as planned, and missed.
+    expect(runWeekNote(plan, now.profile.answers, friday, now.sessions)).toMatch(/^Left off this week: .*It does not count as missed\./);
+    // Do the runs that were placed. One of three was never on the plan: the app left it off, so it was never offered and is not a missed run.
     const sessions = runDays(plan).map((d) => ranOn(at(d.dayOfWeek, 18, MON, 1), d.cardio![0].run!.kind, d.cardio![0].minutes, { planDayId: d.id }));
-    const program = planRunWeek(now.profile.answers!.runner!, lifter, friday).runs;
-    const last = lastWeekRuns(sessions, plan, mondayOf(friday), at(0, 9, MON, 2), 3, START, program);
-    expect(last.planned).toBe(3);
+    const last = lastWeekRuns(sessions, plan, mondayOf(friday), at(0, 9, MON, 2), 3, START);
+    expect(last.planned).toBe(runsOf(plan).length);
     expect(last.completed).toBe(runsOf(plan).length);
+    expect(advanceKind(last)).toBe('advance');
   });
 });
 
@@ -572,7 +573,7 @@ describe('finding 4: time off is measured from the last week actually run', () =
 describe('finding 5: changing how many runs a week never jumps the week', () => {
   const formOf = (p: RunnerProfile, runsPerWeek: 3 | 4): RunnerForm => ({ ...formFromRunner(p, lifter), runsPerWeek });
 
-  it('3 to 4 runs: no longer a long run than this week had, and no more running in all than a normal week may grow by', () => {
+  it('3 to 4 runs: no longer a long run than this week had, and no more running in all than it had', () => {
     for (const goal of ['5k', '10k', 'half'] as const) {
       for (const ability of ['run_30min', 'run_60min'] as const) {
         for (const wk of live(runner({ goal, ability }), 12).slice(2)) {
@@ -581,7 +582,7 @@ describe('finding 5: changing how many runs a week never jumps the week', () => 
           const now = planRunWeek(next, adult, wk.date).runs;
           const name = `${goal}/${ability} step ${wk.p.step}`;
           expect([name, now.length]).toEqual([name, was.some((r) => r.kind === 'race') ? was.length : 4]);
-          expect([name, trainingMinutes(now) <= Math.floor(trainingMinutes(was) * 1.1)]).toEqual([name, true]);
+          expect([name, trainingMinutes(now) <= trainingMinutes(was)]).toEqual([name, true]);
           expect([name, long(now) <= long(was)]).toEqual([name, true]);
           expect(next.step).toBeLessThanOrEqual(wk.p.step);
           // It was 11 to 18% more running at once, with the long run up by as much as 12 minutes.
@@ -598,20 +599,20 @@ describe('finding 5: changing how many runs a week never jumps the week', () => 
     const next = editRunnerProfile(wk.p, formOf(wk.p, 4), wk.date, adult);
     const now = planRunWeek(next, adult, wk.date).runs;
     expect(long(now)).toBeLessThanOrEqual(36);
-    // 88 minutes with 3 runs. It was 99 with 4 at the same step; one step back it is 90.
+    // 88 minutes with 3 runs. It was 99 with 4 at the same step; one step back it is 90, and the easy runs are trimmed so the week stays at 88 or under.
     expect(weekRunningMinutes(wk.runs)).toBe(88);
     expect(next.step).toBe(0);
-    expect(weekRunningMinutes(now)).toBe(90);
+    expect(weekRunningMinutes(now)).toBe(87);
   });
 
-  it('in the first week of a plan the 4-run week is done lighter, within the normal weekly allowance', () => {
+  it('in the first week of a plan the 4-run week is done lighter, with no more running than the 3-run week had', () => {
     const p = runner();
     const was = planRunWeek(p, adult, at(0, 12, START)).runs;
     const next = editRunnerProfile(p, formOf(p, 4), at(0, 12, START), adult);
     expect(next).toMatchObject({ step: 0, lighter: true, runsPerWeek: 4 });
     const now = planRunWeek(next, adult, at(0, 12, START)).runs;
-    expect(now.map(runningMinutes)).toEqual([18, 18, 27, 18]);
-    expect(weekRunningMinutes(now)).toBeLessThanOrEqual(Math.floor(weekRunningMinutes(was) * 1.1));
+    expect(now.map(runningMinutes)).toEqual([17, 17, 27, 17]);
+    expect(weekRunningMinutes(now)).toBeLessThanOrEqual(weekRunningMinutes(was));
     expect(long(now)).toBeLessThanOrEqual(long(was));
   });
 
@@ -651,6 +652,7 @@ describe('finding 5: changing how many runs a week never jumps the week', () => 
 describe('finding 9: the half marathon plan builds far enough', () => {
   it('is 24 weeks from a 30-minute base and 18 from an hour, and the long run reaches 100 minutes', () => {
     expect(HALF_PLAN).toEqual({ weeks: 24, weeksStrong: 18, raceMaxOfLongest: 1.5 });
+    expect(Object.isFrozen(HALF_PLAN)).toBe(true);
     for (const [ability, n, weeks] of [['run_30min', 3, 24], ['run_30min', 4, 24], ['run_60min', 3, 18], ['run_60min', 4, 18]] as const) {
       const p = runner({ goal: 'half', ability, runsPerWeek: n });
       expect(programWeeks(p, adult, at(0, 12, START))).toBe(weeks);
@@ -745,52 +747,43 @@ describe('finding 6: a program with no race date never ends in a race it has not
   });
 
   describe('with a plan too short to get there (the old 12-week half)', () => {
-    const was = { ...HALF_PLAN };
-    beforeEach(() => {
-      HALF_PLAN.weeks = 12;
-    });
-    const restore = () => Object.assign(HALF_PLAN, was);
+    // The app's own half-marathon plan cannot be changed, so the test lays the program out with its own.
+    const short: ProgramOptions = { half: { ...HALF_PLAN, weeks: 12 } };
 
     it('has no race-labelled run: it ends with its last long run, then keeps running steady', () => {
-      try {
-        const lived = live(runner({ goal: 'half' }), 14);
-        // Ten building weeks, no taper, no race.
-        expect(lived.flatMap((w) => w.runs).some((r) => r.kind === 'race')).toBe(false);
-        expect(lived.slice(0, 10).map((w) => w.phase)).toEqual(['base', 'base', 'base', 'base', 'base', 'base', 'base', 'base', 'base', 'peak']);
-        expect(lived.slice(10).every((w) => w.phase === 'maintain')).toBe(true);
-        const longs = lived.slice(0, 10).map((w) => long(w.runs));
-        expect(Math.max(...longs)).toBe(63);
-        expect(longs[9]).toBe(63);
-        const first = planRunWeek(lived[0].p, adult, lived[0].date);
-        expect(first).toMatchObject({ baseOnly: true, raceUnready: false, week: 1, of: 10, weeksToRace: null });
-        // The step never runs on into taper or race weeks.
-        expect(Math.max(...lived.map((w) => w.p.step))).toBe(9);
-        expect(lived[10].p).toMatchObject({ step: 9, peakStep: 9 });
-        expect(lived[10].p.afterRace).toBeUndefined();
-      } finally {
-        restore();
-      }
+      const lived = live(runner({ goal: 'half' }), 14, adult, short);
+      // Ten building weeks, no taper, no race.
+      expect(lived.flatMap((w) => w.runs).some((r) => r.kind === 'race')).toBe(false);
+      expect(lived.slice(0, 10).map((w) => w.phase)).toEqual(['base', 'base', 'base', 'base', 'base', 'base', 'base', 'base', 'base', 'peak']);
+      expect(lived.slice(10).every((w) => w.phase === 'maintain')).toBe(true);
+      const longs = lived.slice(0, 10).map((w) => long(w.runs));
+      expect(Math.max(...longs)).toBe(63);
+      expect(longs[9]).toBe(63);
+      const first = planRunWeek(lived[0].p, adult, lived[0].date, short);
+      expect(first).toMatchObject({ baseOnly: true, raceUnready: false, week: 1, of: 10, weeksToRace: null });
+      // The step never runs on into taper or race weeks.
+      expect(Math.max(...lived.map((w) => w.p.step))).toBe(9);
+      expect(lived[10].p).toMatchObject({ step: 9, peakStep: 9 });
+      expect(lived[10].p.afterRace).toBeUndefined();
     });
 
     it('says so in plain words, and how to carry on', () => {
-      try {
-        const p = newRunnerProfile({ goal: 'half', ability: 'run_30min', runsPerWeek: 3, longRunDay: 5, raceDate: '', surface: 'outdoor' }, at(0, 12, START), adult);
-        const lines = runnerSummary(p, adult, at(0, 12, START));
-        expect(lines[0]).toBe('10 weeks of mostly easy running towards the Half marathon, with a lighter week every fourth week.');
-        expect(lines[2]).toBe(
-          'No race date, so the plan moves at its own pace. It builds your long run up to about 63 minutes. ' +
-            'That is a solid base, but not yet far enough to be ready for a half marathon, so the plan ends there and has no race day in it. ' +
-            'When you get there, add a race date and Val plans the way to it, or update how far you can run to keep building.',
-        );
-        expect(runnerWeekLabel(p, adult, at(0, 12, START))).toBe('Week 1 of 10');
-      } finally {
-        restore();
-      }
+      const p = newRunnerProfile({ goal: 'half', ability: 'run_30min', runsPerWeek: 3, longRunDay: 5, raceDate: '', surface: 'outdoor' }, at(0, 12, START), adult);
+      const lines = runnerSummary(p, adult, at(0, 12, START), short);
+      expect(lines[0]).toBe('10 weeks of mostly easy running towards the Half marathon, with a lighter week every fourth week.');
+      expect(lines[2]).toBe(
+        'No race date, so the plan moves at its own pace. It builds your long run up to about 63 minutes. ' +
+          'That is a solid base, but not yet far enough to be ready for a half marathon, so the plan ends there and has no race day in it. ' +
+          'When you get there, add a race date and Val plans the way to it, or update how far you can run to keep building.',
+      );
+      expect(runnerWeekLabel(p, adult, at(0, 12, START), short)).toBe('Week 1 of 10');
     });
   });
 
-  it('the constants are back as they were', () => {
+  it('the plan the app uses cannot be changed, and was not', () => {
+    expect(() => Object.assign(HALF_PLAN, { weeks: 12 })).toThrow();
     expect(HALF_PLAN.weeks).toBe(24);
+    expect(programWeeks(runner({ goal: 'half' }), adult, at(0, 12, START))).toBe(24);
   });
 });
 
@@ -975,7 +968,7 @@ describe('finding 10: smaller fixes', () => {
         'One of your harder runs shares a day with leg work this week. There was no better day for it.',
     );
     expect(placementNote({ unplaced: [run('easy')], compromises: ['no_rest_day'] })).toBe(
-      'There was no open day left this week for one run (easy run), so it is left off rather than squeezed in. This week has no day without a run or a lift.',
+      'Left off this week: one easy run. There was no open day for it this week. It does not count as missed. This week has no day without a run or a lift.',
     );
     expect(placementNote({ unplaced: [], compromises: [] })).toBeNull();
   });
@@ -1052,11 +1045,11 @@ describe('finding 10: smaller fixes', () => {
     it('starts the program again from its first step, keeping the goal settings, when the position cannot be right', () => {
       const settings: Pick<RunnerProfile, 'goal' | 'ability' | 'runsPerWeek' | 'surface' | 'longRunDay' | 'runDays'> = { goal: 'half', ability: 'run_30min', runsPerWeek: 3, surface: 'outdoor', longRunDay: 5, runDays: [1, 3, 5] };
       const planted: Partial<RunnerProfile>[] = [
-        // Further on than the program is long.
+        // Further on than the program can have got in ten weeks.
         { step: 200 },
-        // "The program is over" with no race behind it and nowhere near the end.
-        { step: 3, peakStep: 3 },
+        // "The program is over" further on than it can have got, or below the week the runner is on.
         { step: 9, peakStep: 60 },
+        { step: 9, peakStep: 3 },
         // A last week run that the program had not reached.
         { step: 2, ran: { week: START, step: 20, minutes: 400, long: 120 } },
       ];
@@ -1065,11 +1058,13 @@ describe('finding 10: smaller fixes', () => {
         expect(out).toEqual({ ...settings, raceDate: iso(at(5, 12, START, 30)), startedOn: mondayOf(now), stepWeek: mondayOf(now), step: 0, slow: false, quality: 'all' });
       }
       // The end of the program really reached, or a race really run, is kept.
-      expect(restoredRunnerProfile({ ...honest, step: 21, peakStep: 21 }, adult, now)).toMatchObject({ step: 21, peakStep: 21 });
+      const later = at(0, 12, START, 30);
+      expect(restoredRunnerProfile({ ...honest, step: 21, peakStep: 21, stepWeek: iso(later) }, adult, later)).toMatchObject({ step: 21, peakStep: 21 });
       const racePast = { ...honest, raceDate: iso(at(5, 12, START, 5)), step: 4, peakStep: 4 };
       expect(restoredRunnerProfile(racePast, adult, now)).toMatchObject({ step: 4, peakStep: 4 });
       // A race date already gone is not carried into a program that starts again.
       expect(restoredRunnerProfile({ ...racePast, step: 200 }, adult, now).raceDate).toBeUndefined();
+      // (More of this, and what the app itself can leave behind, is in run-review3.test.ts.)
     });
 
     it('is what a backup goes through on its way in', () => {
@@ -1249,7 +1244,7 @@ describe('finding 11: one definition of done', () => {
   it('a run logged but well short is "started": not done, not missing, and still there to do', () => {
     const longDay = days.find((d) => runOf(d).kind === 'long')!;
     const sessions = [ranOn(at(longDay.dayOfWeek, 18), 'long', 12, { planDayId: longDay.id })];
-    expect(dayParts(longDay, sessions, at(1), plan)).toEqual({ lifts: null, run: false, runStatus: 'started' });
+    expect(dayParts(longDay, sessions, at(1), plan)).toEqual({ lifts: null, run: false, runStatus: 'started', runs: ['started'] });
     expect(weekParts(plan, sessions, at(1))).toEqual({ done: 0, total: 5, started: 1 });
     const status = runWeekStatus(plan, sessions, at(1));
     expect(status).toEqual({ done: 0, planned: 3, started: 1 });
@@ -1294,127 +1289,4 @@ describe('finding 11: one definition of done', () => {
   });
 });
 
-// ---------- Regression: the invariants of the reviewer's end-to-end sweep, sampled ----------
-
-describe('a sample of whole programs lived through the real store keeps the invariants', () => {
-  /** A small seeded generator, so the sample is the same every run. */
-  function rng(seed: number) {
-    let a = seed >>> 0;
-    return () => {
-      a = (a + 0x6d2b79f5) | 0;
-      let t = Math.imul(a ^ (a >>> 15), 1 | a);
-      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-    };
-  }
-
-  it('through blackouts, late opens, cut-short runs and changes of plan', async () => {
-    const bad: string[] = [];
-    const combos: [RunGoal, RunAbility, 3 | 4, number | null][] = [
-      ['first_5k', 'none', 3, null],
-      ['5k', 'run_15min', 4, 9],
-      ['10k', 'run_30min', 3, null],
-      ['10k', 'run_30min', 4, 13],
-      ['half', 'run_30min', 3, null],
-      ['half', 'run_60min', 4, 20],
-    ];
-    let seed = 7;
-    for (const [goal, ability, runsPerWeek, raceWeeks] of combos) {
-      kept.clear();
-      store = new LocalStore();
-      const R = rng(seed++);
-      const pick = <T,>(list: T[]): T => list[Math.floor(R() * list.length)];
-      const name = `${goal}/${ability}/${runsPerWeek}/${raceWeeks ?? 'no race'}`;
-      const V = (what: string, w: number) => bad.push(`${name} week ${w + 1}: ${what}`);
-      const answers: OnboardingAnswers = { ...lifter, trainingDays: [1, 3] };
-      await store.saveProfile('Ada', answers);
-      await store.savePlan(buildRulePlan(answers, at(0, 7, START)));
-      const raceDate = raceWeeks === null ? '' : iso(at(5, 12, START, raceWeeks - 1));
-      await saveRunner(store, await load(), { goal, ability, runsPerWeek, longRunDay: 5, raceDate, surface: 'outdoor' }, at(0, 7, START), never);
-
-      let prevHard: number | null = null;
-      for (let w = 0; w < 30; w++) {
-        const openDow = R() < 0.2 ? pick([1, 3, 5]) : 0;
-        const opened = at(openDow, 7, START, w);
-        const first = await ensureRunWeek(store, opened);
-        if ((await ensureRunWeek(store, opened)).changed) V('moving on to the week was not done once', w);
-        let now = await load();
-        // Where the runs go depends on the day they are placed on, so "placing again changes nothing" is asked right after a placing.
-        const check = (when: Date, what: string, justPlaced: boolean) => {
-          const a = now.profile.answers!;
-          const ticks = new Map(runDays(now.plan).map((d) => [d.id, dayParts(d, now.sessions, when, now.plan).run]));
-          const placed = runDays(now.plan).map((d) => ({ d, run: d.cardio!.find((c) => c.run)!.run!, done: ticks.get(d.id) === true }));
-          const hard = placed.filter((x) => isHardRun(x.run.kind));
-          for (const x of hard) for (const y of hard) if (y.d.dayOfWeek === x.d.dayOfWeek + 1 && !(x.done && y.done)) V(`${what}: hard runs back to back`, w);
-          if (prevHard === 6 && hard.some((x) => x.d.dayOfWeek === 0 && !x.done) && !/back-to-back/.test(runWeekNote(now.plan, a, when, now.sessions) ?? '')) V(`${what}: hard Monday after a hard Sunday, unsaid`, w);
-          if (placed.filter((x) => isQualityRun(x.run.kind)).length > 1) V(`${what}: two quality sessions`, w);
-          for (const x of placed) if ((a.blackoutDays ?? []).includes(x.d.dayOfWeek) && !x.done && x.run.kind !== 'race') V(`${what}: a run on a blacked-out day`, w);
-          if (new Set(placed.map((x) => x.d.dayOfWeek)).size !== placed.length) V(`${what}: two runs on one day`, w);
-          for (const x of placed) if (!cleanPlanRun(x.run)) V(`${what}: a run the checks would turn away`, w);
-          // Every run of the week is on the plan, done already, or named in the note.
-          const program = planRunWeek(a.runner!, a, when).runs;
-          const done = weekDone(program, now.sessions, when);
-          const missing = program.length - placed.length - (program.length - done.fixed.length - done.rest.length);
-          if (missing > 0 && !/no open day left/.test(runWeekNote(now.plan, a, when, now.sessions) ?? '')) V(`${what}: ${missing} run(s) left off with no note`, w);
-          // Placing again at the same moment changes nothing, and never loses a done run.
-          const again = replaceRuns(now.plan, a, when, now.sessions).plan;
-          if (justPlaced && JSON.stringify(again.days) !== JSON.stringify(now.plan.days)) V(`${what}: placing again changed the plan`, w);
-          if (runDays(again).filter((d) => dayParts(d, now.sessions, when, again).run).length < placed.filter((x) => x.done).length) V(`${what}: a done run was lost`, w);
-          return placed;
-        };
-        check(opened, 'new week', first.changed);
-
-        // Do the runs up to Wednesday, some cut short, then change something and place the rest again.
-        const doDay = async (d: PlanDay) => {
-          const run = d.cardio!.find((c) => c.run)!.run!;
-          const x = R();
-          if (x < 0.12) return;
-          const share = x < 0.24 ? 0.3 : 1;
-          await saveRun(store, { entry: guided(run, share, pick<Effort>(['easy', 'right', 'right', 'hard'])), day: d, base: null, forUser: 'local', sessionId: `s${ids++}`, now: at(d.dayOfWeek, 19, START, w), startedAt: at(d.dayOfWeek, 18, START, w) });
-        };
-        for (const d of runDays(now.plan)) if (d.dayOfWeek >= openDow && d.dayOfWeek < 3) await doDay(d);
-        now = await load();
-        const wed = at(Math.max(3, openDow), 12, START, w);
-        const doneBefore = runDays(now.plan).filter((d) => dayParts(d, now.sessions, wed, now.plan).run).map((d) => d.cardio!.find((c) => c.run)!.run!.kind);
-        const event = R();
-        let placedAgain = false;
-        if (event < 0.25) {
-          const day = pick([0, 1, 2, 4, 6]);
-          const blocked = (now.profile.answers!.blackoutDays ?? []).includes(day);
-          const next = blocked ? (now.profile.answers!.blackoutDays ?? []).filter((d) => d !== day) : [...(now.profile.answers!.blackoutDays ?? []), day].sort();
-          if (next.length <= 2) {
-            const edit = withBlackouts(now.plan, now.profile.answers!, next, wed, now.sessions);
-            await store.saveProfile('Ada', edit.answers);
-            if (edit.plan) await store.savePlan(edit.plan);
-            placedAgain = true;
-          }
-        } else if (event < 0.4) {
-          const edit = withLiftDays(now.plan, now.profile.answers!, pick([[0, 2], [1, 3], [2, 4], [3, 5]]), wed, now.sessions);
-          await store.saveProfile('Ada', edit.answers);
-          if (edit.plan) await store.savePlan(edit.plan);
-          placedAgain = true;
-        } else if (event < 0.5) {
-          const f = formFromRunner(now.profile.answers!.runner!, now.profile.answers);
-          const open = [0, 1, 2, 3, 4, 5, 6].filter((d) => !(now.profile.answers!.blackoutDays ?? []).includes(d));
-          placedAgain = await saveRunner(store, now, { ...f, longRunDay: pick(open) }, wed, never).then(
-            () => true,
-            () => false,
-          );
-        }
-        now = await load();
-        if (placedAgain) {
-          const after = check(wed, 'after a change', true);
-          for (const kind of doneBefore) if (!after.some((x) => x.done && x.run.kind === kind)) V(`a done ${kind} run is no longer done after a change`, w);
-          for (const x of after) if (!x.done && x.run.kind !== 'race' && x.d.dayOfWeek < Math.max(3, openDow)) V(`a ${x.run.kind} run still to do was put on a day already gone`, w);
-        } else check(wed, 'mid-week', false);
-        for (const d of runDays(now.plan)) if (d.dayOfWeek >= Math.max(3, openDow) && !dayParts(d, now.sessions, wed, now.plan).run) await doDay(d);
-
-        now = await load();
-        const logged = weekRuns(now.sessions, iso(at(0, 12, START, w)));
-        const hardDays = logged.filter((r) => r.kind !== 'free' && isHardRun(r.kind)).map((r) => (new Date(r.at).getDay() + 6) % 7);
-        prevHard = hardDays.length ? Math.max(...hardDays) : null;
-      }
-    }
-    expect(bad.slice(0, 10)).toEqual([]);
-  });
-});
+// The sampled end-to-end regression that was here is now run-sim.test.ts, which runs the one shared checker (testing/run-sim.ts).

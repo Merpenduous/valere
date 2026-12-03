@@ -170,7 +170,7 @@ describe('withRuns', () => {
     expect(res.compromises).not.toContain('hard_runs_close');
     expect(runsOf(res.plan).filter((r) => isHardRun(r.kind)).map((r) => r.kind)).toEqual(['long']);
     const note = placementNote(res);
-    expect(note).toMatch(/no open day left this week for 2 runs/);
+    expect(note).toMatch(/Left off this week: 2 easy runs\. There was no open day for them this week\./);
     expect(note).toMatch(/is an easy run this week/);
     expect(runWeekNote(res.plan, tight, WEEK1, [])).toBe(note);
   });

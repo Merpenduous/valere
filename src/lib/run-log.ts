@@ -3,7 +3,7 @@
 // does so Today and Plan tick the run off.
 import { type CardioForm, cardioTitle, formatDuration, formFromPlan, parseDuration } from './cardio';
 import { isRunMachine, paceSecPerMile, RUN_NOTES_MAX } from './run';
-import { plannedMinutes } from './run-program';
+import { plannedMinutes, runningMinutes } from './run-program';
 import type { RunSummary } from './run-timer';
 import type { Store } from './store';
 import type { CardioEntry, CardioMachine, Effort, PlanCardio, PlanDay, PlanRun, RunDetail, WorkoutSession } from './types';
@@ -38,6 +38,7 @@ export function timerRunForm(run: PlanRun, machine: RunMachine, summary: RunSumm
       kind: run.kind,
       source: 'timer',
       plannedMinutes: plannedMinutes(run),
+      plannedRunMinutes: runningMinutes(run),
       stepsDone: summary.stepsDone,
       stepsTotal: summary.stepsTotal,
       movingSec: summary.movingSec,

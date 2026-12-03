@@ -356,7 +356,7 @@ describe('runnerWarnings', () => {
     // Only two open days and three runs: one run has nowhere to go.
     const tight: OnboardingAnswers = { ...lifter, daysPerWeek: 2, blackoutDays: [0, 1, 2, 3, 4] };
     const warnings = runnerWarnings({ ...form, longRunDay: 5 }, tight, null, TODAY);
-    expect(warnings.join(' ')).toMatch(/no open day left this week for one run/);
+    expect(warnings.join(' ')).toMatch(/Left off this week: one run\/walk session\. There was no open day for it this week\./);
   });
 });
 

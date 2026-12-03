@@ -39,8 +39,8 @@ export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean,
         const week = planRunWeek(runner, answers, today);
         const done = weekDone(week.runs, sessions, today);
         const limits = aiRunConstraints(answers, week, done);
-        // Two runs done on one day cannot both be shown to the coach as fixed, so the rules place that week.
-        const tellable = done.fixed.length + done.rest.length === week.runs.length;
+        // Two runs done on one day cannot both be shown to the coach as fixed (it places one run a day), so the rules place that week.
+        const tellable = new Set(done.fixed.map((f) => f.dayOfWeek)).size === done.fixed.length;
         const runWeek = tellable ? aiRunWeek(week.runs, limits, limits.doneDays) : null;
         const { data } = await call({ answers: answersForCoach(answers), weekStart, ...(runWeek ? { runWeek } : {}) });
         const built = coachRunnerPlan(data?.plan, answers, week, today, weekStart, runWeek !== null, sessions);

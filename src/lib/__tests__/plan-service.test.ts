@@ -374,6 +374,20 @@ describe('review 2, finding 1: the coach path keeps the runs already done', () =
     expect(JSON.stringify(sent())).not.toMatch(/runner|blocks|steps|seconds|raceDate|startedAt|durationSec|effort|sessions/i);
   });
 
+  it('two runs done on the same day: the coach places one run a day, so the built-in rules place that week and keep both', async () => {
+    // The other easy run was done on Monday evening too.
+    const second: WorkoutSession = { ...done, id: 'mon2', startedAt: new Date(2026, 10, 16, 20, 0).toISOString(), finishedAt: new Date(2026, 10, 16, 20, 30).toISOString() };
+    expect(weekDone(week().runs, [done, second], WED).fixed.map((f) => f.dayOfWeek)).toEqual([0, 0]);
+    mockCall.mockResolvedValue(reply(kept()));
+    const plan = await generatePlan(runnerAnswers, true, [done, second]);
+    // The coach is not asked to place the runs,
+    expect(sent().runWeek).toBeUndefined();
+    // and both done runs are on Monday in the plan that comes back, with the tempo and the long run still to do.
+    const monday = plan.days.find((d) => d.dayOfWeek === 0)!;
+    expect((monday.cardio ?? []).map((c) => c.run?.kind)).toEqual(['easy', 'easy']);
+    expect(runsOf(plan).map((r) => r.kind).sort()).toEqual(['easy', 'easy', 'long', 'tempo']);
+  });
+
   it('adds neither field on a Monday with nothing done, so that request is exactly what it was', async () => {
     jest.setSystemTime(TODAY);
     mockCall.mockResolvedValue(reply(goodDays()));

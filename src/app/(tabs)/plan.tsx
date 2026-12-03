@@ -10,7 +10,7 @@ import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
 import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
-import { dayParts, ensureRunWeek, hasRun, runRoute, runRowLabel, runWeekNote, weekParts, withBlackouts, withLiftDays } from '@/lib/run-plan';
+import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, weekParts, withBlackouts, withLiftDays } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -337,19 +337,23 @@ export default function PlanScreen() {
                 ) : null}
               </View>
             ))}
-            {(day.cardio ?? []).map((c, i) => (
-              <View key={`cardio-${i}`} style={styles.exRow}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
-                  <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
-                  {c.run && runStarted ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
-                  <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+            {(day.cardio ?? []).map((c, i) => {
+              // Each run on the day has its own tick (a day has two only when two were done on it).
+              const tick = c.run ? (dp?.runs[runIndex(day, i)] ?? 'open') : null;
+              return (
+                <View key={`cardio-${i}`} style={styles.exRow}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
+                    <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
+                    {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
+                    <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+                  </View>
+                  <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
+                    {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
+                  </Text>
                 </View>
-                <Text style={[type.small, { fontWeight: '700' }, c.run && dp?.run ? { color: colors.green } : null]}>
-                  {c.run ? (dp?.run ? 'RUN · DONE' : runStarted ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
-                </Text>
-              </View>
-            ))}
+              );
+            })}
             {swapNote?.dayId === day.id ? <Text style={type.small}>{swapNote.text}</Text> : null}
             {isNext || paused ? (
               <Button

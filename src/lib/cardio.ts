@@ -2,7 +2,7 @@
 // saved entry and back, and the summaries the progress screen shows.
 import { mondayOf } from './plan';
 import { cleanPlanRun, cleanRunDetail, isRunMachine, PLAN_RUN_MAX_MINUTES } from './run';
-import { plannedMinutes } from './run-program';
+import { plannedMinutes, runningMinutes } from './run-program';
 import type { CardioEntry, CardioMachine, PlanCardio, RunDetail, WorkoutSession } from './types';
 
 /** The optional numbers a cardio entry can carry (everything but machine, time and run details). */
@@ -145,7 +145,7 @@ export function formFromPlan(c: PlanCardio): CardioForm {
   const spec = machineSpec(c.machine);
   if (c.inclinePct != null && spec.fields.some((f) => f.key === 'inclinePct')) values.inclinePct = String(c.inclinePct);
   const form: CardioForm = { machine: spec.id, time: c.minutes > 0 ? String(c.minutes) : '', values };
-  if (c.run && isRunMachine(spec.id)) form.run = { kind: c.run.kind, source: 'manual', plannedMinutes: plannedMinutes(c.run) };
+  if (c.run && isRunMachine(spec.id)) form.run = { kind: c.run.kind, source: 'manual', plannedMinutes: plannedMinutes(c.run), plannedRunMinutes: runningMinutes(c.run) };
   return form;
 }
 

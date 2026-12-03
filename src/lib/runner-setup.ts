@@ -5,15 +5,17 @@
 // date, so everything behaves the same in demo mode and in tests.
 import { blackoutsOf, buildRulePlan, DAY_NAMES, mondayOf, ruleCardio, scheduleDays, scheduleFor, withRuleCardio, withSchedule } from './plan';
 import { withRestoredRunner } from './data-transfer';
-import { cleanRunnerProfile } from './run';
-import { placementNote, replaceRuns, stripRuns } from './run-plan';
+import { cleanRunnerProfile, mostRecentWeekMinutes } from './run';
+import { placementNote, replaceRuns, stripRuns, withRuns } from './run-plan';
 import {
   canRun30,
   goalAvailable,
+  heldToRecent,
   isQualityRun,
   longestRunBeforeRace,
   longMinutes,
   planRunWeek,
+  type ProgramOptions,
   programWeeks,
   type RunModifiers,
   runLabel,
@@ -229,7 +231,7 @@ export function restartsProgram(existing: Pick<RunnerProfile, 'goal' | 'ability'
   return existing.goal !== form.goal || existing.ability !== form.ability;
 }
 
-/** The most a week's running may grow when a fourth run is added: the same 10% a normal week may grow by. */
+/** How far past the level the runner is at the 4-run week may be when no step is small enough: the same 10% a normal week may grow by. */
 const RUNS_CHANGE_MAX_RISE = 1.1;
 /** No run is held shorter than this. */
 const MIN_HELD_EASY_MIN = 10;
@@ -253,9 +255,12 @@ function ladderWeeks(profile: RunnerProfile, mods: Partial<RunModifiers> | null,
  *    than the same kind of run this week with 4.
  * This week itself is then held where it needs to be: going to 4 runs, the
  * long run is no longer than it was and the easy runs are trimmed so the
- * week has at most about 10% more running than it had; going to 3, the easy
- * runs are no longer than they were. The holds last for this week only, and
- * the plan moves on normally from next week. Right at the start of a plan no
+ * week has no more running than it had (the fourth run comes out of the
+ * week's time, not on top of it); going to 3, the easy runs are no longer
+ * than they were. The holds last for this week only. From next week the plan
+ * moves on, and every week is held to about 10% over the most the runner
+ * really ran in a week lately (see `advanceRunner`), so the weeks after the
+ * change cannot jump either. Right at the start of a plan no
  * earlier step exists, and the first week with 4 runs is done lighter. The
  * run/walk weeks are 3 sessions either way, so nothing moves there.
  */
@@ -292,9 +297,10 @@ function withRunsPerWeek(existing: RunnerProfile, next: RunnerProfile, mods: Par
     }
   }
   const moved: RunnerProfile = step === null ? { ...next, step: floor, lighter: true } : { ...next, step };
-  // This week: no longer a long run than it had, and no more running in all than a normal week may grow by.
+  // This week: no longer a long run than it had, and no more running in all than it had. The fourth run is carved
+  // out of the week, not added on top: this week was already as big as the runner's recent running allows.
   const now = planRunWeek(moved, mods, today).runs;
-  const allowed = Math.floor(trainingMinutes(was) * RUNS_CHANGE_MAX_RISE);
+  const allowed = trainingMinutes(was);
   const held: RunnerProfile = { ...moved };
   if (wasLong > 0 && longMinutes(now) > wasLong) held.longCapMin = Math.min(held.longCapMin ?? wasLong, wasLong);
   const longNow = wasLong > 0 ? Math.min(longMinutes(now), wasLong) : longMinutes(now);
@@ -311,8 +317,20 @@ function withRunsPerWeek(existing: RunnerProfile, next: RunnerProfile, mods: Par
  * run days, surface) keeps the runner's place in the program. Changing the
  * runs a week keeps the program going but may step it back, so the week
  * never jumps (see `withRunsPerWeek`).
+ *
+ * `sessions` are the person's logged workouts. With them, the week as it
+ * stands after the change is held to what they have really been running
+ * (about 10% over the most they ran in a week lately), the same way a new
+ * week is: a race date added or moved part-way through a week can turn an
+ * easy week into a full one, and that is not allowed to be a jump.
  */
-export function editRunnerProfile(existing: RunnerProfile, form: RunnerForm, today: Date, mods: Partial<RunModifiers> | null = null): RunnerProfile {
+export function editRunnerProfile(
+  existing: RunnerProfile,
+  form: RunnerForm,
+  today: Date,
+  mods: Partial<RunModifiers> | null = null,
+  sessions?: WorkoutSession[],
+): RunnerProfile {
   if (restartsProgram(existing, form)) return newRunnerProfile(form, today, mods, existing);
   // A profile saved before the pace was stored gets it now, as of the week its program started.
   const pace = runnerPace(mods, new Date(`${existing.startedOn}T12:00:00`));
@@ -336,7 +354,9 @@ export function editRunnerProfile(existing: RunnerProfile, form: RunnerForm, tod
     },
     today,
   );
-  return checked({ ...withRunsPerWeek(existing, next, mods, today) }, today);
+  const edited = checked({ ...withRunsPerWeek(existing, next, mods, today) }, today);
+  if (!sessions) return edited;
+  return checked({ ...heldToRecent(edited, { mostRecentWeekMin: mostRecentWeekMinutes(sessions, today) }, today, mods) }, today);
 }
 
 // ---------- Saying what the program looks like ----------
@@ -344,8 +364,8 @@ export function editRunnerProfile(existing: RunnerProfile, form: RunnerForm, tod
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** "Week 3 of 12", or a line saying the program is done. */
-export function runnerWeekLabel(profile: RunnerProfile, mods: Partial<RunModifiers> | null, today: Date): string {
-  const week = planRunWeek(profile, mods, today);
+export function runnerWeekLabel(profile: RunnerProfile, mods: Partial<RunModifiers> | null, today: Date, opts: ProgramOptions = {}): string {
+  const week = planRunWeek(profile, mods, today, opts);
   if (week.phase === 'maintain') return 'Program finished. Val is keeping your running easy and steady.';
   if (week.buildingOn) return 'Race day is behind you. Val is building your running on from where you got to.';
   return `Week ${week.week} of ${week.of}`;
@@ -357,12 +377,12 @@ export function runnerWeekLabel(profile: RunnerProfile, mods: Partial<RunModifie
  * full program fits, the last line says so and says how far the plan gets.
  * Nothing here promises a finishing time.
  */
-export function runnerSummary(profile: RunnerProfile, mods: Partial<RunModifiers> | null, today: Date): string[] {
+export function runnerSummary(profile: RunnerProfile, mods: Partial<RunModifiers> | null, today: Date, opts: ProgramOptions = {}): string[] {
   const lines: string[] = [];
-  const week = planRunWeek(profile, mods, today);
+  const week = planRunWeek(profile, mods, today, opts);
   // A plan that ends without a race day has no taper weeks in it.
-  const total = week.baseOnly && week.phase !== 'maintain' ? week.of : programWeeks(profile, mods, today);
-  const ladder = profile.goal !== 'first_5k' && !canRun30(profile.ability) ? programWeeks({ ...profile, goal: 'first_5k' }, mods, today) : 0;
+  const total = week.baseOnly && week.phase !== 'maintain' ? week.of : programWeeks(profile, mods, today, opts);
+  const ladder = profile.goal !== 'first_5k' && !canRun30(profile.ability) ? programWeeks({ ...profile, goal: 'first_5k' }, mods, today, opts) : 0;
   const slow = profile.slow ?? runnerPace(mods, new Date(`${profile.startedOn}T12:00:00`)).slow;
   const name = RUN_GOAL_NAMES[profile.goal];
 
@@ -388,7 +408,7 @@ export function runnerSummary(profile: RunnerProfile, mods: Partial<RunModifiers
 
   const race = profile.raceDate ? readDay(profile.raceDate) : null;
   if (!race && week.baseOnly) {
-    const longest = longestRunBeforeRace(profile, mods, today);
+    const longest = longestRunBeforeRace(profile, mods, today, opts);
     lines.push(
       `No race date, so the plan moves at its own pace. It builds your long run up to about ${plural(longest, 'minute')}. ` +
         `That is a solid base, but not yet far enough to be ready for ${RACE_NAMES[profile.goal]}, so the plan ends there and has no race day in it. ` +
@@ -405,7 +425,7 @@ export function runnerSummary(profile: RunnerProfile, mods: Partial<RunModifiers
     const when = n === 0 ? 'this week' : n === 1 ? 'next week' : `in ${n} weeks`;
     if (week.tooClose) {
       const left = week.weeksShort + n + 1;
-      const longest = longestRunBeforeRace(profile, mods, today);
+      const longest = longestRunBeforeRace(profile, mods, today, opts);
       lines.push(
         `Race day (${dayText(race)}) is ${when}, and the full program takes ${plural(left, 'week')} from here. ` +
           `Val won’t rush you to catch the date: the plan builds as far as is safe, and the longest you will run without stopping before race day is about ${plural(longest, 'minute')}. ` +
@@ -455,15 +475,30 @@ export function runnerWarnings(
 
   let runner: RunnerProfile;
   try {
-    runner = answers.runner ? editRunnerProfile(answers.runner, form, today, answers) : newRunnerProfile(form, today, answers);
+    runner = answers.runner ? editRunnerProfile(answers.runner, form, today, answers, sessions) : newRunnerProfile(form, today, answers);
   } catch {
     return out;
   }
   const next = { ...answers, runner };
-  const note = placementNote(replaceRuns(plan ?? buildRulePlan(withSchedule(next), today), next, today, sessions));
-  if (note && !(noRest && note === 'This week has no day without a run or a lift.')) out.push(note);
+  const base = plan ?? buildRulePlan(withSchedule(next), today);
+  const note = placementNote(replaceRuns(base, next, today, sessions));
+  if (note && !(noRest && note === NO_REST_NOTE)) out.push(note);
+  // Race week has rules of its own (nothing the day before race day or after it), so it can lose its day off when
+  // no other week does. Better to know now than in race week.
+  const race = runner.raceDate ? readDay(runner.raceDate) : null;
+  if (race && mondayOf(race) > mondayOf(today) && !noRest && !(note ?? '').includes(NO_REST_NOTE)) {
+    const week = planRunWeek(runner, answers, race);
+    if (week.raceWeek && withRuns(base, week.runs, next, week.limits).compromises.includes('no_rest_day')) {
+      out.push(
+        `Race week (race day is ${dayText(race)}) would have no day without a run or a lift with your lifting days as they are. ` +
+          `Skipping or moving a lift that week gives you a day off before the race.`,
+      );
+    }
+  }
   return out;
 }
+
+const NO_REST_NOTE = 'This week has no day without a run or a lift.';
 
 // ---------- Runs on and off the plan ----------
 
@@ -544,7 +579,7 @@ export async function saveRunner(
   const issue = validateRunnerForm(form, answers, today, answers.runner)[0];
   if (issue) throw new Error(issue.message);
 
-  const runner = answers.runner ? editRunnerProfile(answers.runner, form, today, answers) : newRunnerProfile(form, today, answers);
+  const runner = answers.runner ? editRunnerProfile(answers.runner, form, today, answers, loaded.sessions) : newRunnerProfile(form, today, answers);
   const next: OnboardingAnswers = { ...answers, runner };
   await store.saveProfile(profile.displayName, next);
   try {
