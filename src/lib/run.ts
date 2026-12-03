@@ -364,23 +364,26 @@ function mainSeconds(run: Pick<PlanRun, 'blocks'>): number {
 /**
  * Whether a logged run went far enough to count as done.
  *  - A guided run (one that recorded its steps) counts when at least 60% of
- *    the steps were finished, however long the clock ran.
- *  - Any other run counts when it lasted at least 60% of the planned run,
- *    not counting the walks at each end.
+ *    its steps were finished. A run of three long steps can be nearly all
+ *    done with only one step finished, so time counts too:
+ *  - any run counts when it lasted at least 60% of the planned run, not
+ *    counting the walks at each end. For a guided run the time is the time
+ *    spent moving, so a timer left paused adds nothing.
  *  - With no planned run to compare it with, the planned length saved with
  *    the run is used, and failing that 5 minutes.
+ * A guided run stopped after a minute or two fails every one of these.
  */
 export function runDone(run: Pick<LoggedRun, 'durationSec' | 'entry'>, planned: Pick<PlanRun, 'blocks'> | null): boolean {
   const detail = run.entry.run;
   const total = detail?.stepsTotal;
-  if (detail && detail.source !== 'manual' && typeof total === 'number' && total > 0 && typeof detail.stepsDone === 'number') {
-    return detail.stepsDone / total >= RUN_DONE_SHARE;
-  }
+  const guided = Boolean(detail && detail.source !== 'manual' && typeof total === 'number' && total > 0 && typeof detail.stepsDone === 'number');
+  if (guided && (detail?.stepsDone as number) / (total as number) >= RUN_DONE_SHARE) return true;
   const sec = Number.isFinite(run.durationSec) ? run.durationSec : 0;
   if (planned) return sec >= RUN_DONE_SHARE * Math.max(60, mainSeconds(planned));
   const minutes = detail?.plannedMinutes;
   if (typeof minutes === 'number' && minutes > 0) return sec >= RUN_DONE_SHARE * Math.max(1, minutes - END_WALKS_MIN) * 60;
-  return sec >= RUN_DONE_MIN_SEC;
+  // A guided run with nothing to measure it against stands on its steps alone.
+  return !guided && sec >= RUN_DONE_MIN_SEC;
 }
 
 /** Monday = 0 ... Sunday = 6 for the moment a run started, in local time. */

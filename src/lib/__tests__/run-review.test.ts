@@ -210,11 +210,14 @@ describe('S2: what counts as a run done', () => {
     const sessions = [
       sess(day('2026-02-09', 0), { kind: 'easy', source: 'manual' }, { durationSec: plannedMinutes(wk.runs[0]) * 60 * 0.7 }),
       sess(day('2026-02-09', 2), { kind: wk.runs[1].kind, source: 'timer', stepsDone: 7, stepsTotal: 9 }, { durationSec: 1500 }),
-      sess(day('2026-02-09', 4), { kind: 'long', source: 'timer', stepsDone: 1, stepsTotal: 3 }, { durationSec: 4000 }),
+      sess(day('2026-02-09', 4), { kind: 'long', source: 'timer', stepsDone: 1, stepsTotal: 3 }, { durationSec: 900 }),
     ];
     const last = lastWeekRuns(sessions, plan, '2026-02-09', now, 3);
-    // The long run was stopped a third of the way through its steps.
+    // The long run was stopped after the warm-up walk and ten minutes of running.
     expect(last.completed).toBe(2);
+    // A three-step run stopped one minute before the end of its running has only one step finished, and still counts.
+    const nearly = sess(day('2026-02-09', 4), { kind: 'long', source: 'timer', stepsDone: 1, stepsTotal: 3 }, { durationSec: plannedMinutes(wk.runs[2]) * 60 - 360 });
+    expect(lastWeekRuns([...sessions.slice(0, 2), nearly], plan, '2026-02-09', now, 3).completed).toBe(3);
   });
 
   it('matches at most one logged run to each planned run, and extra runs never raise the count', () => {
