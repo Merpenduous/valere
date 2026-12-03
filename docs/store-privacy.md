@@ -80,7 +80,7 @@ Paste into App Review Information > Notes with the first build that has GPS (PR 
 >
 > Background mode "location" (UIBackgroundModes): a run the user starts on screen keeps being measured when the phone is locked or in a pocket, which is how people run. Location starts only when the user starts a run and stops when they finish or discard it, when the planned run time is up, or when they leave the run screen. The app only requests When In Use authorization and never requests Always. The location is used on the device to work out distance, pace and mile splits. The route is not stored and no location data leaves the device.
 >
-> Background mode "fetch": this is added to Info.plist by the expo-task-manager library, which the location updates depend on. The app does not use background fetch and registers no background fetch task.
+> "location" is the only background mode the app declares. The expo-task-manager library, which the location updates depend on, would add "fetch" as well; the app does not use background fetch and registers no background fetch task, so the build configuration (`app.config.ts`) takes "fetch" back out of Info.plist.
 
 Things to know:
 - Info.plist has both `NSLocationWhenInUseUsageDescription` and `NSLocationAlwaysAndWhenInUseUsageDescription`. The second is there because the location library contains the "Always" request, but no code in the app calls it, so the "Always" prompt should never appear. The device test in README checks that.

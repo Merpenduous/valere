@@ -10,6 +10,13 @@ import type { Fix, GpsAnswer } from './run-gps';
 const ENABLED = process.env.EXPO_PUBLIC_RUN_GPS_WEB === '1';
 
 let watchId: number | null = null;
+/** Every start and stop takes the next number, so a start that was overtaken while it waited knows (see run-location.ts). */
+let latest = 0;
+
+function clearWatch(): void {
+  if (watchId !== null && typeof navigator !== 'undefined') navigator.geolocation?.clearWatch(watchId);
+  watchId = null;
+}
 
 export function isAvailable(): boolean {
   return ENABLED && typeof navigator !== 'undefined' && !!navigator.geolocation;
@@ -39,14 +46,23 @@ export async function request(): Promise<GpsAnswer> {
   });
 }
 
-export async function startTracking(onFixes: (fixes: Fix[]) => void): Promise<GpsAnswer> {
+export async function startTracking(onFixes: (fixes: Fix[]) => void, { ask = false }: { ask?: boolean } = {}): Promise<GpsAnswer> {
   if (!isAvailable()) return 'unavailable';
-  const state = await check();
+  const mine = ++latest;
+  clearWatch();
+  let state = await check();
+  if (mine !== latest) return 'cancelled';
+  if (state === 'ask' && ask) {
+    state = await request();
+    if (mine !== latest) return 'cancelled';
+  }
   if (state !== 'ok' && state !== 'ask') return state;
-  await stopTracking();
   try {
     watchId = navigator.geolocation.watchPosition(
-      (p) => onFixes([{ t: p.timestamp, lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy }]),
+      // A watch that has been overtaken delivers nothing, even before the browser has cleared it.
+      (p) => {
+        if (mine === latest) onFixes([{ t: p.timestamp, lat: p.coords.latitude, lon: p.coords.longitude, acc: p.coords.accuracy, speed: p.coords.speed }]);
+      },
       () => {},
       { enableHighAccuracy: true, maximumAge: 0 },
     );
@@ -57,8 +73,8 @@ export async function startTracking(onFixes: (fixes: Fix[]) => void): Promise<Gp
 }
 
 export async function stopTracking(): Promise<void> {
-  if (watchId !== null && typeof navigator !== 'undefined') navigator.geolocation?.clearWatch(watchId);
-  watchId = null;
+  latest++;
+  clearWatch();
 }
 
 export function openSettings(): void {}

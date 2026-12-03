@@ -1249,14 +1249,17 @@ function entryMinutes(profile: Pick<RunnerProfile, 'ability'>, prog: Program): n
  *
  * The long run and the easy runs are trimmed in proportion. A tempo or
  * interval session stays when the week only needs a little off; when it
- * needs more than about 15% off, the week is easy running only. The hold is
+ * needs more than about 15% off, the week is easy running only. It also goes
+ * when keeping it would take the long run below the longest run really done
+ * in the last three weeks (`longestRecentMin`): the long run is never cut to
+ * make room for a tempo. The hold is
  * for this week alone, and nothing is held on the run/walk ladder, which has
  * its own steps, or when nothing was run in the last four weeks (time off
  * has its own rule).
  */
 export function heldToRecent(
   profile: RunnerProfile,
-  last: Pick<LastWeekRuns, 'mostRecentWeekMin'>,
+  last: Pick<LastWeekRuns, 'mostRecentWeekMin' | 'longestRecentMin'>,
   now: Date,
   mods: Partial<RunModifiers> | null,
   opts: ProgramOptions = {},
@@ -1277,17 +1280,32 @@ export function heldToRecent(
     runs = training(out);
     if (trainingMinutes(runs) <= max) return out;
   }
-  const total = trainingMinutes(runs);
-  const long = longMinutes(runs);
-  const fixed = runs.filter((r) => isQualityRun(r.kind)).reduce((sum, r) => sum + runningMinutes(r), 0);
-  const easyRuns = runs.filter((r) => r.kind === 'easy').length;
-  let heldLong = long > 0 ? Math.max(MIN_EASY_MIN, Math.floor((long * max) / total)) : 0;
-  const heldEasy = easyRuns > 0 ? Math.max(MIN_EASY_MIN, Math.min(out.easyCapMin ?? Infinity, Math.floor((max - heldLong - fixed) / easyRuns))) : 0;
-  // No run is shorter than 10 minutes. When the easy runs are already there, what is still over comes off the long run.
-  if (long > 0) heldLong = Math.max(MIN_EASY_MIN, Math.min(heldLong, max - fixed - easyRuns * heldEasy));
+  /** The week's runs trimmed to `max`. `keepLong`: the long run is not taken below this while the easy runs still have minutes to give. */
+  const trimmed = (keepLong: number) => {
+    const total = trainingMinutes(runs);
+    const long = longMinutes(runs);
+    const fixed = runs.filter((r) => isQualityRun(r.kind)).reduce((sum, r) => sum + runningMinutes(r), 0);
+    const easyRuns = runs.filter((r) => r.kind === 'easy').length;
+    let heldLong = long > 0 ? Math.max(MIN_EASY_MIN, Math.floor((long * max) / total), Math.min(long, keepLong)) : 0;
+    const heldEasy = easyRuns > 0 ? Math.max(MIN_EASY_MIN, Math.min(out.easyCapMin ?? Infinity, Math.floor((max - heldLong - fixed) / easyRuns))) : 0;
+    // No run is shorter than 10 minutes. When the easy runs are already there, what is still over comes off the long run.
+    if (long > 0) heldLong = Math.max(MIN_EASY_MIN, Math.min(heldLong, max - fixed - easyRuns * heldEasy));
+    return { long, fixed, easyRuns, heldLong, heldEasy };
+  };
+  let cut = trimmed(0);
+  // Keeping the tempo or intervals must not cost the long run: if the trim would take it below the longest run really
+  // done in the last three weeks, the session goes first (the week becomes easy running only), and after that the easy
+  // runs give up their minutes before the long run goes below that mark.
+  const longestDone = count(last.longestRecentMin);
+  if (cut.fixed > 0 && cut.long > 0 && longestDone !== null && longestDone > 0 && cut.heldLong < Math.min(cut.long, longestDone)) {
+    out = { ...out, easyWeek: true };
+    runs = training(out);
+    if (trainingMinutes(runs) <= max) return out;
+    cut = trimmed(longestDone);
+  }
   out = { ...out };
-  if (long > 0) out.longCapMin = heldLong;
-  if (easyRuns > 0) out.easyCapMin = heldEasy;
+  if (cut.long > 0) out.longCapMin = cut.heldLong;
+  if (cut.easyRuns > 0) out.easyCapMin = cut.heldEasy;
   return out;
 }
 

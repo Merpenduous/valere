@@ -133,20 +133,28 @@ export function runDraftDayId(userId: string, loggedBy: string, now: number = Da
 
 // ---------- GPS on or off ----------
 
-/** Whether this person last chose to measure runs with GPS on this phone. A choice, not a permission: the phone is still asked. */
-const RUN_GPS_KEY = 'valere.runGps';
+/**
+ * Whether this person last chose to measure runs with GPS on this phone. A
+ * choice, not a permission: the phone is still asked. Kept per person, like
+ * the draft: one person turning GPS on does not turn it on for the next
+ * person to sign in on the same phone.
+ */
+export function runGpsKey(userId: string): string {
+  return `valere.runGps.${userId}`;
+}
 
-export function loadRunGpsChoice(): boolean {
+export function loadRunGpsChoice(userId: string): boolean {
   try {
-    return localStorage.getItem(RUN_GPS_KEY) === '1';
+    return !!userId && localStorage.getItem(runGpsKey(userId)) === '1';
   } catch {
     return false;
   }
 }
 
-export function saveRunGpsChoice(on: boolean): void {
+export function saveRunGpsChoice(userId: string, on: boolean): void {
+  if (!userId) return;
   try {
-    localStorage.setItem(RUN_GPS_KEY, on ? '1' : '0');
+    localStorage.setItem(runGpsKey(userId), on ? '1' : '0');
   } catch {
     // Not remembered: they are asked again next time.
   }

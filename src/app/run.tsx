@@ -24,8 +24,10 @@ import {
   isShort,
   isUseful,
   miles,
+  restarted,
   signalQuality,
   toDraft,
+  trackingDue,
 } from '@/lib/run-gps';
 import { check as checkGps, isAvailable as gpsAvailable, openSettings, request as requestGps, startTracking, stopTracking } from '@/lib/run-location';
 import {
@@ -197,7 +199,7 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
 
   // GPS is offered for a run outside that someone logs for themselves, on a phone that can measure one.
   const canGps = machine === 'outdoor' && forUser === store.userId && gpsAvailable();
-  const [gpsOn, setGpsOn] = useState(() => canGps && loadRunGpsChoice());
+  const [gpsOn, setGpsOn] = useState(() => canGps && loadRunGpsChoice(store.userId));
   const [gpsAsking, setGpsAsking] = useState(false);
   /** Why GPS is not measuring, when it was meant to be. */
   const [gpsWhy, setGpsWhy] = useState<GpsAnswer | null>(null);
@@ -208,6 +210,10 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   // What a location fix is measured against. Fixes arrive outside any render, so they read these.
   const clockRef = useRef<RunClock | null>(clock);
   const runRef = useRef<PlanRun | null>(run);
+  /** Each attempt to start GPS takes the next number, so one that was overtaken says nothing when it comes back. */
+  const gpsStart = useRef(0);
+  /** Location was switched off because the run sat paused for a long time. It comes back on when the run is resumed. */
+  const pausedOff = useRef(false);
   useEffect(() => {
     clockRef.current = clock;
     runRef.current = run;
@@ -244,27 +250,50 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
     const c = clockRef.current;
     const r = runRef.current;
     if (!c || !r) return;
+    const arrived = Date.now();
     const lengthSec = totalSeconds(r);
     // Once the planned run is over the timer stops counting, so GPS does too, and location is switched off.
-    if (elapsedSec(c, Date.now()) >= lengthSec) void stopTracking();
+    if (elapsedSec(c, arrived) >= lengthSec) void stopTracking();
+    // Location is never left on behind a run that sits paused, or one left open for hours. This is checked as each
+    // fix arrives because that keeps happening with the phone locked, when nothing on the screen is being redrawn.
+    if (restGps(c, arrived)) return;
     setGps((prev) =>
       prev
-        ? addFixes(prev, fixes, (t) => ({
-            clockMs: movingSec(c, t) * 1000,
-            paused: (c.pausedAt !== null && t >= c.pausedAt) || elapsedSec(c, t) >= lengthSec,
-          }))
+        ? addFixes(
+            prev,
+            fixes,
+            (t) => ({
+              clockMs: movingSec(c, t) * 1000,
+              paused: (c.pausedAt !== null && t >= c.pausedAt) || elapsedSec(c, t) >= lengthSec,
+            }),
+            // A fix stamped impossibly against the phone's own clock is not believed.
+            arrived,
+          )
         : prev,
     );
   }
 
+  /** Switch location off if this run has been paused too long, or open too long, to still be measured. True when it is off. */
+  function restGps(c: RunClock, at: number): boolean {
+    const due = trackingDue(c, at);
+    if (due === 'on') return false;
+    if (due === 'paused_long') pausedOff.current = true;
+    void stopTracking();
+    return true;
+  }
+
   /** Start measuring, from nothing or from the totals of a run picked back up. The timer never waits for this. */
   async function beginGps(from: GpsState) {
+    const mine = ++gpsStart.current;
+    pausedOff.current = false;
     setGps(from);
     setGpsWhy(null);
-    let res = await checkGps();
-    if (res === 'ask') res = await requestGps();
-    if (res === 'ok') res = await startTracking(onFixes);
-    if (res === 'ok') return;
+    // Open too long to be measured any more (a run picked back up hours later): the timer only.
+    if (clockRef.current && trackingDue(clockRef.current, Date.now()) === 'over') return;
+    // One call asks (if the phone has not been asked) and starts, so stopping at any point in it stops all of it.
+    const res = await startTracking(onFixes, { ask: true });
+    // Stopped, or started again, while this was in progress: whatever did that has the say now.
+    if (res === 'ok' || res === 'cancelled' || mine !== gpsStart.current) return;
     setGpsWhy(res);
     // Nothing measured yet: the run is simply on the timer. Totals from before are kept.
     if (!isUseful(from)) setGps(null);
@@ -274,14 +303,14 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
     setGpsWhy(null);
     if (!on) {
       setGpsOn(false);
-      saveRunGpsChoice(false);
+      saveRunGpsChoice(store.userId, false);
       return;
     }
     setGpsAsking(true);
     const res = await requestGps();
     setGpsAsking(false);
     setGpsOn(res === 'ok');
-    saveRunGpsChoice(res === 'ok');
+    saveRunGpsChoice(store.userId, res === 'ok');
     if (res !== 'ok') setGpsWhy(res);
   }
 
@@ -316,18 +345,27 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
     return () => sub.remove();
   }, [measuring]);
 
+  // A run that sits paused for a long time, or is left open for hours, is not measured or kept awake for ever.
+  // The timer is untouched: the run is still there to resume or finish.
+  const gpsDue = clock && (mode === 'guided' || mode === 'early') ? trackingDue(clock, now) : 'on';
+  useEffect(() => {
+    if (gpsDue !== 'on' && clockRef.current) restGps(clockRef.current, Date.now());
+    // Only when the answer changes: `restGps` reads the clock for itself.
+  }, [gpsDue]);
+
   // The screen stays on during a guided run. Nothing depends on it: the timer and GPS carry on with the phone locked.
   const guided = mode === 'guided';
+  const awake = guided && gpsDue === 'on';
   useEffect(() => {
-    if (!guided) return;
+    if (!awake) return;
     activateKeepAwakeAsync(KEEP_AWAKE).catch(() => {});
     return () => {
       deactivateKeepAwake(KEEP_AWAKE).catch(() => {});
     };
-  }, [guided]);
+  }, [awake]);
 
   // Redraw from the clock a few times a second, and straight away when the app comes back to the front.
-  const ticking = mode === 'guided' || mode === 'resume';
+  const ticking = mode === 'guided' || mode === 'resume' || mode === 'early';
   useEffect(() => {
     if (!ticking) return;
     const tick = () => setNow(Date.now());
@@ -385,7 +423,22 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
     if (measure) void beginGps(measure);
   }
 
+  /**
+   * Carry on after a pause. If the pause was long enough for location to have been switched off, it is switched
+   * back on, and the phone has to find the runner again: anything run before it does is not measured, and says so.
+   */
+  function resumeRun(c: RunClock) {
+    const at = Date.now();
+    const next = resume(c, at);
+    if (gps && pausedOff.current && !gpsWhy && trackingDue(next, at) === 'on') {
+      const from = restarted(gps, movingSec(next, at) * 1000);
+      commit(next, from);
+      void beginGps(from);
+    } else commit(next);
+  }
+
   function discard() {
+    gpsStart.current++;
     void stopTracking();
     setGps(null);
     setGpsWhy(null);
@@ -404,6 +457,7 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   function toSummary(s: RunSummary) {
     if (!run) return;
     // The run is over: location goes off now, not when the run is saved.
+    gpsStart.current++;
     void stopTracking();
     setSummary(s);
     setForm(gpsRunForm(run, machine, s, gps));
@@ -438,7 +492,7 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   }
 
   function keepGoing() {
-    if (clock && pausedToAsk.current) commit(resume(clock, Date.now()));
+    if (clock && pausedToAsk.current) resumeRun(clock);
     pausedToAsk.current = false;
     setSummary(null);
     setMode('guided');
@@ -611,7 +665,7 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
         footer={
           step ? (
             <View style={{ gap: space.sm }}>
-              <Button label={paused ? 'Resume' : 'Pause'} onPress={() => commit(paused ? resume(clock, Date.now()) : pause(clock, Date.now()))} />
+              <Button label={paused ? 'Resume' : 'Pause'} onPress={() => (paused ? resumeRun(clock) : commit(pause(clock, Date.now())))} />
               <View style={{ flexDirection: 'row', gap: space.sm }}>
                 <Button label="Skip step" variant="outline" onPress={() => commit(skipStep(run, clock, Date.now()))} style={{ flex: 1 }} />
                 <Button label="Finish early" variant="ghost" onPress={finish} style={{ flex: 1 }} />
@@ -652,8 +706,16 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
           </View>
         )}
 
-        {gps ? <GpsCard gps={gps} now={now} movingSec={clock ? movingSec(clock, now) : 0} paused={paused} live={!!step && !gpsWhy} /> : null}
-        {gpsWhy ? <Tip>{gps ? 'GPS has stopped, so the distance will be short. The timer is still going.' : gpsProblem(gpsWhy)}</Tip> : null}
+        {gps ? (
+          <GpsCard gps={gps} now={now} movingSec={clock ? movingSec(clock, now) : 0} paused={paused} live={!!step && !gpsWhy && gpsDue === 'on'} />
+        ) : null}
+        {gpsWhy ? (
+          <Tip>{gps ? 'GPS has stopped, so the distance will be short. The timer is still going.' : gpsProblem(gpsWhy)}</Tip>
+        ) : gps && gpsDue === 'paused_long' ? (
+          <Tip>You’ve been paused a while, so GPS is off to save your battery. It starts again when you resume.</Tip>
+        ) : gps && gpsDue === 'over' ? (
+          <Tip>This run has been open for a long time, so GPS is off. The timer is still here: finish the run when you’re ready.</Tip>
+        ) : null}
 
         {step ? (
           <Card>
@@ -716,7 +778,7 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
           {gps.restarts > 0
             ? `GPS measured ${measured} mi, but it wasn’t running while the app was closed, so that is short. Change the distance if you know how far you went.`
             : isShort(gps)
-              ? `GPS measured ${measured} mi, but it lost the signal for part of this run, so that is short. Change the distance if you know how far you went.`
+              ? `GPS measured ${measured} mi, but part of this run wasn’t measured, so that is short. Change the distance if you know how far you went.`
               : gps.gaps > 0
                 ? `GPS measured ${measured} mi. The signal dropped briefly, so it may be a little short. Change the distance if it looks wrong.`
                 : `GPS measured ${measured} mi. Change the distance if it looks wrong.`}
@@ -817,11 +879,14 @@ function GpsCard({ gps, now, movingSec: clockSec, paused, live }: { gps: GpsStat
     ? null
     : signal === 'searching'
       ? 'Finding GPS…'
-      : signal === 'lost'
-        ? 'GPS lost. Distance may come out short.'
-        : signal === 'weak'
-          ? 'GPS signal is weak.'
-          : null;
+      : paused
+        ? // Nothing is being counted while paused, so a weak or missing signal costs nothing and is not worth a warning.
+          null
+        : signal === 'lost'
+          ? 'GPS lost. Distance may come out short.'
+          : signal === 'weak'
+            ? 'GPS signal is weak.'
+            : null;
   return (
     <Card>
       <View style={styles.gpsRow}>

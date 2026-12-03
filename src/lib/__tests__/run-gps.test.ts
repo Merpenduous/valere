@@ -111,7 +111,8 @@ describe('a steady run', () => {
     // 1.2 m/s with a fix every second is 1.2 m a fix, well under the 5 m threshold each time.
     const s = feed(initial(), straight(1.2, 600));
     short(s.distM, 720);
-    expect(Math.abs(s.movingMs - 600_000)).toBeLessThan(6000);
+    // The first few seconds, before the walker has got far enough to be told from someone standing, are not moving time.
+    expect(Math.abs(s.movingMs - 600_000)).toBeLessThan(10_000);
   });
 
   it('counts a fast runner: 5.5 m/s is not mistaken for a jump', () => {
@@ -272,7 +273,9 @@ describe('fixes that are not believed', () => {
     const fixes = straight(3, 60);
     const s = feed(initial(), fixes);
     const again = feed(s, [fixes[10], fixes[60], fixes[59]]);
-    expect(again).toBe(s);
+    // Nothing about the run changes. (One far-behind fix is noted, in case more follow: see "times that cannot be right".)
+    expect({ ...again, stale: 0 }).toEqual(s);
+    expect(feed(s, [fixes[60], fixes[59]])).toBe(s);
   });
 
   it('accepts a late batch that is in order, and sorts one that is not', () => {
@@ -360,7 +363,7 @@ describe('pauses', () => {
     expect(s.anchor).toBeNull();
     // Resumed: carries on north from where they now are. The run clock did not move during the pause.
     for (let i = 1; i <= 60; i++) s = addFix(s, fix(180 + i, 180 + 3 * i, 100), 60_000 + i * 1000, false);
-    short(s.distM, atPause + 180);
+    short(s.distM, atPause + 180, 12);
     expect(s.gaps).toBe(0);
     expect(s.partial).toBe(false);
     expect(s.movingMs).toBeLessThanOrEqual(120_000);

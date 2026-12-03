@@ -29,7 +29,7 @@ try {
   const taskManager: TaskManagerModule = require('expo-task-manager');
   location = require('expo-location');
   /* eslint-enable @typescript-eslint/no-require-imports */
-  taskManager.defineTask<{ locations?: { timestamp: number; coords: { latitude: number; longitude: number; accuracy: number | null } }[] }>(
+  taskManager.defineTask<{ locations?: { timestamp: number; coords: { latitude: number; longitude: number; accuracy: number | null; speed?: number | null } }[] }>(
     RUN_LOCATION_TASK,
     async ({ data, error }) => {
       if (!sink) {
@@ -38,7 +38,7 @@ try {
         return;
       }
       if (error || !data?.locations?.length) return;
-      sink(data.locations.map((l) => ({ t: l.timestamp, lat: l.coords.latitude, lon: l.coords.longitude, acc: l.coords.accuracy })));
+      sink(data.locations.map((l) => ({ t: l.timestamp, lat: l.coords.latitude, lon: l.coords.longitude, acc: l.coords.accuracy, speed: l.coords.speed ?? null })));
     },
   );
   defined = true;
