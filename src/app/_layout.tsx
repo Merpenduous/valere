@@ -29,6 +29,7 @@ function RootNavigator() {
         <Stack.Screen name="onboarding" />
         <Stack.Screen name="workout" options={{ gestureEnabled: false }} />
         <Stack.Screen name="cardio" />
+        <Stack.Screen name="run" options={{ gestureEnabled: false }} />
         <Stack.Screen name="sleep" />
         <Stack.Screen name="biometrics" />
         <Stack.Screen name="group/join" options={{ presentation: 'modal' }} />

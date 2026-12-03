@@ -18,7 +18,8 @@ const REST_SECONDS = 90;
 // Extra touch area above and below only: sideways slop made the weight "+"
 // and the reps "−" overlap on narrow phones.
 const STEP_HIT_SLOP = { top: 6, bottom: 6, left: 0, right: 0 };
-const EFFORTS: { id: Effort; label: string; desc: string }[] = [
+/** How a set, or a run, felt. The same three words everywhere effort is asked for. */
+export const EFFORTS: { id: Effort; label: string; desc: string }[] = [
   { id: 'easy', label: 'Easy', desc: '4+ left in tank' },
   { id: 'right', label: 'Just right', desc: '2 or 3 left' },
   { id: 'hard', label: 'Hard', desc: 'Barely made it' },

@@ -20,10 +20,10 @@ import type { OnboardingAnswers, PlanCardio, PlanDay, PlanRun, Profile, RunKind,
 // ---------- Where a run is started ----------
 
 /**
- * The screen a planned run is started on. There is no run screen yet, so runs
- * are logged on the cardio screen. Swap it here when the run screen lands.
+ * The screen a planned run is started on: the run screen, with its guided
+ * timer. Cardio that is not a run is still logged on the cardio screen.
  */
-export const RUN_SCREEN = '/cardio' as const;
+export const RUN_SCREEN = '/run' as const;
 
 /**
  * Where "Start run" goes for a plan day. `sessionId` is the workout saved a
@@ -52,6 +52,11 @@ const RUN_CUES: Record<RunKind, string> = {
   intervals: 'The hard parts are quick but controlled, not a sprint. Jog or walk the easy parts until your breathing settles.',
   race: 'Start slower than you want to. Walk breaks are fine. Enjoy it.',
 };
+
+/** "Easy run", "Long run"... and "Run" for a run that was not on the plan. */
+export function runKindName(kind: RunKind | 'free'): string {
+  return kind === 'free' ? 'Run' : (RUN_NAMES[kind] ?? 'Run');
+}
 
 /** A planned run as a cardio item on a plan day. */
 export function runCardio(run: PlanRun, surface: RunnerProfile['surface']): PlanCardio {

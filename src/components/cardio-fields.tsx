@@ -21,10 +21,12 @@ type Props = {
   /** Heading for the card, e.g. the name Val gave it in the plan. Defaults to the machine. */
   title?: string;
   onRemove?(): void;
+  /** Offer only these machines, e.g. outside and the treadmill for a run. Defaults to all of them. */
+  machines?: CardioMachine[];
 };
 
 /** One cardio entry: which machine, how long, and the numbers that machine shows. */
-export function CardioFields({ form, onChange, cue, last, title, onRemove }: Props) {
+export function CardioFields({ form, onChange, cue, last, title, onRemove, machines }: Props) {
   const spec = machineSpec(form.machine);
 
   function pick(machine: CardioMachine) {
@@ -58,7 +60,7 @@ export function CardioFields({ form, onChange, cue, last, title, onRemove }: Pro
       </View>
 
       <View style={styles.chips} accessibilityLabel="Cardio machine">
-        {MACHINES.map((m) => (
+        {MACHINES.filter((m) => !machines || machines.includes(m.id)).map((m) => (
           <Chip key={m.id} label={m.label} selected={m.id === form.machine} onPress={() => pick(m.id)} />
         ))}
       </View>

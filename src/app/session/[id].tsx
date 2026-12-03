@@ -1,19 +1,22 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { CardioFields } from '@/components/cardio-fields';
+import { RunFeel } from '@/components/run-feel';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type CardioForm, emptyForm, fromForm, toForm } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
+import { withRunFeel } from '@/lib/run-log';
+import { runKindName } from '@/lib/run-plan';
 import type { CardioEntry, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 type Row = { key: string; exercise: string; setIndex: number; weight: string; reps: string; effort: WorkoutSession['sets'][number]['effort'] };
 
-/** Fix a logged workout: correct a typo'd weight, rep count or cardio number, drop a set or a cardio entry, or delete the whole workout. */
+/** Fix a logged workout: correct a typo'd weight, rep count or cardio number, change how a run felt or its notes, drop a set or a cardio entry, or delete the whole workout. */
 export default function EditSession() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const store = useStore();
@@ -179,14 +182,24 @@ function Editor({ session }: { session: WorkoutSession }) {
         </Card>
       ))}
 
-      {cardio.map((form, i) => (
-        <CardioFields
-          key={`cardio-${i}`}
-          form={form}
-          onChange={(next) => setCardio((all) => all.map((f, j) => (j === i ? next : f)))}
-          onRemove={() => setCardio((all) => all.filter((_, j) => j !== i))}
-        />
-      ))}
+      {cardio.map((form, i) => {
+        const change = (next: CardioForm) => setCardio((all) => all.map((f, j) => (j === i ? next : f)));
+        return (
+          <Fragment key={`cardio-${i}`}>
+            <CardioFields form={form} onChange={change} onRemove={() => setCardio((all) => all.filter((_, j) => j !== i))} />
+            {/* A logged run: how it felt and its notes. Its other details ride along untouched. */}
+            {form.run ? (
+              <RunFeel
+                title={runKindName(form.run.kind)}
+                effort={form.run.effort ?? null}
+                notes={form.run.notes ?? ''}
+                onEffort={(effort) => change(withRunFeel(form, { effort }))}
+                onNotes={(notes) => change(withRunFeel(form, { notes }))}
+              />
+            ) : null}
+          </Fragment>
+        );
+      })}
       <Button
         label="+ Add cardio"
         variant="ghost"
