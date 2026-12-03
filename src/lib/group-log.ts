@@ -4,9 +4,9 @@
 // phone's owner. Kept on the device as it goes, like a solo workout draft.
 import './local-storage';
 
-import { type CardioForm, cardioTitle, fromForm } from './cardio';
+import { type CardioForm, cardioTitle, formFromPlan, fromForm } from './cardio';
 import { type CoachProfile, suggestLoad } from './coach';
-import type { CardioEntry, Effort, Group, LoggedSet, PlanExercise, WorkoutSession } from './types';
+import type { CardioEntry, Effort, Group, LoggedSet, PlanCardio, PlanExercise, WorkoutSession } from './types';
 
 /** weightLb 0 means bodyweight. */
 export type GroupRow = { weightLb: number; reps: number; done: boolean };
@@ -62,18 +62,24 @@ export function partnerCandidates(groups: Group[], me: string): (GroupPerson & {
   return [...mine, ...others];
 }
 
-/** Starting rows for one person on an exercise: Val's suggestion from their history, age and effort, else the plan's. */
+/**
+ * Starting rows for one person on an exercise: Val's suggestion from their history, age and effort, else the plan's.
+ * `now` is the moment the suggestion is for (how long since they last did the lift decides whether the weight goes up).
+ * Left out, it is the time on the phone.
+ */
 export function startingRows(
   history: WorkoutSession[],
   exercise: string,
   plan?: PlanExercise,
   profile: CoachProfile | null = null,
+  now?: Date,
 ): GroupRow[] {
   const s = suggestLoad(
     history,
     exercise,
     plan ?? null,
     profile,
+    now,
   );
   const sets = plan?.sets ?? DEFAULT_SETS;
   if (!plan && s.change === 'start') s.reps = DEFAULT_REPS;
@@ -151,12 +157,22 @@ export function newGroupDraft(opts: {
     entries: Object.fromEntries(
       exercises.map((name) => {
         const pe = plan.find((p) => p.name === name);
-        return [name, Object.fromEntries(opts.people.map((p) => [p.userId, startingRows(opts.histories[p.userId] ?? [], name, pe, opts.profiles?.[p.userId] ?? null)]))];
+        return [name, Object.fromEntries(opts.people.map((p) => [p.userId, startingRows(opts.histories[p.userId] ?? [], name, pe, opts.profiles?.[p.userId] ?? null, opts.now)]))];
       }),
     ),
     sessionIds: Object.fromEntries(opts.people.map((p) => [p.userId, opts.newId()])),
     savedAt: now,
   };
+}
+
+/**
+ * Everyone's cardio form to start from, filled in from the phone owner's plan
+ * day. A planned run comes across as plain cardio for everyone, the owner
+ * included: the run belongs to the owner's running program, and partners must
+ * not have it logged as theirs. (Runs are not logged with partners yet.)
+ */
+export function groupCardioFromPlan(planned: PlanCardio, people: GroupPerson[]): Record<string, CardioForm> {
+  return Object.fromEntries(people.map((p) => [p.userId, formFromPlan({ ...planned, run: null })]));
 }
 
 /** A person's cardio counts once a time is typed in. */
@@ -174,7 +190,8 @@ export function buildSessions(draft: GroupLogDraft, finishedAt: string): { sessi
   for (const p of draft.people) {
     let cardio: CardioEntry[] = [];
     if (hasCardio(draft, p.userId)) {
-      const res = fromForm(draft.cardio![p.userId]);
+      // Runs are not logged with partners: whatever a draft carries, nobody is saved with the owner's run.
+      const res = fromForm({ ...draft.cardio![p.userId], run: null });
       if ('error' in res) {
         errors.push(`${p.name}: ${res.error}`);
         continue;

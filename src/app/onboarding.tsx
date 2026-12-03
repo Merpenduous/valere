@@ -49,6 +49,8 @@ export default function Onboarding() {
   const [minutes, setMinutes] = useState<OnboardingAnswers['minutes']>(45);
   const [equipment, setEquipment] = useState<Equipment>('gym');
   const [limits, setLimits] = useState<Limitation[]>([]);
+  // Optional: go on to the running setup once the first plan is saved.
+  const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Blacked-out days from an earlier setup carry over and can't be picked.
@@ -107,7 +109,8 @@ export default function Onboarding() {
       await store.saveProfile(name.trim(), answers);
       const plan = await generatePlan(answers, store.social);
       await store.savePlan(plan);
-      router.replace('/');
+      if (running) router.replace({ pathname: '/runner', params: { from: 'onboarding' } });
+      else router.replace('/');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong. Try again.');
     } finally {
@@ -230,6 +233,14 @@ export default function Onboarding() {
             <Chip key={l.id} label={l.label} selected={limits.includes(l.id)} onPress={() => toggleLimit(l.id)} style={styles.flex} />
           ))}
         </Row>
+      </Section>
+      <Section title="Training for a run?" sub="Optional. Val can add a running program around your lifting days. You can also set this up later from the Plan tab.">
+        <Chip
+          label="Yes, set up my running plan next"
+          description="A first 5K, 5K, 10K or half marathon"
+          selected={running}
+          onPress={() => setRunning((cur) => !cur)}
+        />
       </Section>
     </Screen>
   );

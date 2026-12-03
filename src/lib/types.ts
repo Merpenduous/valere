@@ -20,6 +20,109 @@ export type OnboardingAnswers = {
   limitations: Limitation[];
   /** Machines and gear the person scanned with the camera. Val plans around them. */
   scannedEquipment?: ScannedEquipment[];
+  /** Set when the person is following a running program. Older profiles don't have it. */
+  runner?: RunnerProfile | null;
+};
+
+// ---------- Running ----------
+
+/** What the runner is training for. `first_5k` is the run/walk program for people new to running. */
+export type RunGoal = 'first_5k' | '5k' | '10k' | 'half';
+/** The longest the person can run without stopping today. */
+export type RunAbility = 'none' | 'run_5min' | 'run_15min' | 'run_30min' | 'run_60min';
+export type RunKind = 'run_walk' | 'easy' | 'long' | 'tempo' | 'intervals' | 'race';
+export type RunStepKind = 'warmup' | 'run' | 'walk' | 'tempo' | 'hard' | 'recover' | 'cooldown';
+
+export type RunnerProfile = {
+  goal: RunGoal;
+  ability: RunAbility;
+  runsPerWeek: 3 | 4;
+  /** Days the person likes to run, 0 = Monday ... 6 = Sunday. */
+  runDays?: number[];
+  /** Day for the long run, 0 = Monday ... 6 = Sunday. */
+  longRunDay?: number;
+  /** Race day as YYYY-MM-DD, when there is one. */
+  raceDate?: string | null;
+  surface: 'outdoor' | 'treadmill';
+  /** Monday of the week the program started, as YYYY-MM-DD. */
+  startedOn: string;
+  /** Where the runner is in the program, counted in weeks from 0. */
+  step: number;
+  /** Monday of the week `step` applies to, as YYYY-MM-DD. */
+  stepWeek: string;
+  /** This week repeats the step about 10% lighter, with no tempo or interval run, after a week that felt hard. */
+  lighter?: boolean;
+  /**
+   * Two weeks on each step instead of one. Fixed when the program starts or
+   * restarts: `step` counts weeks at this pace, so a birthday or a changed
+   * limitation part-way through never moves the runner.
+   */
+  slow?: boolean;
+  /** Which harder sessions the program may use: all, tempo only, or none. Fixed with `slow`. */
+  quality?: 'all' | 'tempo' | 'none';
+  /** Monday of the week a run/walk rung was last skipped. The next skip needs two all-easy weeks after it. */
+  skippedOn?: string;
+  /** Time away from running: the step and the running minutes of the last week run, and the idle weeks already allowed for. */
+  off?: { from: number; weeks: number; minutes?: number };
+  /** This week has no tempo or interval run: the first week back after time off. */
+  easyWeek?: boolean;
+  /** The run/walk rung (0 = first) the program starts from after a long break put the runner back on the ladder. */
+  entryRung?: number;
+  /** Race day is behind the runner. Running stays easy and steady, never past this step. */
+  peakStep?: number;
+  /** This is the week after a race that had no date: short and easy. */
+  afterRace?: boolean;
+  /** The weekday (0 = Monday) of last week's last hard run, so this week does not put a hard run the day after it. */
+  prevHardDay?: number | null;
+  /**
+   * The last week the runner actually ran, written down when that week is
+   * left behind: its Monday, its step, and the running minutes and long-run
+   * minutes the plan had for it. Time off is always measured from here.
+   */
+  ran?: { week: string; step: number; minutes: number; long: number };
+  /** This week's long run is no longer than this many minutes: about 10 more than the longest run done in the last three weeks. */
+  longCapMin?: number;
+  /** This week no easy run is longer than this many minutes. Set when the runs a week change, so no single run grows that week. */
+  easyCapMin?: number;
+  /**
+   * The longest run really done in the three weeks before this one, in
+   * minutes of running, from the log. Written each time the program moves on
+   * (left off when nothing was logged). Race day is held to it.
+   */
+  recentLongMin?: number;
+  /** Race day is behind the runner and the plan had not finished building, so it carries on building with no race at the end. */
+  building?: boolean;
+};
+
+/** One stretch of a run, repeated `reps` times: "run 2 min, walk 2 min" x 6. */
+export type RunBlock = { reps: number; steps: { kind: RunStepKind; seconds: number }[] };
+
+/** One planned run. `week` of `of` is where it sits in the program. */
+export type PlanRun = {
+  kind: RunKind;
+  blocks: RunBlock[];
+  /** Miles, when the run is a set distance (race day). */
+  distanceMi?: number | null;
+  week: number;
+  of: number;
+};
+
+/** What a logged run adds to a cardio entry. */
+export type RunDetail = {
+  kind: RunKind | 'free';
+  source: 'manual' | 'timer' | 'gps';
+  effort?: Effort | null;
+  /** Up to 500 characters. */
+  notes?: string;
+  plannedMinutes?: number;
+  /** Minutes of running in the planned run: no walk breaks, and not the walk at each end. Saved with the run so a week's running can be added up later. */
+  plannedRunMinutes?: number;
+  stepsDone?: number;
+  stepsTotal?: number;
+  /** Seconds spent moving, when the phone tracked it. */
+  movingSec?: number;
+  /** Time for each mile, up to 30. */
+  splits?: { mi: number; sec: number }[];
 };
 
 /** Movement pattern an exercise trains. Matches the slots the plan builder fills. */
@@ -77,6 +180,8 @@ export type PlanCardio = {
   inclinePct?: number | null;
   /** One plain tip on pace or effort. */
   cue: string;
+  /** The planned run, when this cardio is a run from the running program. */
+  run?: PlanRun | null;
 };
 
 export type PlanDay = {
@@ -124,6 +229,8 @@ export type CardioEntry = {
   floors?: number | null;
   strokeRate?: number | null;
   cadenceRpm?: number | null;
+  /** Set when this entry is a run. */
+  run?: RunDetail | null;
 };
 
 export type WorkoutSession = {

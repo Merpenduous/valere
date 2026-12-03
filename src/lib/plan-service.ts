@@ -3,36 +3,64 @@ import { httpsCallable } from 'firebase/functions';
 import { firebase } from './firebase';
 import { cleanPlanCardio } from './cardio';
 import { applySchedule, buildRulePlan, isValidPlan, mondayOf, withRuleCardio, withSchedule } from './plan';
-import type { OnboardingAnswers, WeeklyPlan } from './types';
+import { aiRunConstraints, aiRunWeek, type AiRunWeek, answersForCoach, coachRunnerPlan } from './run-ai';
+import { replaceRuns, weekDone } from './run-plan';
+import { planRunWeek } from './run-program';
+import type { OnboardingAnswers, WeeklyPlan, WorkoutSession } from './types';
+
+type PlanRequest = { answers: Omit<OnboardingAnswers, 'runner'> | OnboardingAnswers; weekStart: string; runWeek?: AiRunWeek };
 
 /**
  * Ask the AI coach for a plan. Falls back to the built-in rule-based plan when
  * there is no backend, the user isn't signed in, or the service fails, so
  * onboarding always finishes.
+ *
+ * Someone following the running program gets this week's runs worked out by
+ * the built-in rules on both paths, and no cardio finisher: the runs are the
+ * cardio. The coach is told what the runs are (kind, length, a short label)
+ * and where they may go, and chooses their days around the lifts. Its choice
+ * is checked here; if it breaks any rule the built-in rules place the runs
+ * around the coach's lifts instead. The running profile itself is not sent.
+ *
+ * `sessions` are the person's logged workouts. A run already done this week
+ * stays on the day it was done on every path: the coach is told it is fixed
+ * there, and a placing that moves or repeats it is not used.
  */
-export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean): Promise<WeeklyPlan> {
+export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean, sessions: WorkoutSession[] = []): Promise<WeeklyPlan> {
   // Blacked-out days are resolved here, so both the coach and the rules skip them.
   const answers = withSchedule(picked);
-  const weekStart = mondayOf(new Date());
+  const today = new Date();
+  const weekStart = mondayOf(today);
+  const runner = answers.runner ?? null;
   if (firebase && signedIn) {
     try {
-      const call = httpsCallable<{ answers: OnboardingAnswers; weekStart: string }, { plan: WeeklyPlan }>(
-        firebase.functions,
-        'generatePlan',
-        { timeout: 120_000 },
-      );
-      const { data } = await call({ answers, weekStart });
-      const raw = data?.plan;
-      const plan = {
-        ...(raw ?? {}),
-        weekStart,
-        // Cardio is checked here so a stray machine name never reaches the logger.
-        days: Array.isArray(raw?.days) ? raw.days.map((d) => ({ ...d, exercises: d.exercises ?? [], cardio: cleanPlanCardio(d.cardio) })) : [],
-      };
-      if (isValidPlan(plan)) return applySchedule(plan, answers);
+      const call = httpsCallable<PlanRequest, { plan: WeeklyPlan }>(firebase.functions, 'generatePlan', { timeout: 120_000 });
+      if (runner) {
+        const week = planRunWeek(runner, answers, today);
+        const done = weekDone(week.runs, sessions, today);
+        const limits = aiRunConstraints(answers, week, done);
+        // Two runs done on one day cannot both be shown to the coach as fixed (it places one run a day), so the rules place that week.
+        const tellable = new Set(done.fixed.map((f) => f.dayOfWeek)).size === done.fixed.length;
+        const runWeek = tellable ? aiRunWeek(week.runs, limits, limits.doneDays) : null;
+        const { data } = await call({ answers: answersForCoach(answers), weekStart, ...(runWeek ? { runWeek } : {}) });
+        const built = coachRunnerPlan(data?.plan, answers, week, today, weekStart, runWeek !== null, sessions);
+        if (built) return built.plan;
+      } else {
+        // Someone who stopped running still has an empty `runner` on their answers. It is not sent either.
+        const { data } = await call({ answers: answersForCoach(answers), weekStart });
+        const raw = data?.plan;
+        const plan = {
+          ...(raw ?? {}),
+          weekStart,
+          // Cardio is checked here so a stray machine name never reaches the logger.
+          days: Array.isArray(raw?.days) ? raw.days.map((d) => ({ ...d, exercises: d.exercises ?? [], cardio: cleanPlanCardio(d.cardio) })) : [],
+        };
+        if (isValidPlan(plan)) return applySchedule(plan, answers);
+      }
     } catch {
       // fall through to rules
     }
   }
+  if (runner) return replaceRuns(buildRulePlan(answers, today), answers, today, sessions).plan;
   return withRuleCardio(buildRulePlan(answers), answers);
 }

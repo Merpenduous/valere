@@ -18,6 +18,7 @@ import {
   sessionsToCsv,
   type WeightUnit,
 } from '@/lib/data-transfer';
+import { restoreRunner } from '@/lib/runner-setup';
 import { deleteAllHealthData } from '@/lib/sleep-store';
 import { useFocusData } from '@/lib/use-async';
 
@@ -150,6 +151,11 @@ export default function DataScreen() {
         await store.savePlan(preview.result.plan);
         planNote = ' Your plan from the backup is back too.';
       }
+      if (preview.result.runner) {
+        // Only when there is no running program here already: the one on this account always wins.
+        // This week's runs go on the plan straight away, the same way saving the running plan puts them there.
+        await restoreRunner(store, preview.result.runner, new Date());
+      }
       setDone(`Added ${plural(preview.fresh.length, 'workout')} to your history.${planNote}`);
       setPicked(null);
       await reload();
@@ -207,6 +213,9 @@ export default function DataScreen() {
                 <Text style={type.small}>{plural(preview.result.skippedRows, 'row')} had no date or reps and were skipped.</Text>
               ) : null}
               {preview.result.plan && !data.plan ? <Text style={type.small}>Your plan from the backup will be restored.</Text> : null}
+              {preview.result.planSkipped && !data.plan ? (
+                <Text style={type.small}>The plan in this backup can’t be read, so it will be left out. Your workouts will still be restored.</Text>
+              ) : null}
               {!preview.result.unitKnown ? (
                 <View style={{ gap: space.sm }}>
                   <Text style={[type.body, { fontWeight: '600' }]}>The weights in this file are in</Text>

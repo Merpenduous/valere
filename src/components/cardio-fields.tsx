@@ -4,6 +4,7 @@ import { HowToLink } from '@/components/how-to-link';
 import { Card, Chip, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { type CardioForm, entrySummary, MACHINES, machineSpec } from '@/lib/cardio';
+import { isRunMachine } from '@/lib/run';
 import type { CardioEntry, CardioMachine } from '@/lib/types';
 
 // A treadmill can decline, so incline needs a minus sign. Android's number
@@ -20,10 +21,12 @@ type Props = {
   /** Heading for the card, e.g. the name Val gave it in the plan. Defaults to the machine. */
   title?: string;
   onRemove?(): void;
+  /** Offer only these machines, e.g. outside and the treadmill for a run. Defaults to all of them. */
+  machines?: CardioMachine[];
 };
 
 /** One cardio entry: which machine, how long, and the numbers that machine shows. */
-export function CardioFields({ form, onChange, cue, last, title, onRemove }: Props) {
+export function CardioFields({ form, onChange, cue, last, title, onRemove, machines }: Props) {
   const spec = machineSpec(form.machine);
 
   function pick(machine: CardioMachine) {
@@ -37,7 +40,8 @@ export function CardioFields({ form, onChange, cue, last, title, onRemove }: Pro
       const v = form.values[f.key];
       if (v !== undefined) values[f.key] = v;
     }
-    onChange({ machine, time: form.time, values });
+    // A logged run keeps its run details when it moves between outside and the treadmill.
+    onChange({ machine, time: form.time, values, ...(form.run && isRunMachine(machine) ? { run: form.run } : {}) });
   }
 
   const [mins, secs = ''] = form.time.split(':');
@@ -56,7 +60,7 @@ export function CardioFields({ form, onChange, cue, last, title, onRemove }: Pro
       </View>
 
       <View style={styles.chips} accessibilityLabel="Cardio machine">
-        {MACHINES.map((m) => (
+        {MACHINES.filter((m) => !machines || machines.includes(m.id)).map((m) => (
           <Chip key={m.id} label={m.label} selected={m.id === form.machine} onPress={() => pick(m.id)} />
         ))}
       </View>

@@ -198,26 +198,53 @@ export function withSchedule(answers: OnboardingAnswers): OnboardingAnswers {
 }
 
 /**
+ * A day that is only a run from the running program: no lifts, and a planned
+ * run as its cardio. Run days are placed around the lifting days by the
+ * running program, so they are not part of the lifting schedule.
+ */
+export function isRunOnlyDay(day: Pick<PlanDay, 'exercises' | 'cardio'>): boolean {
+  return day.exercises.length === 0 && (day.cardio ?? []).some((c) => c.run);
+}
+
+/** The days the lifting schedule is made of: every day that is not only a run. */
+export function scheduleDays(plan: Pick<WeeklyPlan, 'days'>): PlanDay[] {
+  return plan.days.filter((d) => !isRunOnlyDay(d));
+}
+
+/**
  * Move a plan's sessions onto the chosen days, keeping their order. Used when
  * the AI coach returns a plan on different days than the person picked.
+ * Run-only days are not sessions of the schedule: they are neither counted
+ * nor cut off.
  */
 export function applySchedule(plan: WeeklyPlan, answers: OnboardingAnswers): WeeklyPlan {
   if (!answers.trainingDays?.length && !blackoutsOf(answers).length) return plan;
   const schedule = scheduleFor(answers);
-  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek).slice(0, schedule.length);
+  const runDays = plan.days.filter(isRunOnlyDay);
+  const days = scheduleDays(plan).sort((a, b) => a.dayOfWeek - b.dayOfWeek).slice(0, schedule.length);
   if (days.length !== schedule.length) return plan;
-  return moveDays({ ...plan, days }, schedule);
+  return moveDays({ ...plan, days: runDays.length ? [...days, ...runDays] : days }, schedule);
 }
 
 /**
  * Put a plan's sessions on new weekdays, keeping their order. `schedule`
- * must have one day per session.
+ * must have one day per session. Run-only days stay where they are; when a
+ * session lands on one, the run joins that session's cardio so no run is
+ * lost. (The running program then places the runs afresh, see run-plan.)
  */
 export function moveDays(plan: WeeklyPlan, schedule: number[]): WeeklyPlan {
   const target = [...schedule].sort((a, b) => a - b);
-  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+  const runDays = plan.days.filter(isRunOnlyDay);
+  const days = scheduleDays(plan).sort((a, b) => a.dayOfWeek - b.dayOfWeek);
   if (days.length !== target.length) return plan;
-  return { ...plan, days: days.map((d, i) => ({ ...d, id: `day-${target[i]}`, dayOfWeek: target[i] })) };
+  const moved = days.map((d, i) => ({ ...d, id: `day-${target[i]}`, dayOfWeek: target[i] }));
+  if (!runDays.length) return { ...plan, days: moved };
+  const merged = moved.map((d) => {
+    const runs = runDays.filter((r) => r.dayOfWeek === d.dayOfWeek).flatMap((r) => r.cardio ?? []);
+    return runs.length ? { ...d, cardio: [...(d.cardio ?? []), ...runs] } : d;
+  });
+  const kept = runDays.filter((r) => !target.includes(r.dayOfWeek));
+  return { ...plan, days: [...merged, ...kept].sort((a, b) => a.dayOfWeek - b.dayOfWeek) };
 }
 
 export const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];

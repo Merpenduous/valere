@@ -10,13 +10,14 @@ import { newSessionId, Stepper } from '@/components/workout-logger';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type CoachProfile, type Suggestion, suggestLoad } from '@/lib/coach';
-import { emptyForm, formFromPlan, lastCardioOn } from '@/lib/cardio';
+import { emptyForm, lastCardioOn } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
 import {
   buildSessions,
   clearGroupDraft,
   doneSets,
   exerciseSuggestions,
+  groupCardioFromPlan,
   type GroupLogDraft,
   type GroupPerson,
   type GroupRow,
@@ -116,7 +117,7 @@ export default function GroupLogScreen() {
           const plannedCardio = planDay?.cardio?.[0];
           setDraft(
             plannedCardio
-              ? { ...next, cardio: Object.fromEntries(people.map((p) => [p.userId, formFromPlan(plannedCardio)])) }
+              ? { ...next, cardio: groupCardioFromPlan(plannedCardio, people) }
               : next,
           );
         }}

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+
 export const SYSTEM_PROMPT = `You are Val, the coach inside Valere, a strength training app for beginners.
 You write one week of training for one person from their onboarding answers.
 
@@ -13,18 +15,108 @@ Principles:
 - For timed holds such as planks, set timed to true and put seconds in reps.
 - Cardio goes in each day's cardio list, never in exercises. Add it when it serves their goals (fat loss, general health, training for an event) or they ask for it in goalNote: usually one steady 10 to 20 minute finisher after the lifts, at a pace where they can still talk. If they train 4 or 5 days, one day may be cardio only: leave its exercises empty and give it 20 to 40 minutes. Use an empty cardio list on days without cardio, and for people who only want strength or muscle.
 - Cardio machine must be one they have: treadmill, bike, elliptical, rower or stairs only with gym equipment; otherwise outdoor (a walk or run outside) or other. For a treadmill or elliptical give a starting inclinePct; use null elsewhere. Pick low-impact options (bike, elliptical, incline walk) for sore knees. Cardio minutes count toward the session's time limit, so drop a strength move if needed. Each cardio item has a short name ("Incline walk") and one cue about pace or effort.
+- runIndex on a cardio item is null unless the message has a <runWeek> block. Without one, never write a run from a running program.
 - Each cue is one short, concrete form tip in plain words.
 - The rationale is 2 to 3 friendly sentences addressed to the person ("you"), explaining why the week looks the way it does. No jargon.
 
 You are not giving medical advice. If they listed an injury, keep movements conservative rather than refusing.`;
 
+/**
+ * Extra rules for someone following the running program. Only sent when the
+ * request has a valid runWeek, so everyone else gets the prompt they always got.
+ */
+export const RUN_WEEK_RULES = `Running week. The message has a <runWeek> block: this person follows a running program, and this week's runs are already decided. You decide which day each run goes on, and fit the strength work around them.
+- Schedule exactly the runs in runWeek.runs, each exactly once. For each run, add one cardio item on its day with runIndex set to the run's index, minutes set to the run's minutes, machine "outdoor", inclinePct null, and a short name and cue. The app fills in the run itself.
+- Never invent, split, merge, shorten, lengthen or drop a run. Add no other cardio this week: the runs are the cardio, so every cardio item has a runIndex.
+- At most one run a day. A day may be a run alone: leave its exercises empty.
+- Never put a run on a day in blackoutDays. The one exception is the race, which goes on raceDay when raceDay is given.
+- A run with hard true is a hard run. Keep hard runs at least 48 hours apart: never on back-to-back days, and never on Monday and Sunday of the same week. prevHardDay is the day of last week's last hard run: if it is 6, put no hard run on day 0.
+- If longRunDay is given and open, the long run goes on it. If latestLongRunDay is given, the long run goes no later than that day. Leave the days in keepFreeDays without a run. If runDays is given, prefer those days for the runs.
+- Keep at least one day with no run and no lifting.
+- Schedule the strength days as you otherwise would: the same number of them, and exactly trainingDays when given. Easy runs may share a lifting day.
+- Where another day works, keep a hard run off a heavy lower-body day and off the day after one.
+- In a week with a long run, tempo run or race, lighten the lower-body work on the days next to it, and say so in the rationale.
+- If the rules cannot all be met, keep the long run on longRunDay first, and say in the rationale what gave way.`;
+
+/**
+ * Extra rules for a running week that is already part-way through: some runs
+ * are done, or some days have passed. Only added when the request says so, so
+ * a week with nothing done gets the running rules exactly as before.
+ */
+export const RUN_WEEK_DONE_RULES = `- Part of this week has already happened. A run with doneDay has already been done on that day: put it on exactly that day, once, and never schedule it again on another day. It still counts as a hard run on that day when hard is true.
+- If firstOpenDay is given, every run without doneDay goes on firstOpenDay or a later day. The one exception is the race, which stays on raceDay.`;
+
+const weekday = z.number().int().min(0).max(6);
+
+/**
+ * This week's runs and where they may go, as the app sends them. The app
+ * decides what the runs are and keeps the full run; Val only sees enough to
+ * choose a day for each. Anything else in the request is refused.
+ */
+export const RunWeekSchema = z
+  .object({
+    runs: z
+      .array(
+        z
+          .object({
+            index: z.number().int().min(0).max(6),
+            kind: z.enum(['run_walk', 'easy', 'long', 'tempo', 'intervals', 'race']),
+            minutes: z.number().int().min(1).max(600),
+            // What the app's own run label is made of, and nothing else.
+            label: z.string().min(1).max(80).regex(/^[A-Za-z0-9 ×:,.]+$/),
+            hard: z.boolean(),
+            // The day a run was already done on this week. Left out for a run still to do.
+            doneDay: weekday.optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(7),
+    blackoutDays: z.array(weekday).max(7),
+    longRunDay: weekday.nullable(),
+    raceDay: weekday.nullable(),
+    runDays: z.array(weekday).max(7),
+    prevHardDay: weekday.nullable(),
+    latestLongRunDay: weekday.nullable(),
+    keepFreeDays: z.array(weekday).max(7),
+    // Today, when the week is part-way through. Left out on a Monday.
+    firstOpenDay: weekday.optional(),
+  })
+  .strict()
+  // Runs are numbered 0, 1, 2... in the order given, so a runIndex can only mean one run.
+  .refine((w) => w.runs.every((r, i) => r.index === i));
+
+export type RunWeekInput = z.infer<typeof RunWeekSchema>;
+
+/** The request's runWeek when it is exactly the shape the app sends, otherwise null: the week is then planned with no runs. */
+export function parseRunWeek(raw: unknown): RunWeekInput | null {
+  if (raw === undefined || raw === null) return null;
+  const parsed = RunWeekSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The system prompt for a request: the running rules are only added for a running week. */
+export function systemPrompt(runWeek?: RunWeekInput | null): string {
+  if (!runWeek) return SYSTEM_PROMPT;
+  const partDone = runWeek.firstOpenDay !== undefined || runWeek.runs.some((r) => r.doneDay !== undefined);
+  return `${SYSTEM_PROMPT}\n\n${RUN_WEEK_RULES}${partDone ? `\n${RUN_WEEK_DONE_RULES}` : ''}`;
+}
+
 type ScannedForPrompt = { name?: unknown; kind?: unknown; exercises?: { name?: unknown; slot?: unknown; hardOn?: unknown }[] };
 
-/** Only what Val needs from each scanned machine, so the prompt stays short. */
-function slimAnswers(answers: unknown): unknown {
+/**
+ * Only what Val needs from the answers. Each scanned machine is cut down so
+ * the prompt stays short, and the running profile is never passed on: the
+ * runs Val may schedule come only from a checked runWeek.
+ */
+export function slimAnswers(answers: unknown): unknown {
   if (!answers || typeof answers !== 'object') return answers;
-  const a = answers as { scannedEquipment?: ScannedForPrompt[] };
-  if (!Array.isArray(a.scannedEquipment)) return answers;
+  let a = answers as { scannedEquipment?: ScannedForPrompt[] };
+  if (!Array.isArray(answers) && 'runner' in answers) {
+    const { runner: _runner, ...rest } = answers as { runner?: unknown };
+    a = rest;
+  }
+  if (!Array.isArray(a.scannedEquipment)) return a;
   return {
     ...a,
     scannedEquipment: a.scannedEquipment.slice(0, 30).map((m) => ({
@@ -35,8 +127,10 @@ function slimAnswers(answers: unknown): unknown {
   };
 }
 
-export function buildPrompt(answers: unknown): string {
-  return `Here are the person's onboarding answers as JSON. Write their week.\n\n<answers>\n${JSON.stringify(slimAnswers(answers), null, 2)}\n</answers>`;
+export function buildPrompt(answers: unknown, runWeek?: RunWeekInput | null): string {
+  const base = `Here are the person's onboarding answers as JSON. Write their week.\n\n<answers>\n${JSON.stringify(slimAnswers(answers), null, 2)}\n</answers>`;
+  if (!runWeek) return base;
+  return `${base}\n\nHere are this week's runs and where they may go, as JSON. Give each run a day.\n\n<runWeek>\n${JSON.stringify(runWeek, null, 2)}\n</runWeek>`;
 }
 
 export const SCAN_SYSTEM_PROMPT = `You are Val, the coach inside Valere, a strength training app for beginners.

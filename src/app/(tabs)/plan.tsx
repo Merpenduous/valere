@@ -4,17 +4,22 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
-import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
+import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
-import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, moveDays, replaceExercise, todaysDay } from '@/lib/plan';
+import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
+import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, weekParts, withBlackouts, withLiftDays } from '@/lib/run-plan';
+import { runLabel } from '@/lib/run-program';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
+import { runDraftDayId } from '@/lib/run-draft';
 import { draftDayId } from '@/lib/workout-draft';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+/** Said once under a run that was logged but stopped well short. It never scolds. */
+const RUN_STARTED_NOTE = 'You logged part of this run. It is still here if you want another go.';
 
 function listDays(days: number[]): string {
   const names = days.map((d) => DAY_NAMES[d]);
@@ -30,7 +35,9 @@ export default function PlanScreen() {
   const store = useStore();
   const { data, error, loading, reload } = useFocusData(async () => {
     const [plan, sessions, profile] = await Promise.all([store.getPlan(), store.listSessions(), store.getProfile()]);
-    return { plan, sessions, profile };
+    // A runner's plan moves on to this week's runs the first time it is opened in a new week.
+    const week = await ensureRunWeek(store, new Date(), { profile, plan, sessions }).catch(() => null);
+    return { plan: week ? week.plan : plan, sessions, profile: week ? week.profile : profile };
   });
   const [rebuilding, setRebuilding] = useState(false);
   const [swapping, setSwapping] = useState<string | null>(null);
@@ -62,15 +69,24 @@ export default function PlanScreen() {
   const doneDayIds = new Set(doneThisWeek.map((s) => s.planDayId));
   const today = todaysDay(plan);
   const todayDow = (new Date().getDay() + 6) % 7;
-  const planDays = new Set(plan.days.map((d) => d.dayOfWeek));
+  // The lifting schedule: every day but the ones that are only a run.
+  const liftDays = scheduleDays(plan);
+  const planDays = new Set(liftDays.map((d) => d.dayOfWeek));
+  const runDays = new Set(plan.days.filter(hasRun).map((d) => d.dayOfWeek));
+  const running = runDays.size > 0;
+  const now = new Date();
+  const sessions = data?.sessions ?? [];
+  const parts = running ? weekParts(plan, sessions, now) : null;
   // Re-read on every focus (data changes then), so it's fresh after a paused workout.
   const scannedCount = data?.profile?.answers?.scannedEquipment?.length ?? 0;
   const pausedDayId = data ? draftDayId(store.userId, store.userId) : null;
+  const pausedRunDayId = data ? runDraftDayId(store.userId, store.userId) : null;
   const answers = data?.profile?.answers ?? null;
   const blackouts = pendingBlackouts ?? blackoutsOf(answers);
   const blocked = new Set(blackouts);
   const editing = picks !== null;
-  const stillPlanned = plan.days.map((d) => d.dayOfWeek).filter((d) => blocked.has(d));
+  const stillPlanned = liftDays.map((d) => d.dayOfWeek).filter((d) => blocked.has(d));
+  const runNote = runWeekNote(plan, answers, now, sessions);
 
   async function saveAnswers(next: OnboardingAnswers) {
     await store.saveProfile(data?.profile?.displayName ?? '', next);
@@ -88,7 +104,11 @@ export default function PlanScreen() {
     setPendingBlackouts(next);
     if (adding && picks?.includes(dow)) setPicks(picks.filter((d) => d !== dow));
     try {
-      await saveAnswers({ ...answers, blackoutDays: next });
+      // Runs never sit on a blacked-out day, so the ones still to do are placed again right away.
+      // A run already done this week stays where it was done.
+      const edit = withBlackouts(plan, answers, next, new Date(), sessions);
+      await saveAnswers(edit.answers);
+      if (edit.plan) await store.savePlan(edit.plan);
       await reload();
     } catch {
       setDayNote('Could not save that. Try again.');
@@ -112,14 +132,11 @@ export default function PlanScreen() {
     setSavingDays(true);
     setDayNote(null);
     try {
-      const next: OnboardingAnswers = {
-        ...answers,
-        daysPerWeek: picks.length as OnboardingAnswers['daysPerWeek'],
-        trainingDays: picks,
-      };
-      await saveAnswers(next);
       // Same number of days: keep the workouts and move them. A new count needs new workouts.
-      await store.savePlan(picks.length === plan.days.length ? moveDays(plan, picks) : await generatePlan(next, store.social));
+      // Only the lifting days move; a runner's runs are then placed around them again.
+      const edit = withLiftDays(plan, answers, picks, new Date(), sessions);
+      await saveAnswers(edit.answers);
+      await store.savePlan(edit.plan ?? (await generatePlan(edit.answers, store.social, sessions)));
       setPicks(null);
       await reload();
     } catch {
@@ -133,7 +150,7 @@ export default function PlanScreen() {
     if (!answers) return;
     setRebuilding(true);
     try {
-      await store.savePlan(await generatePlan(answers, store.social));
+      await store.savePlan(await generatePlan(answers, store.social, sessions));
       await reload();
     } finally {
       setRebuilding(false);
@@ -171,7 +188,7 @@ export default function PlanScreen() {
         </View>
         <View style={{ alignItems: 'flex-end', gap: space.sm }}>
           <Text style={{ color: colors.green, fontWeight: '700' }}>
-            {doneThisWeek.length} of {plan.days.length} done
+            {parts ? parts.done : doneThisWeek.length} of {parts ? parts.total : plan.days.length} done
           </Text>
         </View>
       </View>
@@ -181,12 +198,13 @@ export default function PlanScreen() {
           const isToday = i === todayDow;
           const off = blocked.has(i);
           const train = editing ? picks.includes(i) : planDays.has(i);
+          const run = !editing && runDays.has(i);
           const lit = isToday && !editing && !off;
           return (
             <Pressable
               key={i}
               accessibilityRole="button"
-              accessibilityLabel={`${DAY_NAMES[i]}${off ? ', blacked out' : train ? ', training day' : ''}`}
+              accessibilityLabel={`${DAY_NAMES[i]}${off ? ', blacked out' : train && run ? ', lifting and run day' : train ? ', training day' : run ? ', run day' : ''}`}
               accessibilityState={{ selected: train }}
               accessibilityHint={
                 answers ? `${editing ? 'Tap to add or remove. ' : ''}Long-press to ${off ? 'bring this day back' : 'black out this day for new plans'}.` : undefined
@@ -198,6 +216,7 @@ export default function PlanScreen() {
               delayLongPress={350}
               style={({ pressed }) => [
                 styles.day,
+                run && { borderColor: colors.green },
                 train && { borderColor: colors.blue },
                 editing && train && { backgroundColor: colors.blueSoft },
                 lit && { backgroundColor: colors.blue, borderColor: colors.blue },
@@ -215,7 +234,10 @@ export default function PlanScreen() {
               {off ? (
                 <Text style={styles.offTag}>OFF</Text>
               ) : (
-                <View style={[styles.dot, { backgroundColor: lit ? '#FFFFFF' : train ? colors.orange : 'transparent' }]} />
+                <View style={styles.dots}>
+                  {train || !run ? <View style={[styles.dot, { backgroundColor: lit ? '#FFFFFF' : train ? colors.orange : 'transparent' }]} /> : null}
+                  {run ? <View style={[styles.dot, { backgroundColor: lit ? '#FFFFFF' : colors.green }]} /> : null}
+                </View>
               )}
             </Pressable>
           );
@@ -227,9 +249,10 @@ export default function PlanScreen() {
             ? `Pick at least 2 days (${picks.length} picked).`
             : picks.length > 5
               ? `Pick up to 5 days (${picks.length} picked).`
-              : picks.length === plan.days.length
+              : picks.length === liftDays.length
                 ? `${picks.length} days. Your workouts move to the days you picked.`
                 : `${picks.length} days. Val will build new workouts for ${picks.length} days a week.`}
+          {answers?.runner ? ' These are your lifting days. Your runs are placed around them.' : ''}
         </Text>
       ) : answers ? (
         <Text style={type.small}>
@@ -239,6 +262,7 @@ export default function PlanScreen() {
           {stillPlanned.length ? ` This week still has ${listDays(stillPlanned)}; tap Edit days to move ${stillPlanned.length === 1 ? 'it' : 'them'}.` : ''}
         </Text>
       ) : null}
+      {running && !editing ? <Text style={type.small}>Orange dots are lifting days. Green dots are runs.</Text> : null}
       {dayNote ? <Text style={[type.small, { color: colors.ink }]}>{dayNote}</Text> : null}
       {editing ? (
         <View style={styles.editRow}>
@@ -255,26 +279,38 @@ export default function PlanScreen() {
         <Button
           label="Edit days"
           variant="ghost"
-          accessibilityHint="Choose which days of the week you train."
+          accessibilityHint={running ? 'Choose which days of the week you lift. Your runs are placed around them.' : 'Choose which days of the week you train.'}
           onPress={() => {
             setDayNote(null);
-            setPicks(plan.days.map((day) => day.dayOfWeek).filter((day) => !blocked.has(day)).sort((a, b) => a - b));
+            setPicks(liftDays.map((day) => day.dayOfWeek).filter((day) => !blocked.has(day)).sort((a, b) => a - b));
           }}
         />
       ) : null}
+
+      {runNote ? <Tip>{runNote}</Tip> : null}
 
       <CoachCard title={plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
 
       {plan.days.map((day) => {
         const isNext = today?.day.id === day.id;
-        const done = doneDayIds.has(day.id);
+        const withRun = hasRun(day);
+        const lifts = day.exercises.length > 0;
+        const dp = withRun ? dayParts(day, sessions, now, plan) : null;
+        const runStarted = dp?.runStatus === 'started';
+        // With a run on the day, the lifts and the run are ticked off separately.
+        const done = dp ? dp.run === true && dp.lifts !== false : doneDayIds.has(day.id);
+        const liftsDone = dp ? dp.lifts === true : done;
+        const partDone = !dp || done ? '' : dp.lifts ? ' · LIFTS DONE' : dp.run ? ' · RUN DONE' : runStarted ? ' · RUN STARTED' : '';
         const paused = pausedDayId === day.id;
+        const runPaused = pausedRunDayId === day.id;
+        // A day that is only a run starts the run; every other day starts the workout.
+        const open = () => router.push(lifts || !withRun ? { pathname: '/workout', params: { day: day.id } } : runRoute(day.id));
         return (
           <Card key={day.id} highlight={isNext && !done}>
             <Text style={[type.label, isNext && { color: colors.blue }]}>
               {isNext && today?.isToday ? 'TODAY · ' : isNext ? 'NEXT · ' : ''}
               {DAY_NAMES[day.dayOfWeek].toUpperCase()}
-              {done ? ' · DONE' : ''}
+              {done ? ' · DONE' : partDone}
             </Text>
             <Text style={type.title}>{day.title}</Text>
             {day.exercises.map((e, i) => (
@@ -301,26 +337,56 @@ export default function PlanScreen() {
                 ) : null}
               </View>
             ))}
-            {(day.cardio ?? []).map((c, i) => (
-              <View key={`cardio-${i}`} style={styles.exRow}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[type.body, { fontWeight: '600' }]}>{c.name}</Text>
-                  <Text style={type.small}>{planCardioLabel(c)}</Text>
-                  <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+            {(day.cardio ?? []).map((c, i) => {
+              // Each run on the day has its own tick (a day has two only when two were done on it).
+              const tick = c.run ? (dp?.runs[runIndex(day, i)] ?? 'open') : null;
+              return (
+                <View key={`cardio-${i}`} style={styles.exRow}>
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
+                    <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
+                    {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
+                    <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+                  </View>
+                  <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
+                    {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
+                  </Text>
                 </View>
-                <Text style={[type.small, { fontWeight: '700' }]}>CARDIO</Text>
-              </View>
-            ))}
+              );
+            })}
             {swapNote?.dayId === day.id ? <Text style={type.small}>{swapNote.text}</Text> : null}
             {isNext || paused ? (
               <Button
-                label={paused ? 'Resume workout' : done ? 'Do it again' : 'Start workout'}
+                label={
+                  !lifts && withRun
+                    ? runPaused
+                      ? 'Resume run'
+                      : done
+                        ? 'Run it again'
+                        : runStarted
+                          ? 'Have another go'
+                          : 'Start run'
+                    : paused
+                      ? 'Resume workout'
+                      : liftsDone
+                        ? 'Do it again'
+                        : 'Start workout'
+                }
                 icon={<Icon name="play" color="#FFFFFF" size={18} />}
-                onPress={() => router.push({ pathname: '/workout', params: { day: day.id } })}
+                onPress={open}
                 style={{ marginTop: space.sm }}
               />
             ) : null}
-            {(isNext || paused) && store.social ? (
+            {(isNext || paused) && lifts && withRun ? (
+              <Button
+                label={runPaused ? 'Resume run' : dp?.run ? 'Run it again' : runStarted ? 'Have another go' : 'Start run'}
+                variant="outline"
+                icon={<Icon name="play" color={colors.blue} size={18} />}
+                accessibilityHint="Do the run on its own. It is also offered after your lifts."
+                onPress={() => router.push(runRoute(day.id))}
+              />
+            ) : null}
+            {(isNext || paused) && store.social && (lifts || !withRun) ? (
               <Button
                 label="Start with partners"
                 variant="outline"
@@ -332,7 +398,7 @@ export default function PlanScreen() {
               <Button
                 label="Start this one instead"
                 variant="ghost"
-                onPress={() => router.push({ pathname: '/workout', params: { day: day.id } })}
+                onPress={open}
               />
             )}
           </Card>
@@ -351,6 +417,12 @@ export default function PlanScreen() {
         variant="outline"
         accessibilityHint="Val uses these to pick your weights and how fast to add more."
         onPress={() => router.push('/about-you')}
+      />
+      <Button
+        label={answers?.runner ? 'Running plan' : 'Train for a run'}
+        variant="outline"
+        accessibilityHint={answers?.runner ? 'Change or stop your running program.' : 'Add a running program around your lifting days.'}
+        onPress={() => router.push('/runner')}
       />
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
       <Button
@@ -383,6 +455,7 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
   },
   swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft },
+  dots: { flexDirection: 'row', gap: 3 },
   dot: { width: 6, height: 6, borderRadius: 3 },
   dayOff: { backgroundColor: colors.ink, borderColor: colors.ink },
   offTag: { fontSize: 8, lineHeight: 10, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.5, marginTop: -2 },

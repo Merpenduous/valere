@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { BarChart } from '@/components/bar-chart';
 import { Button, Card, Chip, CoachCard, Loading, ProgressBar, Screen } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
@@ -17,8 +18,11 @@ import {
   weeklyCardioMinutes,
 } from '@/lib/cardio';
 import { computeStats, weeklyTopWeight } from '@/lib/progress';
+import { type LoggedRun, runEntries } from '@/lib/run';
+import { runWeekStatus, runWeekStatusLine, weeklyChartMetric, weeklyRunTotals } from '@/lib/run-progress';
 import { formatDuration, sleepSummary, type SleepEntry } from '@/lib/sleep';
 import { listSleep } from '@/lib/sleep-store';
+import type { WeeklyPlan, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 const MILESTONES = [1, 5, 12, 25, 50, 100];
@@ -26,13 +30,15 @@ const MILESTONES = [1, 5, 12, 25, 50, 100];
 export default function ProgressScreen() {
   const store = useStore();
   const { data, loading } = useFocusData(async () => {
-    const [sessions, plan, sleep] = await Promise.all([
+    const [sessions, plan, sleep, profile] = await Promise.all([
       store.listSessions(),
       store.getPlan(),
       // Sleep is extra; a failure here shouldn't hide your workouts.
       listSleep(store).catch(() => [] as SleepEntry[]),
+      // Only read to see whether there is a running plan.
+      store.getProfile().catch(() => null),
     ]);
-    return { sessions, plan, sleep };
+    return { sessions, plan, sleep, profile };
   });
 
   const sessions = data?.sessions ?? [];
@@ -46,6 +52,10 @@ export default function ProgressScreen() {
   const byDate = [...sessions].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   const recent = showAll ? byDate : byDate.slice(0, 5);
   const exercise = picked && options.includes(picked) ? picked : options[0];
+  // Running gets its own card for anyone following a running plan or with a run logged.
+  const runs = runEntries(sessions);
+  const running =
+    data?.profile?.answers?.runner || runs.length > 0 ? <RunningCard runs={runs} plan={data?.plan ?? null} sessions={sessions} /> : null;
 
   if (loading && !data) return <Loading />;
 
@@ -56,6 +66,7 @@ export default function ProgressScreen() {
         <CoachCard title="Nothing here yet">
           Finish your first workout and Val will start tracking your records, streaks, strength gains and cardio here.
         </CoachCard>
+        {running}
         <Button label="Log cardio" variant="outline" onPress={() => router.push('/cardio')} />
         <Button
           label="Import from Strong, Hevy or a spreadsheet"
@@ -69,11 +80,9 @@ export default function ProgressScreen() {
   }
 
   const series = exercise ? weeklyTopWeight(sessions, exercise).slice(-8) : [];
-  const max = Math.max(1, ...series.map((p) => p.value));
   const nextMilestone = MILESTONES.find((m) => m > stats.workouts) ?? stats.workouts + 50;
   const prevMilestone = [...MILESTONES].reverse().find((m) => m <= stats.workouts) ?? 0;
   const cardioWeeks = weeklyCardioMinutes(sessions).slice(-8);
-  const cardioMax = Math.max(1, ...cardioWeeks.map((p) => p.value));
   const cardioWeek = cardioThisWeek(sessions);
   const cardioBest = cardioBests(sessions);
   const latestCardio = cardioEntries(sessions)[0]?.entry;
@@ -99,23 +108,12 @@ export default function ProgressScreen() {
         <Card>
           <Text style={type.heading}>{exercise}</Text>
           <Text style={type.small}>Top working weight each week</Text>
-          <View
-            style={styles.chart}
-            accessible
-            accessibilityLabel={`${exercise} top weight by week: ${series.map((p) => `${p.value} pounds`).join(', ')}`}>
-            {series.map((p, i) => (
-              <View key={p.weekStart} style={styles.barCol}>
-                <Text style={[type.small, { fontWeight: '700', color: colors.ink }]}>{p.value}</Text>
-                <View
-                  style={[
-                    styles.bar,
-                    { height: Math.max(6, (p.value / max) * 110), backgroundColor: i === series.length - 1 ? colors.blue : colors.blueOnDark },
-                  ]}
-                />
-                <Text style={type.small}>{p.weekStart.slice(5)}</Text>
-              </View>
-            ))}
-          </View>
+          <BarChart
+            bars={series.map((p) => ({ key: p.weekStart, value: p.value, label: p.weekStart.slice(5) }))}
+            color={colors.blue}
+            restColor={colors.blueOnDark}
+            accessibilityLabel={`${exercise} top weight by week: ${series.map((p) => `${p.value} pounds`).join(', ')}`}
+          />
           {options.length > 1 ? (
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.sm }}>
               {options.slice(0, 6).map((o) => (
@@ -148,6 +146,8 @@ export default function ProgressScreen() {
         </Card>
       ) : null}
 
+      {running}
+
       <Card>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
           <Text style={type.heading}>Cardio</Text>
@@ -160,26 +160,12 @@ export default function ProgressScreen() {
             <Text style={type.small}>
               This week: {cardioWeek.minutes} min{cardioWeek.miles > 0 ? ` · ${cardioWeek.miles} mi` : ''}
             </Text>
-            <View
-              style={styles.chart}
-              accessible
-              accessibilityLabel={`Cardio minutes by week: ${cardioWeeks.map((p) => `${p.value} minutes`).join(', ')}`}>
-              {cardioWeeks.map((p, i) => (
-                <View key={p.weekStart} style={styles.barCol}>
-                  <Text style={[type.small, { fontWeight: '700', color: colors.ink }]}>{p.value}</Text>
-                  <View
-                    style={[
-                      styles.bar,
-                      {
-                        height: Math.max(6, (p.value / cardioMax) * 110),
-                        backgroundColor: i === cardioWeeks.length - 1 ? colors.green : colors.greenSoft,
-                      },
-                    ]}
-                  />
-                  <Text style={type.small}>{p.weekStart.slice(5)}</Text>
-                </View>
-              ))}
-            </View>
+            <BarChart
+              bars={cardioWeeks.map((p) => ({ key: p.weekStart, value: p.value, label: p.weekStart.slice(5) }))}
+              color={colors.green}
+              restColor={colors.greenSoft}
+              accessibilityLabel={`Cardio minutes by week: ${cardioWeeks.map((p) => `${p.value} minutes`).join(', ')}`}
+            />
             <Text style={type.small}>Minutes of cardio each week</Text>
             <Text style={type.body}>
               <Text style={{ fontWeight: '700' }}>Latest: </Text>
@@ -259,6 +245,50 @@ export default function ProgressScreen() {
   );
 }
 
+/**
+ * This week's running in two lines, and the way in to the running page. Runs
+ * are cardio too, so they stay in the Cardio card's minutes and miles; the
+ * last line says so, so nobody adds the two cards together.
+ */
+function RunningCard({ runs, plan, sessions }: { runs: LoggedRun[]; plan: WeeklyPlan | null; sessions: WorkoutSession[] }) {
+  const now = new Date();
+  const weeks = weeklyRunTotals(runs, now);
+  const week = weeks[weeks.length - 1];
+  const status = runWeekStatus(plan, sessions, now);
+  const amount =
+    week.runs === 0
+      ? 'no runs yet'
+      : weeklyChartMetric(weeks) === 'distance' && week.withDistance > 0
+        ? `${Math.round(week.miles * 10) / 10} mi`
+        : minutesLabel(week.seconds);
+  const count =
+    status.planned > 0
+      ? runWeekStatusLine(status)
+      : week.runs > 0
+        ? `${week.runs} run${week.runs === 1 ? '' : 's'}`
+        : null;
+  return (
+    <Card>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Text style={type.heading}>Running</Text>
+        <Pressable
+          onPress={() => router.push('/runs')}
+          accessibilityRole="button"
+          accessibilityLabel="See your running"
+          accessibilityHint="Your miles, pace, bests and every run you have logged."
+          hitSlop={8}>
+          <Text style={[type.small, { color: colors.blue, fontWeight: '700' }]}>See your running</Text>
+        </Pressable>
+      </View>
+      <Text style={type.body}>
+        This week: {amount}
+        {count ? ` · ${count}` : ''}
+      </Text>
+      {runs.length > 0 ? <Text style={type.small}>Your runs are in Cardio’s minutes and miles too.</Text> : null}
+    </Card>
+  );
+}
+
 /** Sleep and body measurements. Each row opens its own screen. */
 function HealthCard({ sleep }: { sleep: SleepEntry[] }) {
   const summary = sleepSummary(sleep);
@@ -305,8 +335,5 @@ function Stat({ value, label }: { value: string; label: string }) {
 }
 
 const styles = StyleSheet.create({
-  chart: { flexDirection: 'row', alignItems: 'flex-end', gap: space.md, height: 160, paddingTop: space.sm },
-  barCol: { flex: 1, maxWidth: 64, alignItems: 'center', gap: 4 },
-  bar: { width: '100%', borderTopLeftRadius: 8, borderTopRightRadius: 8, borderBottomLeftRadius: 4, borderBottomRightRadius: 4 },
   prRow: { flexDirection: 'row', paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line, gap: space.md },
 });

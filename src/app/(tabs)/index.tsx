@@ -3,11 +3,14 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
-import { Button, Card, ErrorText, Loading, Screen } from '@/components/ui';
+import { Button, Card, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
 import { DAY_NAMES, mondayOf, todaysDay } from '@/lib/plan';
+import { dayParts, type DayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote } from '@/lib/run-plan';
+import { runDraftDayId } from '@/lib/run-draft';
+import { runLabel } from '@/lib/run-program';
 import type { PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 import { draftDayId } from '@/lib/workout-draft';
@@ -19,8 +22,10 @@ import { draftDayId } from '@/lib/workout-draft';
 export default function TodayScreen() {
   const store = useStore();
   const { data, error, loading } = useFocusData(async () => {
-    const [plan, sessions] = await Promise.all([store.getPlan(), store.listSessions()]);
-    return { plan, sessions };
+    const [plan, sessions, profile] = await Promise.all([store.getPlan(), store.listSessions(), store.getProfile().catch(() => null)]);
+    // A runner's plan moves on to this week's runs the first time it is opened in a new week.
+    const week = await ensureRunWeek(store, new Date(), { profile, plan, sessions }).catch(() => null);
+    return { plan: week ? week.plan : plan, sessions, profile: week ? week.profile : profile };
   });
 
   if (loading && !data) return <Loading />;
@@ -47,6 +52,12 @@ export default function TodayScreen() {
       .map((s) => s.planDayId),
   );
   const pausedDayId = draftDayId(store.userId, store.userId);
+  const pausedRunDayId = runDraftDayId(store.userId, store.userId);
+  const sessions = data?.sessions ?? [];
+  const runNote = runWeekNote(plan, data?.profile?.answers, now, sessions);
+  const card = (day: PlanDay, early?: boolean) => (
+    <DayCard day={day} done={doneDayIds.has(day.id)} parts={dayParts(day, sessions, now, plan)} paused={pausedDayId === day.id} runPaused={pausedRunDayId === day.id} early={early} />
+  );
 
   return (
     <Screen tab={{ label: 'Today', icon: 'workout' }}>
@@ -61,7 +72,7 @@ export default function TodayScreen() {
           <Button label="Open my plan" variant="outline" onPress={() => router.navigate('/plan')} />
         </Card>
       ) : pick.isToday ? (
-        <DayCard day={pick.day} done={doneDayIds.has(pick.day.id)} paused={pausedDayId === pick.day.id} />
+        card(pick.day)
       ) : (
         <>
           <Card>
@@ -71,9 +82,10 @@ export default function TodayScreen() {
             </Text>
           </Card>
           <Text style={type.label}>NEXT · {DAY_NAMES[pick.day.dayOfWeek].toUpperCase()}</Text>
-          <DayCard day={pick.day} done={doneDayIds.has(pick.day.id)} paused={pausedDayId === pick.day.id} early />
+          {card(pick.day, true)}
         </>
       )}
+      {runNote ? <Tip>{runNote}</Tip> : null}
 
       <Button
         label="Log cardio"
@@ -91,14 +103,35 @@ export default function TodayScreen() {
   );
 }
 
-function DayCard({ day, done, paused, early }: { day: PlanDay; done: boolean; paused: boolean; early?: boolean }) {
+type DayCardProps = {
+  day: PlanDay;
+  /** Something was logged for this day this week. Used for days without a run. */
+  done: boolean;
+  /** The lifts and the run, ticked off separately. */
+  parts: DayParts;
+  paused: boolean;
+  /** A run for this day is on the timer, left part-way through. */
+  runPaused: boolean;
+  early?: boolean;
+};
+
+function DayCard({ day, done: logged, parts, paused, runPaused, early }: DayCardProps) {
   const store = useStore();
   const start = () => router.push({ pathname: '/workout', params: { day: day.id } });
+  const startRun = () => router.push(runRoute(day.id));
+  const withRun = hasRun(day);
+  const lifts = day.exercises.length > 0;
+  // With a run on the day, the day is done when each part of it is.
+  const done = withRun ? parts.run === true && parts.lifts !== false : logged;
+  const liftsDone = withRun ? parts.lifts === true : logged;
+  // Logged but stopped well short: not done, not missing, and still there to do.
+  const runStarted = withRun && parts.runStatus === 'started';
+  const partDone = !withRun || done ? '' : parts.lifts ? ' · LIFTS DONE' : parts.run ? ' · RUN DONE' : runStarted ? ' · RUN STARTED' : '';
   return (
     <Card highlight={!done}>
       <Text style={[type.label, { color: colors.blue }]}>
         {DAY_NAMES[day.dayOfWeek].toUpperCase()}
-        {done ? ' · DONE' : ''}
+        {done ? ' · DONE' : partDone}
       </Text>
       <Text style={type.title}>{day.title}</Text>
       {day.exercises.map((e, i) => (
@@ -115,24 +148,46 @@ function DayCard({ day, done, paused, early }: { day: PlanDay; done: boolean; pa
           </Text>
         </View>
       ))}
-      {(day.cardio ?? []).map((c, i) => (
-        <View key={`cardio-${i}`} style={styles.exRow}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[type.body, { fontWeight: '600' }]}>{c.name}</Text>
-            <Text style={type.small}>{planCardioLabel(c)}</Text>
-            <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+      {(day.cardio ?? []).map((c, i) => {
+        // Each run on the day has its own tick (a day has two only when two were done on it).
+        const tick = c.run ? (parts.runs[runIndex(day, i)] ?? 'open') : null;
+        return (
+          <View key={`cardio-${i}`} style={styles.exRow}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
+              <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
+              {c.run && c.cue ? <Text style={[type.small, { fontStyle: 'italic' }]}>{c.cue}</Text> : null}
+              {tick === 'started' ? (
+                <Text style={type.small}>You logged part of this run, and that counts for something. It is still here if you want another go.</Text>
+              ) : null}
+              <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+            </View>
+            <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
+              {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
+            </Text>
           </View>
-          <Text style={[type.small, { fontWeight: '700' }]}>CARDIO</Text>
-        </View>
-      ))}
-      <Button
-        label={paused ? 'Resume workout' : done ? 'Do it again' : early ? 'Start it today' : 'Start workout'}
-        icon={<Icon name="play" color={early && !paused ? colors.blue : '#FFFFFF'} size={18} />}
-        variant={early && !paused ? 'outline' : 'primary'}
-        onPress={start}
-        style={{ marginTop: space.sm }}
-      />
-      {store.social ? (
+        );
+      })}
+      {lifts || !withRun ? (
+        <Button
+          label={paused ? 'Resume workout' : liftsDone ? 'Do it again' : early ? 'Start it today' : 'Start workout'}
+          icon={<Icon name="play" color={early && !paused ? colors.blue : '#FFFFFF'} size={18} />}
+          variant={early && !paused ? 'outline' : 'primary'}
+          onPress={start}
+          style={{ marginTop: space.sm }}
+        />
+      ) : null}
+      {withRun ? (
+        <Button
+          label={runPaused ? 'Resume run' : parts.run ? 'Run it again' : runStarted ? 'Have another go' : early && !lifts ? 'Run it today' : 'Start run'}
+          icon={<Icon name="play" color={lifts || early ? colors.blue : '#FFFFFF'} size={18} />}
+          variant={lifts || early ? 'outline' : 'primary'}
+          accessibilityHint={lifts ? 'Do the run on its own. It is also offered after your lifts.' : 'Start the guided run, or log one you already did.'}
+          onPress={startRun}
+          style={lifts ? undefined : { marginTop: space.sm }}
+        />
+      ) : null}
+      {store.social && (lifts || !withRun) ? (
         <Button
           label="Start with partners"
           variant="outline"

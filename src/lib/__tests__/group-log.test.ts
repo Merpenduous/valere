@@ -156,6 +156,21 @@ describe('buildSessions', () => {
     expect(res.sessions[1].cardio?.[0]).toEqual({ machine: 'treadmill', durationSec: 1200, inclinePct: 8, avgHeartRate: 130 });
     expect(res.sessions[2].sets).toEqual([]);
   });
+  it('never saves run details from a partner workout, whatever the draft carries', () => {
+    const run = { kind: 'easy' as const, source: 'manual' as const, plannedMinutes: 30 };
+    const withRuns: GroupLogDraft = {
+      ...draft,
+      cardio: {
+        ben: { machine: 'outdoor', time: '30', values: { distance: '3' }, run },
+        cat: { machine: 'bike', time: '30', values: {}, run },
+      },
+    };
+    const res = buildSessions(withRuns, '2026-11-29T11:45:00Z');
+    expect(res.errors).toEqual([]);
+    // Runs are not logged with partners: a planned run belongs to the phone owner's program, so nobody is saved with it.
+    expect(res.sessions.find((s) => s.userId === 'ben')?.cardio).toEqual([{ machine: 'outdoor', durationSec: 1800, distance: 3 }]);
+    expect(res.sessions.find((s) => s.userId === 'cat')?.cardio).toEqual([{ machine: 'bike', durationSec: 1800 }]);
+  });
   it('saves nothing while someone’s cardio needs fixing, and says whose', () => {
     const bad: GroupLogDraft = { ...draft, cardio: { ben: { machine: 'treadmill', time: 'abc', values: {} } } };
     const res = buildSessions(bad, '2026-11-29T11:45:00Z');
@@ -200,6 +215,21 @@ describe('choosing who does each exercise', () => {
     expect(d.entries['Bench press'].ben).toHaveLength(2);
     expect(isOn(d, 'Plank', 'ben')).toBe(true);
     expect(isUsableGroupDraft(d, 'me', Date.parse('2026-11-29T12:05:00Z'))).toBe(true);
+  });
+  it('works out each person’s starting weight as of the moment it is given, not the clock on the machine', () => {
+    const start = (now: Date) =>
+      newGroupDraft({
+        loggedBy: 'me',
+        people: [{ userId: 'ben', name: 'Ben' }],
+        plan: [{ name: 'Bench press', sets: 2, reps: 8, startWeightLb: 45, cue: '' }],
+        histories: { ben: history },
+        newId: () => 'id',
+        now,
+      }).entries['Bench press'].ben[0].weightLb;
+    // Ben last benched 95 on 25 November. Four days on, the same weight again; once enough days have passed, the next step up.
+    expect(start(new Date('2026-11-29T12:00:00Z'))).toBe(95);
+    expect(start(new Date('2026-12-06T12:00:00Z'))).toBe(100);
+    expect(startingRows(history, 'Bench press', { name: 'Bench press', sets: 2, reps: 8, startWeightLb: 45, cue: '' }, null, new Date('2026-11-29T12:00:00Z'))[0].weightLb).toBe(95);
   });
   it('a person switched off an exercise has none of its sets saved, and switching back keeps them', () => {
     const off = toggleOn(draft, 'Bench press', 'ben');

@@ -2,6 +2,7 @@ import { describe, expect, it } from '@jest/globals';
 
 import {
   buildBackup,
+  CSV_HEADER,
   detectFormat,
   ImportError,
   importId,
@@ -10,8 +11,10 @@ import {
   parseDate,
   parseImport,
   sessionsToCsv,
+  withRestoredRunner,
 } from '../data-transfer';
-import type { WorkoutSession } from '../types';
+import { runnerPace } from '../run-program';
+import type { OnboardingAnswers, PlanRun, Profile, RunDetail, RunnerProfile, WorkoutSession } from '../types';
 
 const me = { userId: 'u1', unit: 'lb' as const };
 
@@ -78,16 +81,214 @@ describe('Valere export round trip', () => {
   });
 
   it('backup restores ids, sets, cardio and the plan, and makes them yours', () => {
-    const plan = { weekStart: '2026-11-23', rationale: 'r', days: [], source: 'rules' as const };
+    const lift = { name: 'Bench press', sets: 3, reps: 8, startWeightLb: 95, cue: 'Feet flat.' };
+    const plan = { weekStart: '2026-11-23', rationale: 'r', days: [{ id: 'day-0', dayOfWeek: 0, title: 'Full body', exercises: [lift] }], source: 'rules' as const };
     const json = JSON.stringify(buildBackup({ profile: null, plan, sessions: [session] }));
     const back = parseImport(json, me);
     expect(back.format).toBe('valere-backup');
     expect(back.plan).toEqual(plan);
+    expect(back.planSkipped).toBe(false);
     expect(back.sessions[0]).toEqual({ ...session, loggedBy: 'u1' });
   });
 
   it('rejects JSON that is not a Valere backup', () => {
     expect(() => parseImport('{"hello": 1}', me)).toThrow(ImportError);
+  });
+});
+
+describe('runs in exports and imports', () => {
+  const run: RunDetail = {
+    kind: 'long',
+    source: 'gps',
+    effort: 'hard',
+    notes: 'Windy, "tough" last mile,\nwalked the hill.',
+    plannedMinutes: 40,
+    stepsDone: 3,
+    stepsTotal: 3,
+    movingSec: 2350,
+    splits: [{ mi: 1, sec: 630 }],
+  };
+  const ran: WorkoutSession = {
+    id: 'r1',
+    userId: 'u1',
+    loggedBy: 'u1',
+    planDayId: null,
+    title: 'Long run',
+    startedAt: new Date(2026, 10, 21, 8, 0).toISOString(),
+    finishedAt: new Date(2026, 10, 21, 8, 40).toISOString(),
+    sets: [],
+    cardio: [
+      { machine: 'outdoor', durationSec: 2400, distance: 4, run },
+      { machine: 'treadmill', durationSec: 600, distance: 1, run: { kind: 'easy', source: 'manual' } },
+      { machine: 'outdoor', durationSec: 900, distance: 0.8 },
+    ],
+  };
+  const runner: RunnerProfile = {
+    goal: '10k',
+    ability: 'run_15min',
+    runsPerWeek: 3,
+    runDays: [1, 3, 5],
+    longRunDay: 5,
+    raceDate: '2027-03-14',
+    surface: 'outdoor',
+    startedOn: '2026-11-02',
+    step: 3,
+    stepWeek: '2026-11-23',
+    lighter: true,
+  };
+  const answers: OnboardingAnswers = { goals: ['health'], experience: 'new', daysPerWeek: 3, minutes: 45, equipment: 'gym', limitations: [] };
+  const profile = (r: unknown): Profile => ({ id: 'u1', displayName: 'Sam', answers: { ...answers, runner: r as RunnerProfile } });
+  const backup = (p: Profile | null, sessions = [ran]) => JSON.stringify(buildBackup({ profile: p, plan: null, sessions }));
+
+  it('adds the run columns at the end of the spreadsheet, after every column older files have', () => {
+    expect(CSV_HEADER.slice(0, 20)).toEqual([
+      'Date', 'Workout', 'Type', 'Exercise', 'Set', 'Weight (lb)', 'Reps', 'Effort', 'Minutes', 'Distance', 'Distance unit',
+      'Incline (%)', 'Speed (mph)', 'Level', 'Avg heart rate', 'Max heart rate', 'Calories', 'Floors', 'Stroke rate', 'Cadence (rpm)',
+    ]);
+    expect(CSV_HEADER.slice(20)).toEqual(['Run type', 'Pace (min/mi)', 'Notes']);
+  });
+
+  it('writes a run’s effort, type, pace and notes, and leaves them blank for other cardio', () => {
+    const csv = sessionsToCsv([ran]);
+    expect(detectFormat(csv)).toBe('valere-csv');
+    const [head, long, easy, walk] = parseCsv(csv);
+    const cell = (row: string[], name: (typeof CSV_HEADER)[number]) => row[head.indexOf(name)];
+    expect(head).toEqual([...CSV_HEADER]);
+    expect([cell(long, 'Effort'), cell(long, 'Run type'), cell(long, 'Pace (min/mi)'), cell(long, 'Notes')]).toEqual(['hard', 'Long run', '10', run.notes]);
+    expect([cell(easy, 'Effort'), cell(easy, 'Run type'), cell(easy, 'Pace (min/mi)'), cell(easy, 'Notes')]).toEqual(['', 'Easy run', '10', '']);
+    expect([cell(walk, 'Effort'), cell(walk, 'Run type'), cell(walk, 'Pace (min/mi)'), cell(walk, 'Notes')]).toEqual(['', '', '', '']);
+  });
+
+  it('reads runs back from the spreadsheet as typed in by hand, working pace out again instead of trusting it', () => {
+    const csv = sessionsToCsv([ran]).replace(',Long run,10,', ',Long run,999,');
+    const [s] = parseImport(csv, me).sessions;
+    expect(s.cardio).toEqual([
+      { machine: 'outdoor', durationSec: 2400, distance: 4, run: { kind: 'long', source: 'manual', effort: 'hard', notes: run.notes } },
+      { machine: 'treadmill', durationSec: 600, distance: 1, run: { kind: 'easy', source: 'manual' } },
+      { machine: 'outdoor', durationSec: 900, distance: 0.8 },
+    ]);
+    expect(JSON.stringify(s)).not.toContain('999');
+  });
+
+  it('still imports a spreadsheet exported before the run columns existed', () => {
+    const old = [
+      CSV_HEADER.slice(0, 20).join(','),
+      '2026-11-20 07:30,Full body A,Strength,Goblet squat,1,35,10,right',
+      '2026-11-20 07:30,Full body A,Cardio,Outdoor,,,,,30,2.5,mi,,,,128,,,,,',
+    ].join('\r\n');
+    expect(old.split('\r\n')[0].split(',')).toHaveLength(20);
+    expect(detectFormat(old)).toBe('valere-csv');
+    const r = parseImport(old, me);
+    expect(r.format).toBe('valere-csv');
+    expect(r.sessions).toHaveLength(1);
+    expect(r.sessions[0].sets).toEqual([{ exercise: 'Goblet squat', setIndex: 0, weightLb: 35, reps: 10, effort: 'right' }]);
+    expect(r.sessions[0].cardio).toEqual([{ machine: 'outdoor', durationSec: 1800, distance: 2.5, avgHeartRate: 128 }]);
+  });
+
+  it('ignores a run type on a machine that is not for running, or one it does not know', () => {
+    const csv = [
+      [...CSV_HEADER].join(','),
+      '2026-11-20 07:30,Ride,Cardio,Bike,,,,easy,30,5,mi,,,,,,,,,,Easy run,6,Nope',
+      '2026-11-21 07:30,Jog,Cardio,Outdoor,,,,easy,30,3,mi,,,,,,,,,,Fartlek,10,Nope',
+    ].join('\r\n');
+    const r = parseImport(csv, me);
+    expect(r.sessions.map((s) => s.cardio)).toEqual([[{ machine: 'bike', durationSec: 1800, distance: 5 }], [{ machine: 'outdoor', durationSec: 1800, distance: 3 }]]);
+  });
+
+  it('backup restores every run detail exactly', () => {
+    const back = parseImport(backup(null), me);
+    expect(back.sessions[0]).toEqual(ran);
+    expect(back.runner).toBeNull();
+    expect(JSON.parse(backup(null)).version).toBe(1);
+  });
+
+  it('backup import rebuilds run details and strips them from other machines', () => {
+    const dirty = {
+      ...ran,
+      cardio: [
+        { machine: 'outdoor', durationSec: 2400, run: { kind: 'easy', source: 'gps', effort: 'max', notes: 'n'.repeat(900), route: [[1, 2]], splits: 'none' } },
+        { machine: 'rower', durationSec: 600, run },
+        { machine: 'treadmill', durationSec: 600, run: { kind: 'easy' } },
+      ],
+    } as unknown as WorkoutSession;
+    const [s] = parseImport(backup(null, [dirty]), me).sessions;
+    expect(s.cardio).toEqual([
+      { machine: 'outdoor', durationSec: 2400, run: { kind: 'easy', source: 'gps', notes: 'n'.repeat(500) } },
+      { machine: 'rower', durationSec: 600 },
+      { machine: 'treadmill', durationSec: 600 },
+    ]);
+  });
+
+  it('backup carries the running program, rebuilt from the fields Valere knows', () => {
+    expect(parseImport(backup(profile(runner)), me).runner).toEqual(runner);
+    const extra = { ...runner, admin: true, userId: 'someone-else', notes: 'x'.repeat(5000) };
+    expect(parseImport(backup(profile(extra)), me).runner).toEqual(runner);
+    const loose = { ...runner, runDays: [5, 9, 'x', 1, 1, -1], longRunDay: 12, raceDate: 'soon', lighter: 'yes' };
+    expect(parseImport(backup(profile(loose)), me).runner).toEqual({
+      goal: '10k',
+      ability: 'run_15min',
+      runsPerWeek: 3,
+      runDays: [1, 5],
+      surface: 'outdoor',
+      startedOn: '2026-11-02',
+      step: 3,
+      stepWeek: '2026-11-23',
+    });
+  });
+
+  it('rejects a hostile running program in a backup', () => {
+    const bad: unknown[] = [
+      'yes',
+      [runner],
+      { ...runner, goal: 'marathon' },
+      { ...runner, ability: 'elite' },
+      { ...runner, runsPerWeek: 7 },
+      { ...runner, surface: 'track' },
+      { ...runner, startedOn: '2026-13-40' },
+      { ...runner, stepWeek: '<script>' },
+      { ...runner, step: -1 },
+      { ...runner, step: 1e9 },
+      { ...runner, step: 2.5 },
+      { ...runner, step: '3' },
+      { ...runner, goal: undefined },
+    ];
+    for (const r of bad) expect(parseImport(backup(profile(r)), me).runner).toBeNull();
+    for (const p of ['{"profile":"x"', '{"profile":7', '{"profile":{"answers":"x"}', '{"profile":{"answers":null}']) {
+      expect(parseImport(`${p},"kind":"valere-backup","sessions":[]}`, me).runner).toBeNull();
+    }
+  });
+
+  it('puts the running program back only when there is none already', () => {
+    // The pace is worked out for the person restoring it, as of the week the program started.
+    const restored = { ...runner, ...runnerPace(answers, new Date(`${runner.startedOn}T12:00:00`)) };
+    const when = new Date(`${runner.stepWeek}T12:00:00`);
+    expect(withRestoredRunner(answers, runner, when)).toEqual({ ...answers, runner: restored });
+    expect(withRestoredRunner({ ...answers, runner: null }, runner, when)).toEqual({ ...answers, runner: restored });
+    const mine = { ...runner, goal: 'half' as const };
+    expect(withRestoredRunner({ ...answers, runner: mine }, runner)).toBeNull();
+    expect(withRestoredRunner(answers, null)).toBeNull();
+    expect(withRestoredRunner(null, runner)).toBeNull();
+  });
+
+  it('checks planned runs on the plan in a backup', () => {
+    const planRun: PlanRun = { kind: 'easy', blocks: [{ reps: 1, steps: [{ kind: 'run', seconds: 1200 }] }], distanceMi: null, week: 1, of: 8 };
+    const day = (dayOfWeek: number, cardio: unknown) => ({ id: `day-${dayOfWeek}`, dayOfWeek, title: 'Run', exercises: [], cardio });
+    const plan = {
+      weekStart: '2026-11-23',
+      rationale: 'r',
+      source: 'rules' as const,
+      days: [
+        day(0, [{ machine: 'outdoor', name: 'Easy run', minutes: 20, inclinePct: null, cue: '', run: planRun }]),
+        day(1, [{ machine: 'outdoor', name: 'Easy run', minutes: 20, inclinePct: null, cue: '', run: { ...planRun, blocks: 'x' } }]),
+        { id: 'day-2', dayOfWeek: 2, title: 'Lift', exercises: [] },
+      ],
+    };
+    const json = JSON.stringify({ ...buildBackup({ profile: null, plan: null, sessions: [] }), plan });
+    const back = parseImport(json, me).plan!;
+    expect(back.days[0]).toEqual(plan.days[0]);
+    expect(back.days[1].cardio).toEqual([{ machine: 'outdoor', name: 'Easy run', minutes: 20, inclinePct: null, cue: '' }]);
+    // A day with nothing on it is not a plan day, so it is left out.
+    expect(back.days).toHaveLength(2);
   });
 });
 
@@ -197,5 +398,48 @@ describe('newSessions', () => {
     expect(fresh).toHaveLength(0);
     expect(summary.duplicates).toBe(1);
     expect(importId('a', 'B')).toBe(importId('a', ' b '));
+  });
+});
+
+describe('runs in Strong and Hevy exports', () => {
+  const strongRow = (name: string, reps = '0') => `"2026-11-01 08:00:00","Cardio","30m","${name}","1","0","${reps}","2","1200","","",""`;
+  const strongHead = '"Date","Workout Name","Duration","Exercise Name","Set Order","Weight","Reps","Distance","Seconds","Notes","Workout Notes","RPE"';
+  const names = ['Running', 'Morning Jog', 'Trail run', 'Walking', 'Run/Walk', 'Hike', 'Sprint', 'Running (Treadmill)', 'Cycling', 'Runner Stretch'];
+
+  it('marks outdoor runs and jogs as runs, and nothing else', () => {
+    const r = parseImport([strongHead, ...names.map((n) => strongRow(n))].join('\n'), me);
+    const cardio = r.sessions[0].cardio!;
+    const free = { kind: 'free', source: 'manual' };
+    expect(cardio.map((c) => [c.machine, c.run ?? null])).toEqual([
+      ['outdoor', free],
+      ['outdoor', free],
+      ['outdoor', free],
+      ['outdoor', null],
+      ['outdoor', null],
+      ['outdoor', null],
+      ['outdoor', null],
+      // A run on the treadmill is a run too.
+      ['treadmill', free],
+      ['bike', null],
+      // The importer already files this under outdoor cardio; it is not marked as a run.
+      ['outdoor', null],
+    ]);
+  });
+
+  it('leaves a set with reps as a set even when it is called a run', () => {
+    const r = parseImport([strongHead, strongRow('Shuttle Run', '10')].join('\n'), me);
+    expect(r.sessions[0].cardio).toEqual([]);
+    expect(r.sessions[0].sets).toHaveLength(1);
+  });
+
+  it('does the same for Hevy', () => {
+    const head = 'title,start_time,end_time,description,exercise_title,superset_id,exercise_notes,set_index,set_type,weight_kg,reps,distance_km,duration_seconds,rpe';
+    const row = (name: string) => `Cardio,"29 Nov 2026, 07:30","29 Nov 2026, 08:20",,${name},,,0,normal,,,5,1800,`;
+    const [s] = parseImport([head, row('Running'), row('Walking'), row('Treadmill')].join('\n'), me).sessions;
+    expect(s.cardio).toEqual([
+      { machine: 'outdoor', durationSec: 1800, distance: 3.11, run: { kind: 'free', source: 'manual' } },
+      { machine: 'outdoor', durationSec: 1800, distance: 3.11 },
+      { machine: 'treadmill', durationSec: 1800, distance: 3.11 },
+    ]);
   });
 });

@@ -3,18 +3,23 @@ import { describe, expect, it } from '@jest/globals';
 import {
   alternativeFor,
   applySchedule,
+  blackoutsOf,
   buildRulePlan,
+  isRunOnlyDay,
   isValidPlan,
   mondayOf,
   moveDays,
   nextWeight,
   replaceExercise,
+  ruleCardio,
   SCHEDULES,
+  scheduleDays,
   scheduleFor,
   todaysDay,
+  withRuleCardio,
   withSchedule,
 } from '../plan';
-import type { OnboardingAnswers } from '../types';
+import type { OnboardingAnswers, PlanDay, PlanRun, WeeklyPlan } from '../types';
 
 const base: OnboardingAnswers = {
   goals: ['strength'],
@@ -223,5 +228,150 @@ describe('moveDays', () => {
   it('leaves the plan alone when the count differs', () => {
     const plan = buildRulePlan(base);
     expect(moveDays(plan, [1, 2])).toBe(plan);
+  });
+});
+
+// ---------- Run days and the lifting schedule ----------
+
+const planRun = (kind: PlanRun['kind']): PlanRun => ({ kind, blocks: [{ reps: 1, steps: [{ kind: 'run', seconds: 1200 }] }], distanceMi: null, week: 2, of: 9 });
+const runItem = (kind: PlanRun['kind']) => ({ machine: 'outdoor' as const, name: 'Run', minutes: 30, inclinePct: null, cue: '', run: planRun(kind) });
+const runDay = (dayOfWeek: number, kind: PlanRun['kind']): PlanDay => ({ id: `day-${dayOfWeek}`, dayOfWeek, title: 'Run', exercises: [], cardio: [runItem(kind)] });
+const kinds = (plan: WeeklyPlan) => plan.days.flatMap((d) => (d.cardio ?? []).flatMap((c) => (c.run ? [c.run.kind] : []))).sort();
+
+/** Lifts on Mon, Wed, Fri; an easy run on Wednesday after the lifts; run-only days on Tue and Sat. */
+function runnerPlan(): WeeklyPlan {
+  const lifts = buildRulePlan(base);
+  const days = lifts.days.map((d) => (d.dayOfWeek === 2 ? { ...d, cardio: [runItem('easy')] } : d));
+  return { ...lifts, days: [...days, runDay(1, 'tempo'), runDay(5, 'long')].sort((a, b) => a.dayOfWeek - b.dayOfWeek) };
+}
+
+describe('run days and the lifting schedule', () => {
+  it('tells a run-only day from lifting days and plain cardio days', () => {
+    const plan = runnerPlan();
+    expect(plan.days.map(isRunOnlyDay)).toEqual([false, true, false, false, true]);
+    expect(scheduleDays(plan).map((d) => d.dayOfWeek)).toEqual([0, 2, 4]);
+    const bike: PlanDay = { id: 'day-6', dayOfWeek: 6, title: 'Ride', exercises: [], cardio: [{ machine: 'bike', name: 'Ride', minutes: 20, cue: '' }] };
+    expect(isRunOnlyDay(bike)).toBe(false);
+    expect(isRunOnlyDay({ exercises: [] })).toBe(false);
+  });
+
+  it('moves only the lifting days and keeps every run', () => {
+    const plan = runnerPlan();
+    const moved = moveDays(plan, [0, 3, 4]);
+    expect(scheduleDays(moved).map((d) => d.dayOfWeek)).toEqual([0, 3, 4]);
+    expect(scheduleDays(moved).map((d) => d.exercises)).toEqual(scheduleDays(plan).map((d) => d.exercises));
+    expect(kinds(moved)).toEqual(['easy', 'long', 'tempo']);
+    expect(moved.days.map((d) => d.id)).toEqual(['day-0', 'day-1', 'day-3', 'day-4', 'day-5']);
+    expect(isValidPlan(moved)).toBe(true);
+  });
+
+  it('counts lifting days, not run days, against the number of days picked', () => {
+    const plan = runnerPlan();
+    expect(moveDays(plan, [0, 1, 2, 3, 4])).toBe(plan);
+    expect(moveDays(plan, [0, 2])).toBe(plan);
+    expect(scheduleDays(moveDays(plan, [1, 3, 6]))).toHaveLength(3);
+  });
+
+  it('joins a run to the session that lands on its day, so no day is listed twice', () => {
+    const moved = moveDays(runnerPlan(), [1, 3, 5]);
+    expect(moved.days.map((d) => d.id)).toEqual(['day-1', 'day-3', 'day-5']);
+    expect(moved.days.every((d) => d.exercises.length > 0)).toBe(true);
+    expect(kinds(moved)).toEqual(['easy', 'long', 'tempo']);
+  });
+
+  it('applies the schedule to the lifting days without cutting off or counting run days', () => {
+    const plan = { ...runnerPlan(), source: 'ai' as const };
+    const moved = applySchedule(plan, { ...base, trainingDays: [0, 3, 4] });
+    expect(scheduleDays(moved).map((d) => d.dayOfWeek)).toEqual([0, 3, 4]);
+    expect(kinds(moved)).toEqual(['easy', 'long', 'tempo']);
+    // Five days on the plan, three picked: before, the run days were counted and two days were cut off.
+    expect(moved.days).toHaveLength(5);
+    const off = applySchedule(plan, withSchedule({ ...base, blackoutDays: [0] }));
+    expect(scheduleDays(off).map((d) => d.dayOfWeek)).not.toContain(0);
+    expect(scheduleDays(off)).toHaveLength(3);
+    expect(kinds(off)).toEqual(['easy', 'long', 'tempo']);
+  });
+});
+
+// ---------- Nothing changes for plans without runs ----------
+
+/** `applySchedule` and `moveDays` exactly as they were before run days existed. */
+function oldMoveDays(plan: WeeklyPlan, schedule: number[]): WeeklyPlan {
+  const target = [...schedule].sort((a, b) => a - b);
+  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+  if (days.length !== target.length) return plan;
+  return { ...plan, days: days.map((d, i) => ({ ...d, id: `day-${target[i]}`, dayOfWeek: target[i] })) };
+}
+function oldApplySchedule(plan: WeeklyPlan, answers: OnboardingAnswers): WeeklyPlan {
+  if (!answers.trainingDays?.length && !blackoutsOf(answers).length) return plan;
+  const schedule = scheduleFor(answers);
+  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek).slice(0, schedule.length);
+  if (days.length !== schedule.length) return plan;
+  return oldMoveDays({ ...plan, days }, schedule);
+}
+
+describe('plans without runs', () => {
+  const answerSets: OnboardingAnswers[] = [
+    base,
+    { ...base, goals: ['fat_loss'], minutes: 30 },
+    { ...base, goals: ['health'], daysPerWeek: 4, limitations: ['knees'] },
+    { ...base, goals: ['event', 'muscle'], daysPerWeek: 5, minutes: 60, equipment: 'dumbbells' },
+    { ...base, goals: ['muscle'], daysPerWeek: 2, equipment: 'bodyweight', limitations: ['back', 'shoulders'] },
+    { ...base, trainingDays: [1, 3, 5] },
+    { ...base, trainingDays: [5, 1, 3], blackoutDays: [3] },
+    { ...base, daysPerWeek: 4, blackoutDays: [0, 1] },
+    { ...base, daysPerWeek: 5, trainingDays: [0, 1, 2, 3, 4], blackoutDays: [2, 4, 5, 6] },
+    { ...base, goals: ['health'], daysPerWeek: 2, trainingDays: [2, 6], blackoutDays: [6] },
+    { ...base, runner: null },
+  ];
+  const today = new Date(2026, 10, 25);
+  /** The plans each answer set is tried with: the starter plan, with its cardio, shuffled, and with a cardio-only day as the AI coach may add. */
+  function plansFor(answers: OnboardingAnswers): WeeklyPlan[] {
+    const rule = buildRulePlan(answers, today);
+    const cardio = withRuleCardio(rule, answers);
+    const ride: PlanDay = { id: 'day-6', dayOfWeek: 6, title: 'Easy ride', exercises: [], cardio: [{ machine: 'bike', name: 'Ride', minutes: 30, inclinePct: null, cue: 'Easy.' }] };
+    const extra = rule.days.some((d) => d.dayOfWeek === 6) ? rule : { ...rule, source: 'ai' as const, days: [...rule.days, ride] };
+    return [rule, cardio, { ...cardio, days: [...cardio.days].reverse() }, extra, { ...rule, days: rule.days.slice(1) }];
+  }
+  const schedules = [[0, 2, 4], [5, 1, 3], [0, 3], [1, 2, 3, 6], [0, 1, 2, 3, 4], [6, 5, 4, 3], [2, 2, 4]];
+
+  it('are scheduled exactly as before', () => {
+    let checked = 0;
+    for (const answers of answerSets) {
+      for (const scheduled of [answers, withSchedule(answers)]) {
+        for (const plan of plansFor(scheduled)) {
+          const before = oldApplySchedule(plan, scheduled);
+          const after = applySchedule(plan, scheduled);
+          expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+          // Left alone means the very same plan, not a copy.
+          expect(after === plan).toBe(before === plan);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBe(answerSets.length * 2 * 5);
+  });
+
+  it('move to new days exactly as before', () => {
+    for (const answers of answerSets) {
+      for (const plan of plansFor(answers)) {
+        for (const schedule of schedules) {
+          const before = oldMoveDays(plan, schedule);
+          const after = moveDays(plan, schedule);
+          expect(JSON.stringify(after)).toBe(JSON.stringify(before));
+          expect(after === plan).toBe(before === plan);
+        }
+      }
+    }
+  });
+
+  it('keep the cardio finisher the starter plan always had', () => {
+    expect(ruleCardio(base)).toBeNull();
+    expect(withRuleCardio(buildRulePlan(base), base).days.every((d) => !d.cardio)).toBe(true);
+    const fat = { ...base, goals: ['fat_loss' as const], minutes: 30 as const };
+    const plan = withRuleCardio(buildRulePlan(fat), fat);
+    expect(plan.days.map((d) => d.cardio)).toEqual(plan.days.map(() => [ruleCardio(fat)]));
+    expect(plan.days.every((d) => d.exercises.length === 3)).toBe(true);
+    expect(ruleCardio(fat)).toEqual({ machine: 'treadmill', name: 'Incline walk', minutes: 10, inclinePct: 6, cue: expect.any(String) });
   });
 });
