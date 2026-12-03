@@ -184,7 +184,8 @@ export function buildSessions(draft: GroupLogDraft, finishedAt: string): { sessi
   for (const p of draft.people) {
     let cardio: CardioEntry[] = [];
     if (hasCardio(draft, p.userId)) {
-      const res = fromForm(draft.cardio![p.userId]);
+      // Runs are not logged with partners: whatever a draft carries, nobody is saved with the owner's run.
+      const res = fromForm({ ...draft.cardio![p.userId], run: null });
       if ('error' in res) {
         errors.push(`${p.name}: ${res.error}`);
         continue;

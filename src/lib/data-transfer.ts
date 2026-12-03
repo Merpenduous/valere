@@ -7,13 +7,16 @@
 //
 // Everything here is pure, so it is tested without a phone.
 import { cleanEntry, cleanPlanCardio } from './cardio';
-import { cleanRunnerProfile, paceSecPerMile } from './run';
+import { isValidPlan } from './plan';
+import { cleanRunnerProfile, isRunMachine, paceSecPerMile } from './run';
 import type {
   CardioEntry,
   CardioMachine,
   Effort,
   LoggedSet,
   OnboardingAnswers,
+  PlanDay,
+  PlanExercise,
   Profile,
   RunDetail,
   RunnerProfile,
@@ -234,6 +237,8 @@ export type ImportResult = {
   sessions: WorkoutSession[];
   /** Only a Valere backup carries a plan. */
   plan: WeeklyPlan | null;
+  /** The backup had a plan, but it could not be trusted and is left out. The workouts are still restored. */
+  planSkipped: boolean;
   /** The running program in a Valere backup, checked. Null in every other file. */
   runner: RunnerProfile | null;
   /** Rows that couldn't be read (no date, no exercise...). */
@@ -362,9 +367,13 @@ function isRunName(name: string): boolean {
   return /\b(run|running|jog|jogging)\b/i.test(name) && !/walk/i.test(name);
 }
 
-/** A Strong or Hevy cardio row: an outdoor run or jog comes in as a run with no plan behind it. */
+/**
+ * A Strong or Hevy cardio row: a run or jog, outside or on the treadmill
+ * ("Running (Treadmill)", "Treadmill Run"), comes in as a run with no plan
+ * behind it. A treadmill row that does not say it was a run is left alone.
+ */
 function importedCardio(exercise: string, entry: CardioEntry): CardioEntry {
-  return entry.machine === 'outdoor' && isRunName(exercise) ? { ...entry, run: { kind: 'free', source: 'manual' } } : entry;
+  return isRunMachine(entry.machine) && isRunName(exercise) ? { ...entry, run: { kind: 'free', source: 'manual' } } : entry;
 }
 
 function machineFor(name: string): CardioMachine | null {
@@ -708,7 +717,7 @@ function readSpreadsheet(rows: string[][], unit: WeightUnit, userId: string) {
   return { b, unitKnown: headerUnit !== null };
 }
 
-function readBackup(text: string, userId: string): ImportResult {
+function readBackup(text: string, userId: string, now: Date): ImportResult {
   let data: Partial<Backup>;
   try {
     data = JSON.parse(text.replace(/^﻿/, ''));
@@ -725,6 +734,8 @@ function readBackup(text: string, userId: string): ImportResult {
       skipped++;
       continue;
     }
+    // Cardio is a list or it is missing. Anything else means the file is not one Valere wrote.
+    if (s.cardio != null && !Array.isArray(s.cardio)) throw new ImportError('That file isn’t a Valere backup Val can read.');
     sessions.push({
       id: typeof s.id === 'string' && /^[\w-]{1,64}$/.test(s.id) ? s.id : importId(s.startedAt, s.title ?? ''),
       userId,
@@ -746,14 +757,93 @@ function readBackup(text: string, userId: string): ImportResult {
       cardio: (s.cardio ?? []).filter((c) => c && typeof c.durationSec === 'number').map(cleanEntry),
     });
   }
-  const plan = data.plan && Array.isArray(data.plan.days) ? data.plan : null;
-  const runner = cleanRunnerProfile(data.profile?.answers?.runner);
-  return { format: 'valere-backup', sessions, plan: plan && cleanBackupPlan(plan), runner, skippedRows: skipped, skippedWarmups: 0, unitKnown: true };
+  const plan = data.plan == null ? null : cleanBackupPlan(data.plan);
+  const runner = cleanRunnerProfile(data.profile?.answers?.runner, now);
+  return { format: 'valere-backup', sessions, plan, planSkipped: data.plan != null && !plan, runner, skippedRows: skipped, skippedWarmups: 0, unitKnown: true };
 }
 
-/** The backup's plan with each day's cardio, planned runs included, checked the same way as a plan from the coach. */
-function cleanBackupPlan(plan: WeeklyPlan): WeeklyPlan {
-  return { ...plan, days: plan.days.map((d) => (d && Array.isArray(d.cardio) ? { ...d, cardio: cleanPlanCardio(d.cardio) } : d)) };
+// The most a restored plan may hold. Wide enough for every plan Valere or the
+// coach makes, so a real backup comes back exactly as it was.
+const PLAN_MAX_RATIONALE = 4000;
+const PLAN_MAX_TITLE = 120;
+const PLAN_MAX_EXERCISES = 30;
+const PLAN_MAX_NAME = 120;
+const PLAN_MAX_CUE = 500;
+const PLAN_MAX_SETS = 50;
+/** Reps, or seconds for a timed hold. */
+const PLAN_MAX_REPS = 3600;
+const PLAN_MAX_WEIGHT_LB = 2000;
+
+const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+const inRange = (v: unknown, max: number): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= max;
+
+/** One exercise rebuilt from the fields a plan has, or null when it is not one `isValidPlan` would take. */
+function cleanBackupExercise(raw: unknown): PlanExercise | null {
+  if (!isObject(raw)) return null;
+  if (typeof raw.name !== 'string' || !raw.name.trim() || raw.name.length > PLAN_MAX_NAME) return null;
+  if (!inRange(raw.sets, PLAN_MAX_SETS) || !inRange(raw.reps, PLAN_MAX_REPS)) return null;
+  const weight = raw.startWeightLb;
+  const out: PlanExercise = {
+    name: raw.name,
+    sets: raw.sets,
+    reps: raw.reps,
+    startWeightLb: typeof weight === 'number' && Number.isFinite(weight) && weight >= 0 && weight <= PLAN_MAX_WEIGHT_LB ? weight : null,
+    cue: typeof raw.cue === 'string' ? raw.cue.slice(0, PLAN_MAX_CUE) : '',
+  };
+  if (typeof raw.timed === 'boolean') out.timed = raw.timed;
+  return out;
+}
+
+/**
+ * The plan from a backup file, rebuilt field by field, or null when it can't
+ * be trusted. Nothing rides along that Valere does not know:
+ *  - at most seven days, one per weekday (the first one for a weekday wins);
+ *  - exercises rebuilt from their named fields, with the same rules a plan
+ *    from the coach has to pass (`isValidPlan`), and bounded text and numbers;
+ *  - cardio and planned runs checked the same way as a plan from the coach
+ *    (`cleanPlanCardio`);
+ *  - a day with nothing left on it is dropped.
+ * What is left must pass `isValidPlan`, or there is no plan to restore.
+ */
+export function cleanBackupPlan(raw: unknown): WeeklyPlan | null {
+  if (!isObject(raw) || !Array.isArray(raw.days)) return null;
+  if (typeof raw.weekStart !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.weekStart) || Number.isNaN(new Date(`${raw.weekStart}T12:00:00`).getTime())) return null;
+  if (typeof raw.rationale !== 'string') return null;
+  const days: PlanDay[] = [];
+  const taken = new Set<number>();
+  for (const d of raw.days) {
+    if (days.length >= 7) break;
+    if (!isObject(d)) continue;
+    const dayOfWeek = d.dayOfWeek;
+    if (typeof dayOfWeek !== 'number' || !Number.isInteger(dayOfWeek) || dayOfWeek < 0 || dayOfWeek > 6 || taken.has(dayOfWeek)) continue;
+    if (typeof d.title !== 'string') continue;
+    const exercises: PlanExercise[] = [];
+    for (const e of Array.isArray(d.exercises) ? d.exercises : []) {
+      const exercise = cleanBackupExercise(e);
+      if (exercise) exercises.push(exercise);
+      if (exercises.length >= PLAN_MAX_EXERCISES) break;
+    }
+    const cardio = cleanPlanCardio(d.cardio);
+    // Nothing left to do on this day.
+    if (!exercises.length && !cardio.length) continue;
+    taken.add(dayOfWeek);
+    const day: PlanDay = {
+      id: typeof d.id === 'string' && /^[\w-]{1,64}$/.test(d.id) ? d.id : `day-${dayOfWeek}`,
+      dayOfWeek,
+      title: d.title.slice(0, PLAN_MAX_TITLE),
+      exercises,
+    };
+    // Older plans have no cardio key at all, and stay that way.
+    if (Array.isArray(d.cardio)) day.cardio = cardio;
+    days.push(day);
+  }
+  const plan: WeeklyPlan = {
+    weekStart: raw.weekStart,
+    rationale: raw.rationale.slice(0, PLAN_MAX_RATIONALE),
+    days,
+    source: raw.source === 'ai' ? 'ai' : 'rules',
+  };
+  return isValidPlan(plan) ? plan : null;
 }
 
 /**
@@ -770,10 +860,10 @@ export function withRestoredRunner(
 }
 
 /** Reads any supported file into workouts for this person. Throws ImportError with a plain message. */
-export function parseImport(text: string, opts: { userId: string; unit: WeightUnit }): ImportResult {
+export function parseImport(text: string, opts: { userId: string; unit: WeightUnit; now?: Date }): ImportResult {
   if (!text.trim()) throw new ImportError('That file is empty.');
   const format = detectFormat(text);
-  if (format === 'valere-backup') return readBackup(text, opts.userId);
+  if (format === 'valere-backup') return readBackup(text, opts.userId, opts.now ?? new Date());
   const rows = parseCsv(text);
   if (rows.length < 2) throw new ImportError('That file has no workouts in it. The first row should name the columns.');
   const { b, unitKnown } =
@@ -790,6 +880,7 @@ export function parseImport(text: string, opts: { userId: string; unit: WeightUn
     format,
     sessions,
     plan: null,
+    planSkipped: false,
     runner: null,
     skippedRows: b.skippedRows,
     skippedWarmups: b.skippedWarmups,

@@ -214,6 +214,9 @@ export default function DataScreen() {
                 <Text style={type.small}>{plural(preview.result.skippedRows, 'row')} had no date or reps and were skipped.</Text>
               ) : null}
               {preview.result.plan && !data.plan ? <Text style={type.small}>Your plan from the backup will be restored.</Text> : null}
+              {preview.result.planSkipped && !data.plan ? (
+                <Text style={type.small}>The plan in this backup can’t be read, so it will be left out. Your workouts will still be restored.</Text>
+              ) : null}
               {!preview.result.unitKnown ? (
                 <View style={{ gap: space.sm }}>
                   <Text style={[type.body, { fontWeight: '600' }]}>The weights in this file are in</Text>

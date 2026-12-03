@@ -80,11 +80,13 @@ describe('Valere export round trip', () => {
   });
 
   it('backup restores ids, sets, cardio and the plan, and makes them yours', () => {
-    const plan = { weekStart: '2026-11-23', rationale: 'r', days: [], source: 'rules' as const };
+    const lift = { name: 'Bench press', sets: 3, reps: 8, startWeightLb: 95, cue: 'Feet flat.' };
+    const plan = { weekStart: '2026-11-23', rationale: 'r', days: [{ id: 'day-0', dayOfWeek: 0, title: 'Full body', exercises: [lift] }], source: 'rules' as const };
     const json = JSON.stringify(buildBackup({ profile: null, plan, sessions: [session] }));
     const back = parseImport(json, me);
     expect(back.format).toBe('valere-backup');
     expect(back.plan).toEqual(plan);
+    expect(back.planSkipped).toBe(false);
     expect(back.sessions[0]).toEqual({ ...session, loggedBy: 'u1' });
   });
 
@@ -266,14 +268,14 @@ describe('runs in exports and imports', () => {
 
   it('checks planned runs on the plan in a backup', () => {
     const planRun: PlanRun = { kind: 'easy', blocks: [{ reps: 1, steps: [{ kind: 'run', seconds: 1200 }] }], distanceMi: null, week: 1, of: 8 };
-    const day = (cardio: unknown) => ({ id: 'day-0', dayOfWeek: 0, title: 'Run', exercises: [], cardio });
+    const day = (dayOfWeek: number, cardio: unknown) => ({ id: `day-${dayOfWeek}`, dayOfWeek, title: 'Run', exercises: [], cardio });
     const plan = {
       weekStart: '2026-11-23',
       rationale: 'r',
       source: 'rules' as const,
       days: [
-        day([{ machine: 'outdoor', name: 'Easy run', minutes: 20, inclinePct: null, cue: '', run: planRun }]),
-        day([{ machine: 'outdoor', name: 'Easy run', minutes: 20, inclinePct: null, cue: '', run: { ...planRun, blocks: 'x' } }]),
+        day(0, [{ machine: 'outdoor', name: 'Easy run', minutes: 20, inclinePct: null, cue: '', run: planRun }]),
+        day(1, [{ machine: 'outdoor', name: 'Easy run', minutes: 20, inclinePct: null, cue: '', run: { ...planRun, blocks: 'x' } }]),
         { id: 'day-2', dayOfWeek: 2, title: 'Lift', exercises: [] },
       ],
     };
@@ -281,7 +283,8 @@ describe('runs in exports and imports', () => {
     const back = parseImport(json, me).plan!;
     expect(back.days[0]).toEqual(plan.days[0]);
     expect(back.days[1].cardio).toEqual([{ machine: 'outdoor', name: 'Easy run', minutes: 20, inclinePct: null, cue: '' }]);
-    expect(back.days[2]).toEqual(plan.days[2]);
+    // A day with nothing on it is not a plan day, so it is left out.
+    expect(back.days).toHaveLength(2);
   });
 });
 
@@ -411,8 +414,8 @@ describe('runs in Strong and Hevy exports', () => {
       ['outdoor', null],
       ['outdoor', null],
       ['outdoor', null],
-      // The importer files this under the treadmill, so it is left alone.
-      ['treadmill', null],
+      // A run on the treadmill is a run too.
+      ['treadmill', free],
       ['bike', null],
       // The importer already files this under outdoor cardio; it is not marked as a run.
       ['outdoor', null],
