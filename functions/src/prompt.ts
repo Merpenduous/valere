@@ -38,6 +38,14 @@ export const RUN_WEEK_RULES = `Running week. The message has a <runWeek> block: 
 - In a week with a long run, tempo run or race, lighten the lower-body work on the days next to it, and say so in the rationale.
 - If the rules cannot all be met, keep the long run on longRunDay first, and say in the rationale what gave way.`;
 
+/**
+ * Extra rules for a running week that is already part-way through: some runs
+ * are done, or some days have passed. Only added when the request says so, so
+ * a week with nothing done gets the running rules exactly as before.
+ */
+export const RUN_WEEK_DONE_RULES = `- Part of this week has already happened. A run with doneDay has already been done on that day: put it on exactly that day, once, and never schedule it again on another day. It still counts as a hard run on that day when hard is true.
+- If firstOpenDay is given, every run without doneDay goes on firstOpenDay or a later day. The one exception is the race, which stays on raceDay.`;
+
 const weekday = z.number().int().min(0).max(6);
 
 /**
@@ -57,6 +65,8 @@ export const RunWeekSchema = z
             // What the app's own run label is made of, and nothing else.
             label: z.string().min(1).max(80).regex(/^[A-Za-z0-9 ×:,.]+$/),
             hard: z.boolean(),
+            // The day a run was already done on this week. Left out for a run still to do.
+            doneDay: weekday.optional(),
           })
           .strict(),
       )
@@ -69,6 +79,8 @@ export const RunWeekSchema = z
     prevHardDay: weekday.nullable(),
     latestLongRunDay: weekday.nullable(),
     keepFreeDays: z.array(weekday).max(7),
+    // Today, when the week is part-way through. Left out on a Monday.
+    firstOpenDay: weekday.optional(),
   })
   .strict()
   // Runs are numbered 0, 1, 2... in the order given, so a runIndex can only mean one run.
@@ -85,7 +97,9 @@ export function parseRunWeek(raw: unknown): RunWeekInput | null {
 
 /** The system prompt for a request: the running rules are only added for a running week. */
 export function systemPrompt(runWeek?: RunWeekInput | null): string {
-  return runWeek ? `${SYSTEM_PROMPT}\n\n${RUN_WEEK_RULES}` : SYSTEM_PROMPT;
+  if (!runWeek) return SYSTEM_PROMPT;
+  const partDone = runWeek.firstOpenDay !== undefined || runWeek.runs.some((r) => r.doneDay !== undefined);
+  return `${SYSTEM_PROMPT}\n\n${RUN_WEEK_RULES}${partDone ? `\n${RUN_WEEK_DONE_RULES}` : ''}`;
 }
 
 type ScannedForPrompt = { name?: unknown; kind?: unknown; exercises?: { name?: unknown; slot?: unknown; hardOn?: unknown }[] };

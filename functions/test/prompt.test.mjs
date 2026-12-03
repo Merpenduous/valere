@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { buildPrompt, parseRunWeek, RUN_WEEK_RULES, slimAnswers, SYSTEM_PROMPT, systemPrompt } from '../lib/prompt.js';
+import { buildPrompt, parseRunWeek, RUN_WEEK_DONE_RULES, RUN_WEEK_RULES, slimAnswers, SYSTEM_PROMPT, systemPrompt } from '../lib/prompt.js';
 
 /** The message as it was built before runs could be sent. */
 const before = (slim) => `Here are the person's onboarding answers as JSON. Write their week.\n\n<answers>\n${JSON.stringify(slim, null, 2)}\n</answers>`;
@@ -139,4 +139,45 @@ test('a runWeek that is not exactly the expected shape counts as none', () => {
     assert.equal(buildPrompt(lifter, parseRunWeek(raw)), before(lifter));
     assert.equal(systemPrompt(parseRunWeek(raw)), SYSTEM_PROMPT);
   }
+});
+
+// ---------- A week that is already part-way through ----------
+
+/** The same week on a Wednesday, with Monday's easy run done. */
+const partDone = { ...copy(runWeek), runs: runWeek.runs.map((r, i) => (i === 0 ? { ...r, doneDay: 0 } : { ...r })), firstOpenDay: 2 };
+
+test('a run already done and the first open day are accepted, and reach the message', () => {
+  assert.deepEqual(parseRunWeek(partDone), partDone);
+  const prompt = buildPrompt(lifter, parseRunWeek(partDone));
+  assert.match(prompt, /"doneDay": 0/);
+  assert.match(prompt, /"firstOpenDay": 2/);
+  // Either one alone is fine too.
+  const { firstOpenDay: _first, ...doneOnly } = partDone;
+  assert.deepEqual(parseRunWeek(doneOnly), doneOnly);
+  assert.deepEqual(parseRunWeek({ ...copy(runWeek), firstOpenDay: 6 }), { ...runWeek, firstOpenDay: 6 });
+});
+
+test('they are checked like every other field', () => {
+  for (const bad of [7, -1, 1.5, '2', null]) {
+    assert.equal(parseRunWeek({ ...copy(runWeek), firstOpenDay: bad }), null);
+    const runs = runWeek.runs.map((r, i) => (i === 0 ? { ...r, doneDay: bad } : { ...r }));
+    assert.equal(parseRunWeek({ ...copy(runWeek), runs }), null);
+  }
+  // Nothing else can ride along on a run.
+  const runs = runWeek.runs.map((r, i) => (i === 0 ? { ...r, doneDay: 0, startedAt: '2026-11-16T18:00:00Z' } : { ...r }));
+  assert.equal(parseRunWeek({ ...copy(runWeek), runs }), null);
+});
+
+test('the rules for a week part-way through are only added when the week says so', () => {
+  // Nothing done, on a Monday: the prompt #37 sent, byte for byte.
+  assert.equal(systemPrompt(parseRunWeek(runWeek)), `${SYSTEM_PROMPT}\n\n${RUN_WEEK_RULES}`);
+  assert.equal(systemPrompt(parseRunWeek(partDone)), `${SYSTEM_PROMPT}\n\n${RUN_WEEK_RULES}\n${RUN_WEEK_DONE_RULES}`);
+  assert.equal(systemPrompt(parseRunWeek({ ...copy(runWeek), firstOpenDay: 3 })), `${SYSTEM_PROMPT}\n\n${RUN_WEEK_RULES}\n${RUN_WEEK_DONE_RULES}`);
+  assert.match(RUN_WEEK_DONE_RULES, /doneDay/);
+  assert.match(RUN_WEEK_DONE_RULES, /firstOpenDay/);
+  // And never without runs.
+  assert.equal(systemPrompt(), SYSTEM_PROMPT);
+  assert.equal(systemPrompt(null), SYSTEM_PROMPT);
+  assert.equal(SYSTEM_PROMPT.includes('doneDay'), false);
+  assert.equal(RUN_WEEK_RULES.includes('doneDay'), false);
 });
