@@ -330,7 +330,8 @@ export function cleanPlanCardio(list: unknown): PlanCardio[] {
     const item: PlanCardio = {
       machine: c.machine,
       name: typeof c.name === 'string' && c.name.trim() ? c.name.trim().slice(0, 60) : machineSpec(c.machine).label,
-      minutes: Math.round(c.minutes),
+      // A planned run is as long as its steps say, whatever the item claims.
+      minutes: run ? Math.max(1, plannedMinutes(run)) : Math.round(c.minutes),
       inclinePct: typeof c.inclinePct === 'number' ? c.inclinePct : null,
       cue: typeof c.cue === 'string' ? c.cue.slice(0, 200) : '',
     };

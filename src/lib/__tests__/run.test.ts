@@ -170,8 +170,10 @@ describe('lastWeekRuns', () => {
     expect(lastWeekRuns(unsaid, plan, WEEK, now).easyWeeks).toBe(0);
     const right = [...easyWeek(16).slice(1), on(2026, 11, 16, [ran('run_walk', 'right')])];
     expect(lastWeekRuns(right, plan, WEEK, now).easyWeeks).toBe(0);
-    // With no runs on the plan there is nothing to have done all of.
-    expect(lastWeekRuns(easyWeek(16), null, WEEK, now)).toMatchObject({ planned: 0, completed: 3, easyWeeks: 0 });
+    // With no plan for the week, the runner's runs a week stand in for it.
+    expect(lastWeekRuns(easyWeek(16), null, WEEK, now)).toMatchObject({ planned: 3, completed: 3, easyWeeks: 1 });
+    expect(lastWeekRuns(easyWeek(16), null, WEEK, now, 4)).toMatchObject({ planned: 4, completed: 3, easyWeeks: 0 });
+    expect(lastWeekRuns(easyWeek(16), { ...plan, weekStart: '2026-11-09' }, WEEK, now, 4)).toMatchObject({ planned: 4, completed: 3 });
   });
 
   it('feeds advanceRunner, which moves on once a week and not again in the same week', () => {
@@ -181,7 +183,8 @@ describe('lastWeekRuns', () => {
     const sameWeek = new Date(2026, 10, 20, 9, 0);
     expect(advanceRunner(runner, lastWeekRuns(sessions, plan, runner.stepWeek, sameWeek), sameWeek)).toBe(runner);
     const next = advanceRunner(runner, lastWeekRuns(sessions, plan, runner.stepWeek, now), now);
-    expect(next).toMatchObject({ step: 1, stepWeek: '2026-11-23', lighter: false });
+    expect(next).toMatchObject({ step: 1, stepWeek: '2026-11-23', slow: false, quality: 'all' });
+    expect(next.lighter ?? false).toBe(false);
     expect(advanceRunner(next, lastWeekRuns(sessions, plan, next.stepWeek, now), now)).toBe(next);
   });
 

@@ -6,6 +6,8 @@ import { blackoutsOf, mondayOf, ruleCardio } from './plan';
 import { lastWeekRuns } from './run';
 import {
   advanceRunner,
+  isHardRun,
+  type PlaceLimits,
   placeRuns,
   type PlacementCompromise,
   planRunWeek,
@@ -122,9 +124,13 @@ export type RunPlan = {
  * While someone follows the running program the starter plan's cardio
  * finisher is left off every day: the runs are the cardio.
  *
+ * `limits` are the week's own limits from `planRunWeek` (the long run kept
+ * clear of a race early next week). A hard run is also kept off the day after
+ * last week's last hard run, which the running profile remembers.
+ *
  * Without a running profile the plan comes back exactly as it was.
  */
-export function withRuns(plan: WeeklyPlan, runWeek: PlanRun[], answers: OnboardingAnswers): RunPlan {
+export function withRuns(plan: WeeklyPlan, runWeek: PlanRun[], answers: OnboardingAnswers, limits?: Partial<PlaceLimits>): RunPlan {
   const runner = answers.runner;
   if (!runner) return { plan, unplaced: [], compromises: [] };
 
@@ -134,8 +140,10 @@ export function withRuns(plan: WeeklyPlan, runWeek: PlanRun[], answers: Onboardi
   // Race day only overrides a blackout in the week that has the race.
   const raceDay = runWeek.some((r) => r.kind === 'race') ? raceDayOf(runner) : null;
   const { placed, unplaced, compromises } = placeRuns(strength, runWeek, blackoutsOf(answers), runner.longRunDay, {
+    ...limits,
     raceDay,
     runDays: runner.runDays,
+    prevHardDay: runner.prevHardDay,
   });
 
   const days = [...lifts];
@@ -157,7 +165,8 @@ export function withRuns(plan: WeeklyPlan, runWeek: PlanRun[], answers: Onboardi
 export function replaceRuns(plan: WeeklyPlan, answers: OnboardingAnswers | null | undefined, today: Date): RunPlan {
   const runner = answers?.runner;
   if (!answers || !runner) return { plan, unplaced: [], compromises: [] };
-  return withRuns(plan, planRunWeek(runner, answers, today).runs, answers);
+  const week = planRunWeek(runner, answers, today);
+  return withRuns(plan, week.runs, answers, week.limits);
 }
 
 /**
@@ -172,11 +181,23 @@ export function runsReplaceCardio(plan: WeeklyPlan): WeeklyPlan {
 
 // ---------- Saying what the placing could not do ----------
 
-const COMPROMISE_ORDER: PlacementCompromise[] = ['hard_runs_close', 'long_run_day', 'no_rest_day', 'after_leg_day', 'on_leg_day'];
+const COMPROMISE_ORDER: PlacementCompromise[] = [
+  'hard_runs_close',
+  'long_run_eased',
+  'quality_made_easy',
+  'long_run_day',
+  'long_run_before_race',
+  'no_rest_day',
+  'after_leg_day',
+  'on_leg_day',
+];
 
 const COMPROMISE_TEXT: Record<PlacementCompromise, string> = {
   hard_runs_close: 'Two of your harder runs are on back-to-back days this week. There was no way to space them out.',
   long_run_day: 'Your long run is not on the day you picked this week. That day was not open.',
+  long_run_before_race: 'Your long run is earlier than usual this week, so there are at least 4 days between it and race day.',
+  long_run_eased: 'Your long run is a short easy run this week. No open day was far enough from race day for a long one.',
+  quality_made_easy: 'Your tempo or interval run is an easy run this week. The only day for it was right next to another hard run.',
   no_rest_day: 'This week has no day without a run or a lift.',
   after_leg_day: 'One of your harder runs is the day after a leg day this week. There was no better day for it.',
   on_leg_day: 'One of your harder runs shares a day with leg work this week. There was no better day for it.',
@@ -251,6 +272,39 @@ export function weekParts(plan: Pick<WeeklyPlan, 'days'>, sessions: WorkoutSessi
 
 // ---------- A new week ----------
 
+/** The Monday a week before a Monday. */
+function weekBefore(monday: string): string {
+  const d = new Date(`${monday}T12:00:00`);
+  d.setDate(d.getDate() - 7);
+  return mondayOf(d);
+}
+
+/**
+ * The weekday (0 = Monday) of the last hard run in the week starting
+ * `lastWeek`, or null when there was none: the latest of what the plan had
+ * that week and what was logged in it.
+ */
+export function lastHardDay(plan: Pick<WeeklyPlan, 'days' | 'weekStart'> | null | undefined, sessions: WorkoutSession[], lastWeek: string): number | null {
+  const days: number[] = [];
+  if (plan && plan.weekStart === lastWeek) {
+    for (const d of plan.days) if ((d.cardio ?? []).some((c) => c.run && isHardRun(c.run.kind))) days.push(d.dayOfWeek);
+  }
+  for (const s of sessions) {
+    if (!s.finishedAt) continue;
+    const at = new Date(s.startedAt);
+    if (Number.isNaN(at.getTime()) || mondayOf(at) !== lastWeek) continue;
+    if ((s.cardio ?? []).some((c) => c.run && c.run.kind !== 'free' && isHardRun(c.run.kind))) days.push((at.getDay() + 6) % 7);
+  }
+  const valid = days.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6);
+  return valid.length ? Math.max(...valid) : null;
+}
+
+function withPrevHardDay(runner: RunnerProfile, day: number | null): RunnerProfile {
+  if ((runner.prevHardDay ?? null) === day) return runner;
+  const { prevHardDay: _was, ...rest } = runner;
+  return day === null ? rest : { ...rest, prevHardDay: day };
+}
+
 type WeekStore = Pick<Store, 'userId' | 'getProfile' | 'saveProfile' | 'getPlan' | 'savePlan' | 'listSessions'>;
 
 /** What the screen already loaded, so a new week costs no extra reads. */
@@ -298,9 +352,12 @@ async function rollWeek(store: WeekStore, today: Date, loaded?: Loaded): Promise
   if (!planStale && !stepStale) return { changed: false, profile, plan };
 
   let nextAnswers = answers;
-  if (stepStale) {
-    const sessions = loaded ? loaded.sessions : await store.listSessions();
-    const next = advanceRunner(runner, lastWeekRuns(sessions, plan, runner.stepWeek, today), today, answers);
+  const sessions = loaded ? loaded.sessions : await store.listSessions();
+  const moved = stepStale ? advanceRunner(runner, lastWeekRuns(sessions, plan, runner.stepWeek, today, runner.runsPerWeek), today, answers) : runner;
+  // Remember last week's last hard run, so this week (now, and whenever the
+  // runs are placed again) keeps a hard run off the day after it.
+  const next = planStale ? withPrevHardDay(moved, lastHardDay(plan, sessions, weekBefore(week))) : moved;
+  if (next !== runner) {
     nextAnswers = { ...answers, runner: next };
     // The profile is saved first: if saving the plan then fails, the next call
     // rebuilds the plan without moving the program on a second time.

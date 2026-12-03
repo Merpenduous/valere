@@ -93,7 +93,7 @@ function Form({ loaded }: { loaded: RunnerLoaded }) {
   const dayIssue = issues.find((i) => i.field === 'longRunDay');
   const restart = existing ? restartsProgram(existing, form) : false;
   // What would be saved, so the summary is of exactly that.
-  const preview = issues.length ? null : existing ? editRunnerProfile(existing, form, today) : newRunnerProfile(form, today);
+  const preview = issues.length ? null : existing ? editRunnerProfile(existing, form, today, answers) : newRunnerProfile(form, today, answers);
   const summary = preview ? runnerSummary(preview, answers, today) : [];
   const warnings = preview ? runnerWarnings(form, answers, loaded.plan, today) : [];
   const onLadder = form.goal === 'first_5k' || !canRun30(form.ability);

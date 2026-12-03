@@ -65,6 +65,7 @@ const lifts = (a: OnboardingAnswers, today = WEEK1) => buildRulePlan(withSchedul
 const liftDays = (plan: WeeklyPlan) => plan.days.filter((d) => d.exercises.length > 0);
 const runDays = (plan: WeeklyPlan) => plan.days.filter((d) => (d.cardio ?? []).some((c) => c.run));
 const plainCardio = (plan: WeeklyPlan) => plan.days.flatMap((d) => (d.cardio ?? []).filter((c) => !c.run));
+const hardDays = (plan: WeeklyPlan) => plan.days.filter((d) => (d.cardio ?? []).some((c) => c.run && isHardRun(c.run.kind))).map((d) => d.dayOfWeek);
 
 describe('withRuns', () => {
   it('puts every run of the week on the plan, on lifting days or on days of its own', () => {
@@ -143,6 +144,19 @@ describe('withRuns', () => {
     expect(withRuns(lifts(a), week, a).plan.days.map((d) => d.dayOfWeek)).not.toContain(6);
   });
 
+  it('keeps the long run at least 4 days before a race early the next week, and says why it moved', () => {
+    // Half marathon on Monday 23 November; the long run is normally on Sunday.
+    const half: RunnerProfile = { goal: 'half', ability: 'run_60min', runsPerWeek: 3, surface: 'outdoor', startedOn: '2026-09-07', step: 9, stepWeek: '2026-11-16', longRunDay: 6, raceDate: '2026-11-23' };
+    const a = { ...lifter, runner: half };
+    const res = replaceRuns(lifts(a), a, WEEK1);
+    const long = res.plan.days.find((d) => (d.cardio ?? []).some((c) => c.run?.kind === 'long'))!;
+    expect(long.dayOfWeek).toBeLessThanOrEqual(3);
+    expect(res.compromises).toContain('long_run_before_race');
+    expect(placementNote(res)).toMatch(/at least 4 days between it and race day/);
+    // Nothing is planned for the day before the race.
+    expect(res.plan.days.filter((d) => (d.cardio ?? []).some((c) => c.run)).map((d) => d.dayOfWeek)).not.toContain(6);
+  });
+
   it('hands back runs it has no open day for, and says which rules gave way', () => {
     const tight = { ...answers, daysPerWeek: 2 as const, blackoutDays: [0, 1, 2, 3, 4], runner: racer };
     const runs = planRunWeek(racer, tight, WEEK1).runs;
@@ -151,10 +165,13 @@ describe('withRuns', () => {
     expect(res.unplaced).toHaveLength(2);
     // The runs kept are the ones that matter most; easy runs are the ones handed back.
     expect(res.unplaced.every((r) => !isHardRun(r.kind))).toBe(true);
-    expect(res.compromises).toEqual(expect.arrayContaining(['hard_runs_close']));
+    // The tempo run would have sat right next to the long run, so it is an easy run this week.
+    expect(res.compromises).toEqual(expect.arrayContaining(['quality_made_easy']));
+    expect(res.compromises).not.toContain('hard_runs_close');
+    expect(runsOf(res.plan).filter((r) => isHardRun(r.kind)).map((r) => r.kind)).toEqual(['long']);
     const note = placementNote(res);
     expect(note).toMatch(/no open day for 2 runs/);
-    expect(note).toMatch(/back-to-back/);
+    expect(note).toMatch(/is an easy run this week/);
     expect(runWeekNote(res.plan, tight, WEEK1)).toBe(note);
   });
 
@@ -375,12 +392,41 @@ describe('ensureRunWeek', () => {
     saveProfile = jest.spyOn(store, 'saveProfile');
   });
 
+  it('remembers last week’s last hard run, so no hard run lands the day after it across the week boundary', async () => {
+    // Long run on Sunday in week one.
+    const sunday: OnboardingAnswers = { ...lifter, runner: { ...racer, runsPerWeek: 3, surface: 'outdoor', longRunDay: 6 } };
+    const first = await seed(sunday);
+    expect(hardDays(first)).toContain(6);
+    await ensureRunWeek(store, WEEK2);
+    expect((await stepNow())?.prevHardDay).toBe(6);
+    // The runner then moves the long run to Monday. This week it cannot go there: Sunday's long run was yesterday.
+    const now = (await store.getProfile())!.answers!;
+    const moved: OnboardingAnswers = { ...now, runner: { ...now.runner!, longRunDay: 0 } };
+    const res = replaceRuns((await store.getPlan())!, moved, WEEK2);
+    expect(hardDays(res.plan)).not.toContain(0);
+    expect(res.compromises).toContain('long_run_day');
+    // Without a hard Sunday behind it, Monday is fine.
+    const fresh: OnboardingAnswers = { ...moved, runner: { ...moved.runner!, prevHardDay: null } };
+    expect(hardDays(replaceRuns((await store.getPlan())!, fresh, WEEK2).plan)).toContain(0);
+  });
+
+  it('counts a run as done only when it went far enough, so three abandoned runs repeat the week', async () => {
+    const first = await seed();
+    for (const d of runDays(first)) {
+      const s = logged(new Date(2026, 10, 16 + d.dayOfWeek), d.id, { run: 'easy' });
+      await store.saveSession({ ...s, cardio: [{ machine: 'outdoor', durationSec: 60, run: { kind: 'run_walk', source: 'timer', stepsDone: 1, stepsTotal: 18 } }] });
+    }
+    await ensureRunWeek(store, WEEK2);
+    expect(await stepNow()).toMatchObject({ step: 0, stepWeek: '2026-11-23' });
+  });
+
   it('moves on once in a new week: next step, new runs, same lifts', async () => {
     const first = await seed();
     for (const s of ranAll(first)) await store.saveSession(s);
     const res = await ensureRunWeek(store, WEEK2);
     expect(res.changed).toBe(true);
-    expect(await stepNow()).toMatchObject({ step: 1, stepWeek: '2026-11-23', lighter: false });
+    expect(await stepNow()).toMatchObject({ step: 1, stepWeek: '2026-11-23' });
+    expect((await stepNow())?.lighter ?? false).toBe(false);
     const plan = (await store.getPlan())!;
     expect(plan).toEqual(res.plan);
     expect(plan.weekStart).toBe('2026-11-23');

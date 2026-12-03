@@ -66,7 +66,20 @@ describe('newRunnerProfile', () => {
       startedOn: MONDAY,
       step: 0,
       stepWeek: MONDAY,
+      slow: false,
+      quality: 'all',
     });
+  });
+
+  it('fixes the pace and the harder sessions from the person’s age and limitations when the program starts', () => {
+    const pace = (mods: Partial<OnboardingAnswers>) => {
+      const r = newRunnerProfile(form, TODAY, { ...lifter, ...mods });
+      return [r.slow, r.quality];
+    };
+    expect(pace({})).toEqual([false, 'all']);
+    expect(pace({ limitations: ['knees'] })).toEqual([true, 'tempo']);
+    expect(pace({ birthYear: TODAY.getFullYear() - 60 })).toEqual([true, 'tempo']);
+    expect(pace({ birthYear: TODAY.getFullYear() - 14 })).toEqual([true, 'none']);
   });
 
   it('builds a profile the cleaner keeps as it is, for every goal and ability the screen allows', () => {
@@ -171,6 +184,29 @@ describe('editRunnerProfile', () => {
   const existing: RunnerProfile = { ...newRunnerProfile({ ...form, goal: '10k', ability: 'run_15min', raceDate: '2027-03-14' }, new Date(2026, 9, 21)), step: 3, stepWeek: MONDAY, lighter: true };
   const same = formFromRunner(existing, lifter);
 
+
+  it('keeps the pace when nothing restarts the program, and works it out again when something does', () => {
+    const sore: OnboardingAnswers = { ...lifter, limitations: ['knees'] };
+    const started = newRunnerProfile(form, TODAY, sore);
+    expect([started.slow, started.quality]).toEqual([true, 'tempo']);
+    // The knees are fine now. A change that keeps the runner's place keeps the pace too.
+    const kept = editRunnerProfile({ ...started, step: 6 }, { ...form, runsPerWeek: 4 }, TODAY, lifter);
+    expect([kept.step, kept.slow, kept.quality]).toEqual([6, true, 'tempo']);
+    // A new goal starts the program again, at the pace that fits today.
+    const again = editRunnerProfile({ ...started, step: 6 }, { ...form, goal: '10k' }, TODAY, lifter);
+    expect([again.step, again.slow, again.quality]).toEqual([0, false, 'all']);
+    // A profile from before the pace was stored gets it as of the week its program started.
+    const { slow: _slow, quality: _quality, ...old } = started;
+    const filled = editRunnerProfile(old, { ...form, runsPerWeek: 4 }, new Date(2031, 0, 6), { ...lifter, birthYear: 1972 });
+    expect([filled.slow, filled.quality]).toEqual([false, 'all']);
+  });
+
+  it('keeps what the program remembers about the runner through an edit', () => {
+    const base = newRunnerProfile({ ...form, goal: '10k', ability: 'run_30min' }, TODAY, lifter);
+    const remembered: RunnerProfile = { ...base, step: 4, skippedOn: MONDAY, off: { from: 6, weeks: 2, minutes: 96 }, easyWeek: true, entryRung: 3, peakStep: 9, prevHardDay: 6 };
+    expect(editRunnerProfile(remembered, { ...formFromRunner(remembered, lifter), surface: 'treadmill' }, TODAY, lifter)).toEqual({ ...remembered, surface: 'treadmill' });
+  });
+
   it('changes nothing when the form is unchanged', () => {
     expect(restartsProgram(existing, same)).toBe(false);
     expect(editRunnerProfile(existing, same, TODAY)).toEqual(existing);
@@ -228,10 +264,14 @@ describe('runnerSummary', () => {
   });
 
   it('says when the slower pace applies', () => {
-    const runner = newRunnerProfile(form, TODAY);
-    const lines = runnerSummary(runner, { ...lifter, limitations: ['knees'] }, TODAY);
+    const sore = { ...lifter, limitations: ['knees' as const] };
+    const runner = newRunnerProfile(form, TODAY, sore);
+    const lines = runnerSummary(runner, sore, TODAY);
     expect(lines[0]).toMatch(/^24 weeks of run\/walk/);
     expect(lines[0]).toMatch(/two weeks on each step/);
+    // The pace was fixed when the program started: losing the limitation later does not change the program.
+    expect(runnerSummary(runner, lifter, TODAY)).toEqual(lines);
+    expect(runnerSummary(newRunnerProfile(form, TODAY, lifter), sore, TODAY)[0]).toMatch(/^12 weeks of run\/walk/);
   });
 
   it('says a comfortable race date fits', () => {
@@ -255,6 +295,21 @@ describe('runnerSummary', () => {
     expect(last).toContain(`about ${longest} minutes`);
     expect(last).toMatch(/Walk breaks on race day are fine\.$/);
     expect(runnerWeekLabel(runner, lifter, TODAY)).toBe('Week 1 of 4');
+  });
+
+  it('says plainly when the plan cannot safely get the runner ready by race day, and suggests a later date or shorter goal', () => {
+    // A 10K in under four weeks for someone who cannot run yet.
+    const runner = newRunnerProfile({ ...form, goal: '10k', ability: 'none', raceDate: '2026-12-12' }, TODAY, lifter);
+    expect(planRunWeek(runner, lifter, TODAY).raceUnready).toBe(true);
+    const lines = runnerSummary(runner, lifter, TODAY);
+    expect(lines).toHaveLength(4);
+    expect(lines[3]).toMatch(/^Val can’t safely get you ready for a 10K by Saturday, December 12/);
+    expect(lines[3]).toMatch(/A later date or a shorter goal would be safer\./);
+    expect(lines[3]).toMatch(/race day in the plan is run\/walk and kept short/);
+    // With time for the full program there is no such line.
+    const fine = newRunnerProfile({ ...form, goal: '10k', ability: 'run_30min', raceDate: '2027-03-14' }, TODAY, lifter);
+    expect(runnerSummary(fine, lifter, TODAY)).toHaveLength(3);
+    expect(runnerSummary(fine, lifter, TODAY).join(' ')).not.toMatch(/can’t safely/);
   });
 
   it('never promises a finishing time', () => {
@@ -420,7 +475,7 @@ describe('setting up, changing and stopping, saved on the phone', () => {
     expect(now.profile.displayName).toBe('Sam');
     expect(now.profile.answers).toEqual(saved.answers);
     expect(now.profile.answers).toMatchObject(lifter);
-    expect(now.profile.answers?.runner).toEqual({ goal: '10k', ability: 'run_30min', runsPerWeek: 3, longRunDay: 5, raceDate: '2027-03-14', surface: 'outdoor', startedOn: MONDAY, step: 0, stepWeek: MONDAY });
+    expect(now.profile.answers?.runner).toEqual({ goal: '10k', ability: 'run_30min', runsPerWeek: 3, longRunDay: 5, raceDate: '2027-03-14', surface: 'outdoor', startedOn: MONDAY, step: 0, stepWeek: MONDAY, slow: false, quality: 'all' });
     expect(now.plan).toEqual(saved.plan);
     expect(runsOf(now.plan!)).toEqual(planRunWeek(now.profile.answers!.runner!, lifter, TODAY).runs);
     expect(now.plan!.days.find((d) => d.dayOfWeek === 5)?.cardio?.[0].run?.kind).toBe('long');

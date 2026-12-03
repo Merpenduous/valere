@@ -6,7 +6,7 @@
 import { blackoutsOf, buildRulePlan, DAY_NAMES, mondayOf, ruleCardio, scheduleDays, scheduleFor, withRuleCardio, withSchedule } from './plan';
 import { cleanRunnerProfile } from './run';
 import { placementNote, replaceRuns, runsReplaceCardio, stripRuns } from './run-plan';
-import { canRun30, goalAvailable, isSlowPaced, longestRunBeforeRace, planRunWeek, programWeeks, type RunModifiers, runLabel } from './run-program';
+import { canRun30, goalAvailable, longestRunBeforeRace, planRunWeek, programWeeks, type RunModifiers, runLabel, runnerPace } from './run-program';
 import type { Store } from './store';
 import type { OnboardingAnswers, Profile, RunAbility, RunGoal, RunnerProfile, WeeklyPlan } from './types';
 
@@ -31,6 +31,9 @@ export const RUN_GOAL_NAMES: Record<RunGoal, string> = {
   '10k': '10K',
   half: 'Half marathon',
 };
+
+/** The race itself, as it reads in "ready for ... by race day". */
+const RACE_NAMES: Record<RunGoal, string> = { first_5k: 'a 5K', '5k': 'a 5K', '10k': 'a 10K', half: 'a half marathon' };
 
 /** A race date further away than this is left for later. */
 export const RACE_HORIZON_MONTHS = 18;
@@ -165,8 +168,8 @@ function raceDateFor(form: RunnerForm, today: Date, existing?: RunnerProfile | n
   return parseRaceDate(typed, today).date;
 }
 
-function checked(raw: Record<string, unknown>): RunnerProfile {
-  const runner = cleanRunnerProfile(raw);
+function checked(raw: Record<string, unknown>, today: Date): RunnerProfile {
+  const runner = cleanRunnerProfile(raw, today);
   if (!runner) throw new Error('That running plan can’t be saved. Check your choices and try again.');
   return runner;
 }
@@ -175,21 +178,30 @@ function checked(raw: Record<string, unknown>): RunnerProfile {
  * A running profile starting this week: step 0, with the Monday of `today`'s
  * week as the start. A race date that can't be used is left off; call
  * `validateRunnerForm` first to tell the person why.
+ *
+ * `mods` (the person's birth year and limitations) decide the pace and which
+ * harder sessions the program uses. Both are written onto the profile here
+ * and stay as they are until the program is started again, so a birthday or
+ * a changed limitation part-way through never moves the runner.
  */
-export function newRunnerProfile(form: RunnerForm, today: Date): RunnerProfile {
+export function newRunnerProfile(form: RunnerForm, today: Date, mods: Partial<RunModifiers> | null = null): RunnerProfile {
   const monday = mondayOf(today);
-  return checked({
-    goal: form.goal,
-    ability: form.ability,
-    runsPerWeek: form.runsPerWeek,
-    runDays: form.runDays,
-    longRunDay: form.longRunDay,
-    raceDate: raceDateFor(form, today),
-    surface: form.surface,
-    startedOn: monday,
-    step: 0,
-    stepWeek: monday,
-  });
+  return checked(
+    {
+      ...runnerPace(mods, new Date(`${monday}T12:00:00`)),
+      goal: form.goal,
+      ability: form.ability,
+      runsPerWeek: form.runsPerWeek,
+      runDays: form.runDays,
+      longRunDay: form.longRunDay,
+      raceDate: raceDateFor(form, today),
+      surface: form.surface,
+      startedOn: monday,
+      step: 0,
+      stepWeek: monday,
+    },
+    today,
+  );
 }
 
 /** Whether saving the form starts the program again from week 1: a new goal, or a new answer to how far they can run. */
@@ -202,21 +214,30 @@ export function restartsProgram(existing: Pick<RunnerProfile, 'goal' | 'ability'
  * starts the program again this week. Anything else (race date, long-run day,
  * run days, runs per week, surface) keeps the runner's place in the program.
  */
-export function editRunnerProfile(existing: RunnerProfile, form: RunnerForm, today: Date): RunnerProfile {
-  if (restartsProgram(existing, form)) return newRunnerProfile(form, today);
-  return checked({
-    goal: existing.goal,
-    ability: existing.ability,
-    runsPerWeek: form.runsPerWeek,
-    runDays: form.runDays,
-    longRunDay: form.longRunDay,
-    raceDate: raceDateFor(form, today, existing),
-    surface: form.surface,
-    startedOn: existing.startedOn,
-    step: existing.step,
-    stepWeek: existing.stepWeek,
-    lighter: existing.lighter,
-  });
+export function editRunnerProfile(existing: RunnerProfile, form: RunnerForm, today: Date, mods: Partial<RunModifiers> | null = null): RunnerProfile {
+  if (restartsProgram(existing, form)) return newRunnerProfile(form, today, mods);
+  // A profile saved before the pace was stored gets it now, as of the week its program started.
+  const pace = runnerPace(mods, new Date(`${existing.startedOn}T12:00:00`));
+  return checked(
+    {
+      // Where the runner is in the program, and everything that goes with it, stays put.
+      ...existing,
+      slow: existing.slow ?? pace.slow,
+      quality: existing.quality ?? pace.quality,
+      goal: existing.goal,
+      ability: existing.ability,
+      runsPerWeek: form.runsPerWeek,
+      runDays: form.runDays,
+      longRunDay: form.longRunDay,
+      raceDate: raceDateFor(form, today, existing),
+      surface: form.surface,
+      startedOn: existing.startedOn,
+      step: existing.step,
+      stepWeek: existing.stepWeek,
+      lighter: existing.lighter,
+    },
+    today,
+  );
 }
 
 // ---------- Saying what the program looks like ----------
@@ -239,8 +260,8 @@ export function runnerWeekLabel(profile: RunnerProfile, mods: Partial<RunModifie
 export function runnerSummary(profile: RunnerProfile, mods: Partial<RunModifiers> | null, today: Date): string[] {
   const lines: string[] = [];
   const total = programWeeks(profile, mods, today);
-  const ladder = profile.goal !== 'first_5k' && !canRun30(profile.ability) ? programWeeks({ goal: 'first_5k', ability: profile.ability }, mods, today) : 0;
-  const slow = isSlowPaced(mods, today);
+  const ladder = profile.goal !== 'first_5k' && !canRun30(profile.ability) ? programWeeks({ ...profile, goal: 'first_5k' }, mods, today) : 0;
+  const slow = profile.slow ?? runnerPace(mods, new Date(`${profile.startedOn}T12:00:00`)).slow;
   const name = RUN_GOAL_NAMES[profile.goal];
 
   let length: string;
@@ -281,6 +302,12 @@ export function runnerSummary(profile: RunnerProfile, mods: Partial<RunModifiers
     } else {
       lines.push(`Race day (${dayText(race)}) is ${when}. That is enough time for the full program.`);
     }
+    if (week.raceUnready) {
+      lines.push(
+        `Val can’t safely get you ready for ${RACE_NAMES[profile.goal]} by ${dayText(race)}: it is much longer than anything the plan will have built up to by then. ` +
+          `A later date or a shorter goal would be safer. If you go anyway, race day in the plan is run/walk and kept short, so walk as much as you need.`,
+      );
+    }
   }
   return lines;
 }
@@ -299,7 +326,7 @@ export function runnerWarnings(form: RunnerForm, answers: OnboardingAnswers, pla
 
   let runner: RunnerProfile;
   try {
-    runner = answers.runner ? editRunnerProfile(answers.runner, form, today) : newRunnerProfile(form, today);
+    runner = answers.runner ? editRunnerProfile(answers.runner, form, today, answers) : newRunnerProfile(form, today, answers);
   } catch {
     return out;
   }
@@ -386,7 +413,7 @@ export async function saveRunner(
   const issue = validateRunnerForm(form, answers, today, answers.runner)[0];
   if (issue) throw new Error(issue.message);
 
-  const runner = answers.runner ? editRunnerProfile(answers.runner, form, today) : newRunnerProfile(form, today);
+  const runner = answers.runner ? editRunnerProfile(answers.runner, form, today, answers) : newRunnerProfile(form, today, answers);
   const next: OnboardingAnswers = { ...answers, runner };
   await store.saveProfile(profile.displayName, next);
   try {

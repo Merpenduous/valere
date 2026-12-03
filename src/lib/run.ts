@@ -5,7 +5,7 @@
 // draft kept on the phone) is rebuilt here field by field, so nothing
 // unexpected rides along into the database.
 import { mondayOf } from './plan';
-import type { LastWeekRuns } from './run-program';
+import { type LastWeekRuns, MAX_RUN_STEP, RUN_WALK_STAGES } from './run-program';
 import type {
   CardioEntry,
   CardioMachine,
@@ -37,7 +37,18 @@ const PLAN_RUN_MAX_BLOCKS = 12;
 const PLAN_RUN_MAX_REPS = 30;
 const PLAN_RUN_MAX_STEPS = 8;
 const PLAN_RUN_MAX_WEEKS = 999;
-const RUNNER_MAX_STEP = 999;
+/** No planned run is further than this. The longest goal is a half marathon. */
+const PLAN_RUN_MAX_MILES = 50;
+/** The most steps a guided run can have: every block, repeat and step a planned run may hold. */
+const RUN_MAX_STEPS = PLAN_RUN_MAX_BLOCKS * PLAN_RUN_MAX_REPS * PLAN_RUN_MAX_STEPS;
+const RUN_MAX_MOVING_SEC = 24 * 60 * 60;
+/** A running profile that started longer ago than this is not restored. */
+const RUNNER_MAX_YEARS_BACK = 5;
+/** A race date further away than this is left off. The same limit the setup screen has. */
+const RACE_HORIZON_MONTHS = 18;
+const OFF_MAX_WEEKS = 520;
+/** More running than any week of any plan has. */
+const OFF_MAX_MINUTES = 7 * PLAN_RUN_MAX_MINUTES;
 
 type Raw = Record<string, unknown>;
 
@@ -53,6 +64,10 @@ function isCount(v: unknown, max: number): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= max;
 }
 
+function isWhole(v: unknown, max: number): v is number {
+  return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max;
+}
+
 function isWeekday(v: unknown): v is number {
   return typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 6;
 }
@@ -66,6 +81,23 @@ function isDay(v: unknown): v is string {
   return d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
 }
 
+function dayOf(iso: string): Date | null {
+  return isDay(iso) ? new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) : null;
+}
+
+/** The Monday of the week a YYYY-MM-DD day is in. */
+function mondayOfDay(iso: string): string {
+  return mondayOf(dayOf(iso) as Date);
+}
+
+/** The first `max` characters, never ending on half of one (an emoji is two code units). */
+function cut(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const out = text.slice(0, max);
+  const last = out.charCodeAt(out.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? out.slice(0, -1) : out;
+}
+
 /** Runs are only logged outside or on a treadmill. */
 export function isRunMachine(machine: unknown): machine is Extract<CardioMachine, 'outdoor' | 'treadmill'> {
   return machine === 'outdoor' || machine === 'treadmill';
@@ -77,6 +109,10 @@ export function isRunMachine(machine: unknown): machine is Extract<CardioMachine
  * The run details safe to save, or null when there are none worth keeping.
  * Fields that are missing or wrong are left out rather than saved as blanks,
  * so the result is the same in Firestore and on the phone.
+ *
+ * Step counts are whole numbers no bigger than a guided run can have, and
+ * `stepsDone` is never more than `stepsTotal`. Planned minutes stop at the
+ * longest planned run and moving time at a day.
  */
 export function cleanRunDetail(raw: unknown): RunDetail | null {
   const x = record(raw);
@@ -86,13 +122,15 @@ export function cleanRunDetail(raw: unknown): RunDetail | null {
   const out: RunDetail = { kind, source: x.source };
   if (oneOf(EFFORTS, x.effort)) out.effort = x.effort;
   if (typeof x.notes === 'string') {
-    const notes = x.notes.trim().slice(0, RUN_NOTES_MAX).trim();
+    const notes = cut(x.notes.trim(), RUN_NOTES_MAX).trim();
     if (notes) out.notes = notes;
   }
-  for (const key of ['plannedMinutes', 'stepsDone', 'stepsTotal', 'movingSec'] as const) {
-    const v = x[key];
-    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[key] = v;
-  }
+  const minutes = x.plannedMinutes;
+  if (typeof minutes === 'number' && minutes >= 0 && minutes <= PLAN_RUN_MAX_MINUTES) out.plannedMinutes = minutes;
+  if (isWhole(x.stepsTotal, RUN_MAX_STEPS)) out.stepsTotal = x.stepsTotal;
+  if (isWhole(x.stepsDone, RUN_MAX_STEPS)) out.stepsDone = out.stepsTotal === undefined ? x.stepsDone : Math.min(x.stepsDone, out.stepsTotal);
+  const moving = x.movingSec;
+  if (typeof moving === 'number' && moving >= 0 && moving <= RUN_MAX_MOVING_SEC) out.movingSec = Math.round(moving);
   if (Array.isArray(x.splits)) {
     const splits: { mi: number; sec: number }[] = [];
     for (const s of x.splits) {
@@ -133,7 +171,7 @@ export function cleanPlanRun(raw: unknown): PlanRun | null {
   const x = record(raw);
   if (!x || !oneOf(RUN_KINDS, x.kind)) return null;
   if (!Array.isArray(x.blocks) || x.blocks.length < 1 || x.blocks.length > PLAN_RUN_MAX_BLOCKS) return null;
-  if (!isCount(x.week, PLAN_RUN_MAX_WEEKS) || !isCount(x.of, PLAN_RUN_MAX_WEEKS)) return null;
+  if (!isCount(x.week, PLAN_RUN_MAX_WEEKS) || !isCount(x.of, PLAN_RUN_MAX_WEEKS) || x.week > x.of) return null;
   const blocks: RunBlock[] = [];
   let seconds = 0;
   for (const b of x.blocks) {
@@ -144,6 +182,8 @@ export function cleanPlanRun(raw: unknown): PlanRun | null {
   }
   if (seconds > PLAN_RUN_MAX_MINUTES * 60) return null;
   const mi = x.distanceMi;
+  // A distance nobody runs means the run can't be trusted.
+  if (typeof mi === 'number' && mi > PLAN_RUN_MAX_MILES) return null;
   return {
     kind: x.kind,
     blocks,
@@ -154,34 +194,75 @@ export function cleanPlanRun(raw: unknown): PlanRun | null {
 }
 
 /**
- * A running profile read from a backup file, or null when it can't be
- * trusted. Rebuilt from the fields Valere knows; anything else is left behind.
+ * A running profile that is safe to save, or null when it can't be trusted.
+ * Rebuilt from the fields Valere knows; anything else is left behind. `now`
+ * is the moment it is being saved or restored.
+ *
+ * Dates are tidied rather than turned away where that is safe, so a backup
+ * still brings someone's program back:
+ *  - `startedOn` is moved to the Monday of its week. A start more than five
+ *    years ago or after this week is not a real program: the profile is
+ *    rejected.
+ *  - `stepWeek` is moved to the Monday of its week and kept between
+ *    `startedOn` and this week. A week in the future would stop the program
+ *    moving on until that week came, so it becomes this week; nothing is lost
+ *    by that, because `step` still says where the runner is.
+ *  - `raceDate` is dropped when it is more than a week before the start, or
+ *    more than 18 months after the later of the start and today.
  */
-export function cleanRunnerProfile(raw: unknown): RunnerProfile | null {
+export function cleanRunnerProfile(raw: unknown, now: Date = new Date()): RunnerProfile | null {
   const x = record(raw);
   if (!x) return null;
   if (!oneOf(RUN_GOALS, x.goal) || !oneOf(RUN_ABILITIES, x.ability)) return null;
   if (x.runsPerWeek !== 3 && x.runsPerWeek !== 4) return null;
   if (x.surface !== 'outdoor' && x.surface !== 'treadmill') return null;
   if (!isDay(x.startedOn) || !isDay(x.stepWeek)) return null;
-  const step = x.step;
-  if (typeof step !== 'number' || !Number.isInteger(step) || step < 0 || step > RUNNER_MAX_STEP) return null;
+  if (!isWhole(x.step, MAX_RUN_STEP)) return null;
+
+  const thisWeek = mondayOf(now);
+  const startedOn = mondayOfDay(x.startedOn);
+  const earliest = mondayOf(new Date(now.getFullYear() - RUNNER_MAX_YEARS_BACK, now.getMonth(), now.getDate()));
+  if (startedOn < earliest || startedOn > thisWeek) return null;
+  let stepWeek = mondayOfDay(x.stepWeek);
+  if (stepWeek < startedOn) stepWeek = startedOn;
+  if (stepWeek > thisWeek) stepWeek = thisWeek;
+
   const out: RunnerProfile = {
     goal: x.goal,
     ability: x.ability,
     runsPerWeek: x.runsPerWeek,
     surface: x.surface,
-    startedOn: x.startedOn,
-    step,
-    stepWeek: x.stepWeek,
+    startedOn,
+    step: x.step,
+    stepWeek,
   };
   if (Array.isArray(x.runDays)) {
     const days = [...new Set(x.runDays.filter(isWeekday))].sort((a, b) => a - b);
     if (days.length) out.runDays = days;
   }
   if (isWeekday(x.longRunDay)) out.longRunDay = x.longRunDay;
-  if (isDay(x.raceDate)) out.raceDate = x.raceDate;
+  if (isDay(x.raceDate)) {
+    const start = dayOf(startedOn) as Date;
+    const from = new Date(start.getFullYear(), start.getMonth(), start.getDate() - 7);
+    // The start is never after this week, so "the later of the start and today" is today.
+    const until = new Date(now.getFullYear(), now.getMonth() + RACE_HORIZON_MONTHS, now.getDate() + 1);
+    const race = dayOf(x.raceDate) as Date;
+    if (race.getTime() >= from.getTime() && race.getTime() <= until.getTime()) out.raceDate = x.raceDate;
+  }
   if (x.lighter === true) out.lighter = true;
+  if (typeof x.slow === 'boolean') out.slow = x.slow;
+  if (x.quality === 'all' || x.quality === 'tempo' || x.quality === 'none') out.quality = x.quality;
+  if (isDay(x.skippedOn) && mondayOfDay(x.skippedOn) <= stepWeek) out.skippedOn = mondayOfDay(x.skippedOn);
+  const off = record(x.off);
+  if (off && isWhole(off.from, MAX_RUN_STEP) && isCount(off.weeks, OFF_MAX_WEEKS)) {
+    out.off = { from: off.from, weeks: off.weeks };
+    if (isWhole(off.minutes, OFF_MAX_MINUTES)) out.off.minutes = off.minutes;
+  }
+  if (x.easyWeek === true) out.easyWeek = true;
+  if (isWhole(x.entryRung, RUN_WALK_STAGES.length - 1)) out.entryRung = x.entryRung;
+  if (isWhole(x.peakStep, MAX_RUN_STEP)) out.peakStep = x.peakStep;
+  if (x.afterRace === true) out.afterRace = true;
+  if (isWeekday(x.prevHardDay)) out.prevHardDay = x.prevHardDay;
   return out;
 }
 
@@ -236,16 +317,17 @@ export function runEntries(sessions: WorkoutSession[]): LoggedRun[] {
 
 /** How many runs a plan has in its week. */
 export function plannedRunCount(plan: Pick<WeeklyPlan, 'days'> | null | undefined): number {
-  let n = 0;
-  for (const d of plan?.days ?? []) for (const c of d.cardio ?? []) if (c.run) n++;
-  return n;
+  return plannedRuns(plan).length;
+}
+
+/** The runs on a plan with their days, in day order. */
+function plannedRuns(plan: Pick<WeeklyPlan, 'days'> | null | undefined): { run: PlanRun; dayOfWeek: number }[] {
+  const out: { run: PlanRun; dayOfWeek: number }[] = [];
+  for (const d of plan?.days ?? []) for (const c of d.cardio ?? []) if (c.run) out.push({ run: c.run, dayOfWeek: d.dayOfWeek });
+  return out.sort((a, b) => a.dayOfWeek - b.dayOfWeek);
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-function dayOf(iso: string): Date | null {
-  return isDay(iso) ? new Date(Number(iso.slice(0, 4)), Number(iso.slice(5, 7)) - 1, Number(iso.slice(8, 10))) : null;
-}
 
 /** Whole weeks from one Monday to another, as in the running program. */
 function weeksBetween(fromMonday: string, toMonday: string): number {
@@ -265,26 +347,75 @@ function weeksBefore(monday: string, n: number): string {
 /** Looking back further than this for a streak of easy weeks changes nothing. */
 const EASY_WEEKS_LOOKBACK = 8;
 
+/** A run counts as done when it covered at least this share of what was planned. */
+export const RUN_DONE_SHARE = 0.6;
+/** With nothing planned to compare it with, a run counts as done from this many seconds. */
+const RUN_DONE_MIN_SEC = 5 * 60;
+/** The walk at each end of every planned run, in minutes. People who type a run in often leave it out. */
+const END_WALKS_MIN = 10;
+
+/** Seconds of a planned run between the walks at each end. */
+function mainSeconds(run: Pick<PlanRun, 'blocks'>): number {
+  let sec = 0;
+  for (const b of run.blocks) for (const s of b.steps) if (s.kind !== 'warmup' && s.kind !== 'cooldown') sec += b.reps * s.seconds;
+  return sec;
+}
+
+/**
+ * Whether a logged run went far enough to count as done.
+ *  - A guided run (one that recorded its steps) counts when at least 60% of
+ *    the steps were finished, however long the clock ran.
+ *  - Any other run counts when it lasted at least 60% of the planned run,
+ *    not counting the walks at each end.
+ *  - With no planned run to compare it with, the planned length saved with
+ *    the run is used, and failing that 5 minutes.
+ */
+export function runDone(run: Pick<LoggedRun, 'durationSec' | 'entry'>, planned: Pick<PlanRun, 'blocks'> | null): boolean {
+  const detail = run.entry.run;
+  const total = detail?.stepsTotal;
+  if (detail && detail.source !== 'manual' && typeof total === 'number' && total > 0 && typeof detail.stepsDone === 'number') {
+    return detail.stepsDone / total >= RUN_DONE_SHARE;
+  }
+  const sec = Number.isFinite(run.durationSec) ? run.durationSec : 0;
+  if (planned) return sec >= RUN_DONE_SHARE * Math.max(60, mainSeconds(planned));
+  const minutes = detail?.plannedMinutes;
+  if (typeof minutes === 'number' && minutes > 0) return sec >= RUN_DONE_SHARE * Math.max(1, minutes - END_WALKS_MIN) * 60;
+  return sec >= RUN_DONE_MIN_SEC;
+}
+
+/** Monday = 0 ... Sunday = 6 for the moment a run started, in local time. */
+function weekdayOf(at: string): number {
+  return (new Date(at).getDay() + 6) % 7;
+}
+
 /**
  * What `advanceRunner` needs to know about the week that started on
  * `weekStart` (a Monday, normally the profile's `stepWeek`), worked out from
- * the logged runs. `plan` is the plan that week's runs came from, and `now` is
- * any moment in the week being planned.
+ * the logged runs. `plan` is the plan that week's runs came from, `now` is
+ * any moment in the week being planned, and `runsPerWeek` is what the runner
+ * chose.
  *
- *  - planned: runs on the plan. completed: runs logged in the `weekStart` week.
- *    Any logged run counts, planned or not, however far it went.
- *  - efforts and longRunHard come from those runs.
+ *  - planned: runs on the plan. When there is no plan, or the plan is for a
+ *    different week, the runner's runs a week stand in for it.
+ *  - completed: planned runs that were done. Each planned run is matched with
+ *    at most one logged run from the `weekStart` week (the same kind of run
+ *    first, then the same day), and only a run that went far enough counts
+ *    (see `runDone`). Extra runs never raise the count above what was planned.
+ *  - efforts: how the completed runs felt. A run that was not counted (an
+ *    extra run, or one cut short) still adds its effort when it felt hard.
+ *  - longRunHard: a long run that week was logged as hard.
  *  - weeksSinceLastRun counts the calendar weeks with no run, back from the
  *    week before `now`, so time away after `weekStart` is seen too. Someone
  *    who has never logged a run is counted from `weekStart`.
- *  - easyWeeks counts back from the `weekStart` week, judging earlier weeks
- *    against the same number of planned runs.
+ *  - easyWeeks counts back from the `weekStart` week: weeks with at least as
+ *    many runs done as planned and every run logged easy.
  */
 export function lastWeekRuns(
   sessions: WorkoutSession[],
-  plan: Pick<WeeklyPlan, 'days'> | null | undefined,
+  plan: Pick<WeeklyPlan, 'days'> & { weekStart?: string } | null | undefined,
   weekStart: string,
   now: Date,
+  runsPerWeek: number = 3,
 ): LastWeekRuns {
   const thisWeek = mondayOf(now);
   const byWeek = new Map<string, LoggedRun[]>();
@@ -294,26 +425,53 @@ export function lastWeekRuns(
     const wk = mondayOf(at);
     byWeek.set(wk, [...(byWeek.get(wk) ?? []), r]);
   }
-  const planned = plannedRunCount(plan);
-  const week = byWeek.get(weekStart) ?? [];
-  const efforts = week.flatMap((r) => (r.effort ? [r.effort] : []));
+  // The plan only speaks for the week it was made for.
+  const onPlan = plan && (plan.weekStart === undefined || plan.weekStart === weekStart) ? plannedRuns(plan) : [];
+  const fallback = runsPerWeek === 4 ? 4 : 3;
+  const planned = onPlan.length || fallback;
+  // Oldest first, so the order is the order the runs were done in.
+  const week = [...(byWeek.get(weekStart) ?? [])].reverse();
+
+  const counted = new Set<LoggedRun>();
+  if (onPlan.length) {
+    const open = new Set(onPlan);
+    const passes: ((p: { run: PlanRun; dayOfWeek: number }, r: LoggedRun) => boolean)[] = [
+      (p, r) => r.kind === p.run.kind && weekdayOf(r.at) === p.dayOfWeek,
+      (p, r) => r.kind === p.run.kind,
+      (p, r) => weekdayOf(r.at) === p.dayOfWeek,
+      () => true,
+    ];
+    for (const fits of passes) {
+      for (const p of [...open]) {
+        const match = week.find((r) => !counted.has(r) && fits(p, r) && runDone(r, p.run));
+        if (!match) continue;
+        counted.add(match);
+        open.delete(p);
+      }
+    }
+  } else {
+    for (const r of week) if (counted.size < planned && runDone(r, null)) counted.add(r);
+  }
+  const efforts: Effort[] = [];
+  for (const r of week) {
+    if (counted.has(r) ? r.effort : r.effort === 'hard') efforts.push(r.effort as Effort);
+  }
 
   const earlier = [...byWeek.keys()].filter((wk) => wk < thisWeek).sort();
   const latest = earlier[earlier.length - 1];
   const idle = latest ? weeksBetween(latest, thisWeek) - 1 : weeksBetween(weekStart, thisWeek);
 
   let easyWeeks = 0;
-  if (planned > 0) {
-    for (let i = 0; i < EASY_WEEKS_LOOKBACK; i++) {
-      const runs = byWeek.get(weeksBefore(weekStart, i)) ?? [];
-      if (runs.length < planned || !runs.every((r) => r.effort === 'easy')) break;
-      easyWeeks++;
-    }
+  for (let i = 0; i < EASY_WEEKS_LOOKBACK; i++) {
+    const runs = byWeek.get(weeksBefore(weekStart, i)) ?? [];
+    const done = i === 0 ? counted.size : runs.filter((r) => runDone(r, null)).length;
+    if (done < planned || !runs.every((r) => r.effort === 'easy')) break;
+    easyWeeks++;
   }
 
   return {
     planned,
-    completed: week.length,
+    completed: counted.size,
     efforts,
     longRunHard: week.some((r) => r.kind === 'long' && r.effort === 'hard'),
     weeksSinceLastRun: Math.max(0, idle),

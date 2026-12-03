@@ -52,6 +52,28 @@ export type RunnerProfile = {
   stepWeek: string;
   /** This week repeats the step about 10% lighter, with no tempo or interval run, after a week that felt hard. */
   lighter?: boolean;
+  /**
+   * Two weeks on each step instead of one. Fixed when the program starts or
+   * restarts: `step` counts weeks at this pace, so a birthday or a changed
+   * limitation part-way through never moves the runner.
+   */
+  slow?: boolean;
+  /** Which harder sessions the program may use: all, tempo only, or none. Fixed with `slow`. */
+  quality?: 'all' | 'tempo' | 'none';
+  /** Monday of the week a run/walk rung was last skipped. The next skip needs two all-easy weeks after it. */
+  skippedOn?: string;
+  /** Time away from running: the step and the running minutes of the last week run, and the idle weeks already allowed for. */
+  off?: { from: number; weeks: number; minutes?: number };
+  /** This week has no tempo or interval run: the first week back after time off. */
+  easyWeek?: boolean;
+  /** The run/walk rung (0 = first) the program starts from after a long break put the runner back on the ladder. */
+  entryRung?: number;
+  /** Race day is behind the runner. Running stays easy and steady, never past this step. */
+  peakStep?: number;
+  /** This is the week after a race that had no date: short and easy. */
+  afterRace?: boolean;
+  /** The weekday (0 = Monday) of last week's last hard run, so this week does not put a hard run the day after it. */
+  prevHardDay?: number | null;
 };
 
 /** One stretch of a run, repeated `reps` times: "run 2 min, walk 2 min" x 6. */

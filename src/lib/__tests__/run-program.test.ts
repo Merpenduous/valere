@@ -147,15 +147,20 @@ describe('goal plans', () => {
   it('orders the week easy, quality or easy, long, and a fourth easy run', () => {
     const weeks = live(runner({ goal: '10k', runsPerWeek: 4 }));
     expect(weeks[0].runs.map((r) => r.kind)).toEqual(['easy', 'easy', 'long', 'easy']);
-    expect(weeks[4].runs.map((r) => r.kind)).toEqual(['easy', 'tempo', 'long', 'easy']);
-    expect(weeks[6].runs.map((r) => r.kind)).toEqual(['easy', 'intervals', 'long', 'easy']);
+    // Week 5 only comes back from the cutback, so the first tempo run is in week 6.
+    expect(weeks[4].runs.map((r) => r.kind)).toEqual(['easy', 'easy', 'long', 'easy']);
+    expect(weeks[5].runs.map((r) => r.kind)).toEqual(['easy', 'tempo', 'long', 'easy']);
+    expect(weeks[6].runs.map((r) => r.kind)).toEqual(['easy', 'tempo', 'long', 'easy']);
+    // With race day well off, hard repeats come in after the tempo run.
+    const far = live(runner({ goal: '10k', runsPerWeek: 4, raceDate: iso(day(START, 7 * 19 + 5)) }));
+    expect(far[9].runs.map((r) => r.kind)).toEqual(['easy', 'intervals', 'long', 'easy']);
   });
 
   it('moves from base to build to peak to taper', () => {
-    expect(live(runner({ goal: '5k' })).map((w) => w.phase)).toEqual(['base', 'base', 'base', 'base', 'build', 'build', 'peak', 'taper']);
+    expect(live(runner({ goal: '5k' })).map((w) => w.phase)).toEqual(['base', 'base', 'base', 'base', 'base', 'build', 'peak', 'taper']);
     const half = live(runner({ goal: 'half' })).map((w) => w.phase);
-    expect(half.slice(0, 8).every((p) => p === 'base')).toBe(true);
-    expect(half.slice(8)).toEqual(['build', 'peak', 'taper', 'taper']);
+    expect(half.slice(0, 9).every((p) => p === 'base')).toBe(true);
+    expect(half.slice(9)).toEqual(['peak', 'taper', 'taper']);
   });
 
   it('starts tempo at 10 minutes and uses hard repeats with equal recoveries for 5K and 10K only', () => {
@@ -374,9 +379,8 @@ describe('race dates and the taper', () => {
     expect(weeks).toHaveLength(14);
     expect(weeks.every((w) => !w.tooClose && w.of === 14)).toBe(true);
     expect(weeks.slice(12).map((w) => w.phase)).toEqual(['taper', 'taper']);
-    // The two extra weeks go to a second tempo step and a cutback, not to rushing the long run.
+    // The two extra weeks never rush the long run: it gets at least as far as in the 12-week plan.
     expect(Math.max(...weeks.map(longOf))).toBeGreaterThanOrEqual(Math.max(...live(runner({ goal: 'half' })).map(longOf)));
-    expect(weeks.flatMap((w) => w.runs).map(runLabel).some((l) => l.endsWith('15 min steady'))).toBe(true);
   });
 
   it('says so plainly when the race is too close, and builds only as far as is safe', () => {
@@ -389,7 +393,11 @@ describe('race dates and the taper', () => {
     expect(weeks.map((w) => w.of)).toEqual([5, 5, 5, 5, 5]);
     // The same safe weeks as the full plan, just fewer of them: nothing is rushed to hit the date.
     const full = live(runner({ goal: '10k' }));
-    expect(weeks.slice(0, 4).map((w) => w.runs.map(runLabel))).toEqual(full.slice(0, 4).map((w) => w.runs.map(runLabel)));
+    expect(weeks.slice(0, 3).map((w) => w.runs.map(runLabel))).toEqual(full.slice(0, 3).map((w) => w.runs.map(runLabel)));
+    // The week before race week has the same easy runs, and its long run is shortened by the taper.
+    expect(weeks[3].runs.slice(0, 2).map(runLabel)).toEqual(full[3].runs.slice(0, 2).map(runLabel));
+    expect(longOf(weeks[3])).toBe(Math.round(longOf(full[2]) * 0.7));
+    expect(longOf(weeks[3])).toBeLessThan(longOf(full[3]));
     expect(weeks.flatMap((w) => w.runs).some((r) => isQualityRun(r.kind))).toBe(false);
     expect(weeks[4].runs.map((r) => r.kind)).toEqual(['easy', 'easy', 'race']);
     expect(longestRunBeforeRace(p, adult, day(START))).toBe(Math.max(...weeks.map(longOf)));
@@ -416,7 +424,12 @@ describe('race dates and the taper', () => {
     expect(after.phase).toBe('maintain');
     expect(after.weeksToRace).toBeNull();
     expect(after.tooClose).toBe(false);
-    expect(after.runs.map((r) => r.kind)).toEqual(['easy', 'easy', 'long']);
+    // The week after race day is short and easy all through; the long run is back the week after that.
+    expect(after.runs.map((r) => r.kind)).toEqual(['easy', 'easy', 'easy']);
+    const later = planRunWeek({ ...p, stepWeek: iso(day(START, 63)) }, adult, day(START, 63));
+    expect(later.phase).toBe('maintain');
+    expect(later.runs.map((r) => r.kind)).toEqual(['easy', 'easy', 'long']);
+    expect(weekRunningMinutes(after.runs)).toBeLessThan(weekRunningMinutes(later.runs));
   });
 });
 
@@ -429,7 +442,7 @@ describe('advanceRunner', () => {
     expect(advanceKind(good(3, { efforts: ['right', 'hard', 'easy'] }))).toBe('advance');
     expect(advanceKind(good(5, { completed: 4 }))).toBe('advance');
     const p = advanceRunner(at(3), good(3), next);
-    expect([p.step, p.stepWeek, p.lighter]).toEqual([4, '2026-01-12', false]);
+    expect([p.step, p.stepWeek, p.lighter ?? false]).toEqual([4, '2026-01-12', false]);
   });
 
   it('advances after one missed run, and never stacks the missed run onto the next week', () => {
@@ -470,18 +483,23 @@ describe('advanceRunner', () => {
     const ladder = advanceRunner(at(8, { goal: 'first_5k' }), off, next);
     expect(ladder.step).toBe(3);
     expect(minutes(ladder) / minutes(at(8, { goal: 'first_5k' }))).toBeCloseTo(0.5, 1);
+    expect(ladder.off).toEqual({ from: 8, weeks: 4, minutes: 90 });
 
     // In a goal plan that began on the ladder: back to easy running at about half.
     const peak = at(12 + 8, { goal: '10k' });
     const back = advanceRunner(peak, off, next);
     expect(planRunWeek(back, adult, next).runs.some((r) => isHardRun(r.kind))).toBe(false);
     expect(minutes(back) / minutes(peak)).toBeGreaterThan(0.4);
-    expect(minutes(back) / minutes(peak)).toBeLessThanOrEqual(0.55);
+    expect(minutes(back) / minutes(peak)).toBeLessThanOrEqual(0.6);
 
-    // Never below the first week of the program, which is the least the runner said they can do.
+    // When even the first week of the plan is more than that, the runner comes back on run/walk
+    // (here from 96 running minutes a week to 48) and works up to the plan again from there.
     const short = advanceRunner(runner({ goal: '5k', step: 5 }), off, next);
-    expect(short.step).toBe(0);
-    expect(planRunWeek(short, adult, next).phase).toBe('base');
+    expect([short.step, short.entryRung]).toEqual([0, 3]);
+    const first = planRunWeek(short, adult, next);
+    expect(first.phase).toBe('run_walk');
+    expect(first.runs.map(runLabel)).toEqual(Array(3).fill('Run 4 min, walk 2 min × 4'));
+    expect(weekRunningMinutes(first.runs) / minutes(runner({ goal: '5k', step: 5 }))).toBeLessThanOrEqual(0.6);
   });
 
   it('repeats about 10% lighter with no quality session after a hard week', () => {
@@ -498,10 +516,12 @@ describe('advanceRunner', () => {
     expect(week.runs.map((r) => r.kind)).toEqual(['easy', 'easy', 'long']);
     expect(weekRunningMinutes(week.runs) / weekRunningMinutes(normal.runs)).toBeCloseTo(0.9, 1);
 
-    // The week after is the normal step again, quality included.
+    // The week after is the same step in full again, quality included, and only then does the program move on.
     const after = advanceRunner(eased, good(3), day(START, 14));
-    expect([after.step, after.lighter]).toEqual([6, false]);
+    expect([after.step, after.lighter ?? false]).toEqual([5, false]);
+    expect(planRunWeek(after, adult, day(START, 14)).runs).toEqual(planRunWeek(p, adult, day(START, 14)).runs);
     expect(planRunWeek(after, adult, day(START, 14)).runs.some((r) => isQualityRun(r.kind))).toBe(true);
+    expect(advanceRunner(after, good(3), day(START, 21)).step).toBe(6);
 
     // On run/walk a lighter week drops a repeat.
     const rw = advanceRunner(at(1), good(3, { efforts: ['right'], longRunHard: true }), next);
@@ -521,8 +541,13 @@ describe('advanceRunner', () => {
     expect(advanceRunner(at(11), easy, next).step).toBe(12);
     expect(advanceRunner(at(14), easy, next).step).toBe(15);
     expect(advanceRunner(runner({ goal: '5k', step: 2 }), easy, next).step).toBe(3);
-    // At the slower pace a rung is two weeks, and still only one is skipped.
-    expect(advanceRunner(at(3), easy, next, senior).step).toBe(6);
+    // At the slower pace nobody skips: the two weeks on each rung are the point.
+    expect(advanceRunner(at(3), easy, next, senior).step).toBe(4);
+    // A second skip needs two all-easy weeks after the first one.
+    const skipped = advanceRunner(at(3), easy, next);
+    expect(skipped.skippedOn).toBe('2026-01-12');
+    expect(advanceRunner(skipped, { ...easy, easyWeeks: 3 }, day(START, 14)).step).toBe(6);
+    expect(advanceRunner({ ...skipped, step: 6, stepWeek: '2026-01-19' }, { ...easy, easyWeeks: 4 }, day(START, 21)).step).toBe(8);
   });
 
   it('only moves once a week', () => {
@@ -562,8 +587,9 @@ describe('slower pace', () => {
     expect(slow[1].runs.map(runLabel)).toEqual(slow[0].runs.map(runLabel));
     expect(Math.max(...slow.map(longOf))).toBe(Math.max(...normal.map(longOf)));
     const firstQuality = (ws: Lived[]) => ws.findIndex((w) => w.runs.some((r) => isQualityRun(r.kind)));
-    expect(firstQuality(normal)).toBe(4);
-    expect(firstQuality(slow)).toBe(8);
+    // Week 5 (weeks 9 and 10 at the slower pace) only comes back from the cutback week.
+    expect(firstQuality(normal)).toBe(5);
+    expect(firstQuality(slow)).toBe(10);
   });
 });
 
@@ -579,12 +605,13 @@ describe('labels and helpers', () => {
     expect(runningMinutes(rw)).toBe(12);
     expect(plannedMinutes(rw)).toBe(34);
     const [easy, tempo, long] = buildRunWeek(runner({ goal: '5k', step: 5 }), adult, day(START));
-    expect([easy, tempo, long].map(runLabel)).toEqual(['Easy run 30 min', 'Tempo run 30 min, 10 min steady', 'Long run 45 min']);
-    expect([easy, tempo, long].map(plannedMinutes)).toEqual([40, 40, 55]);
-    expect(tempo.blocks.flatMap((b) => b.steps.map((s) => `${s.kind} ${s.seconds / 60}`))).toEqual(['warmup 5', 'run 15', 'tempo 10', 'run 5', 'cooldown 5']);
-    const intervals = buildRunWeek(runner({ goal: '5k', step: 6 }), adult, day(START))[1];
-    expect(runLabel(intervals)).toBe('Intervals 30 min: 4 × 2 min hard, 2 min easy');
-    expect(plannedMinutes(intervals)).toBe(40);
+    expect([easy, tempo, long].map(runLabel)).toEqual(['Easy run 27 min', 'Tempo run 27 min, 10 min steady', 'Long run 42 min']);
+    expect([easy, tempo, long].map(plannedMinutes)).toEqual([37, 37, 52]);
+    expect(tempo.blocks.flatMap((b) => b.steps.map((s) => `${s.kind} ${s.seconds / 60}`))).toEqual(['warmup 5', 'run 12', 'tempo 10', 'run 5', 'cooldown 5']);
+    // Hard repeats only come into a plan with enough weeks before the taper: here a 10K with race day 20 weeks off.
+    const intervals = buildRunWeek(runner({ goal: '10k', step: 9, stepWeek: iso(day(START, 63)), raceDate: iso(day(START, 7 * 19 + 5)) }), adult, day(START, 63))[1];
+    expect(runLabel(intervals)).toBe('Intervals 28 min: 4 × 2 min hard, 2 min easy');
+    expect(plannedMinutes(intervals)).toBe(38);
   });
 });
 
@@ -619,8 +646,8 @@ describe('placeRuns', () => {
     const p = placeRuns([upper(0), upper(2)], four, [1, 3, 5], 5);
     expect(p.unplaced).toEqual([]);
     for (const d of days(p)) expect([1, 3, 5]).not.toContain(d);
-    // The long run cannot have its blacked-out day, and that is not reported as a broken promise.
-    expect(p.compromises).not.toContain('long_run_day');
+    // The long run cannot have its blacked-out day, and the week says so.
+    expect(p.compromises).toContain('long_run_day');
   });
 
   it('puts the long run on the day the runner picked', () => {
@@ -684,9 +711,12 @@ describe('placeRuns', () => {
   it('hands back the runs it has no day for instead of dropping them', () => {
     const p = placeRuns([], four, [0, 1, 2, 3, 4], 5);
     expect(days(p)).toEqual([5, 6]);
-    expect(p.placed.map((x) => x.run.kind).sort()).toEqual(['long', 'tempo']);
+    // The tempo run keeps its place but becomes an easy run, rather than sit right next to the long run.
+    expect(p.placed.map((x) => x.run.kind).sort()).toEqual(['easy', 'long']);
+    expect(p.placed.map((x) => plannedMinutes(x.run)).sort()).toEqual([plannedMinutes(tempo), plannedMinutes(long)].sort());
     expect(p.unplaced.map((r) => r.kind)).toEqual(['easy', 'easy']);
-    expect(p.compromises).toContain('hard_runs_close');
+    expect(p.compromises).toContain('quality_made_easy');
+    expect(p.compromises).not.toContain('hard_runs_close');
 
     const none = placeRuns([], four, [0, 1, 2, 3, 4, 5, 6]);
     expect(none.placed).toEqual([]);
