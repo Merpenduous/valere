@@ -70,12 +70,34 @@ function pickDelimiter(line: string): string {
   return options.reduce((best, d) => (count(d) > count(best) ? d : best), ',');
 }
 
-function csvCell(v: string | number | null | undefined): string {
-  if (v === null || v === undefined) return '';
-  const s = String(v);
-  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+// A spreadsheet runs a cell that starts with = + - or @ as a formula, and some treat a leading tab or
+// line break the same way, so a note like "=HYPERLINK(...)" typed into the app could run on the computer
+// of whoever opens the export. OWASP's advice for CSV injection is followed here: put a single quote in
+// front of such a cell, wrap it in double quotes, and double any quotes inside it.
+//
+// Leading spaces are looked past because some spreadsheets trim them, and leading single quotes are
+// looked past so that taking one quote back off on import always gives back exactly what was typed.
+const FORMULA_START = /^'*(?:[\t\r\n]|\s*[=+\-@])/;
+
+/** Text made safe to open in a spreadsheet. Text that can't run as a formula comes back unchanged. */
+export function guardCsvText(text: string): string {
+  return FORMULA_START.test(text) ? `'${text}` : text;
 }
 
+/** Undoes guardCsvText. Only a quote that guardCsvText would have added is taken off. */
+export function unguardCsvText(text: string): string {
+  return text.startsWith("'") && FORMULA_START.test(text.slice(1)) ? text.slice(1) : text;
+}
+
+/** Text is guarded against running as a formula. Numbers are written as they are, so -5 stays a number. */
+function csvCell(v: string | number | null | undefined): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number') return String(v);
+  const s = guardCsvText(v);
+  return s !== v || /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** Rows to CSV text. Pass numbers as numbers: every string cell is treated as text and guarded. */
 export function toCsv(rows: (string | number | null | undefined)[][]): string {
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
@@ -867,7 +889,10 @@ export function parseImport(text: string, opts: { userId: string; unit: WeightUn
   if (!text.trim()) throw new ImportError('That file is empty.');
   const format = detectFormat(text);
   if (format === 'valere-backup') return readBackup(text, opts.userId, opts.now ?? new Date());
-  const rows = parseCsv(text);
+  const parsed = parseCsv(text);
+  // Valere's own export guards text cells against running as formulas; take the guard back off.
+  // Other apps' files are left alone, since a leading quote there is part of what was typed.
+  const rows = format === 'valere-csv' ? parsed.map((r, i) => (i === 0 ? r : r.map(unguardCsvText))) : parsed;
   if (rows.length < 2) throw new ImportError('That file has no workouts in it. The first row should name the columns.');
   const { b, unitKnown } =
     format === 'strong'
