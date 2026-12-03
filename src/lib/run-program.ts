@@ -775,7 +775,10 @@ export function planRunWeek(profile: RunnerProfile, mods: Partial<RunModifiers> 
   // With a race date the step stops moving once the taper starts, so the weeks still missing are the building steps never reached.
   const tapering = inPlan && toRace >= 0 && toRace < prog.taperWeeks;
   const weeksShort = raceDay && toRace >= 0 ? Math.max(0, tapering ? build - 1 - step : prog.total - step - (toRace + 1)) : 0;
-  const raceUnready = raceDay !== null && toRace >= 0 && raceMinutes(profile.goal) > RACE_MAX_OF_LONGEST * builtByRace(profile, prog, step, toRace).contMin;
+  // On run/walk in race week, what the runner has built to is last week's rung: or the one before, when a rung was skipped on the way into this week.
+  const rungDone = Math.max(0, step - (profile.skippedOn === monday ? 2 : 1));
+  const builtNow = !inPlan && toRace === 0 ? builtAt(profile, prog, rungDone) : builtByRace(profile, prog, step, toRace);
+  const raceUnready = raceDay !== null && toRace >= 0 && raceMinutes(profile.goal) > RACE_MAX_OF_LONGEST * builtNow.contMin;
   const info = { week, of, lighter: false, raceWeek: false, weeksToRace: toRace >= 0 ? toRace : null, tooClose: weeksShort > 0, weeksShort, raceUnready, limits: NO_LIMITS };
 
   // The program is over (or race day has passed): keep running at an easy, steady level.
@@ -801,7 +804,7 @@ export function planRunWeek(profile: RunnerProfile, mods: Partial<RunModifiers> 
   if (!inPlan) {
     // Race day came while still on run/walk: two normal sessions and the race, with the walk breaks kept.
     const tw = trainingWeek(profile, prog, step, lighter);
-    const runs = raceWeek ? [tw.runs[0], tw.runs[1], raceRun(profile.goal, builtAt(profile, prog, Math.max(0, step - 1)))] : tw.runs;
+    const runs = raceWeek ? [tw.runs[0], tw.runs[1], raceRun(profile.goal, builtAt(profile, prog, rungDone))] : tw.runs;
     return { ...info, runs: stamp(runs), phase: 'run_walk', cutback: false, lighter, raceWeek, limits };
   }
 

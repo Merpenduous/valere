@@ -46,11 +46,13 @@ describe('cleanRunnerProfile: dates and step', () => {
     expect(clean({ startedOn: '2026-11-04', stepWeek: '2026-11-26' })).toMatchObject({ startedOn: '2026-11-02', stepWeek: '2026-11-23' });
   });
 
-  it('turns away a program that started in the future or more than five years ago', () => {
-    expect(clean({ startedOn: '0001-01-01' })).toBeNull();
-    expect(clean({ startedOn: '2021-11-01' })).toBeNull();
-    expect(clean({ startedOn: '2027-01-04', stepWeek: '2027-01-04' })).toBeNull();
-    expect(clean({ startedOn: '2022-01-03' })).not.toBeNull();
+  it('keeps the start between five years ago and this week', () => {
+    expect(clean({ startedOn: '0001-01-01' })).toMatchObject({ startedOn: '2021-11-29', stepWeek: '2026-11-23', step: 3 });
+    expect(clean({ startedOn: '2027-01-04', stepWeek: '2027-01-04' })).toMatchObject({ startedOn: '2026-11-30', stepWeek: '2026-11-30', step: 3 });
+    expect(clean({ startedOn: '2022-01-03' })?.startedOn).toBe('2022-01-03');
+    // Dates that are not dates at all are still turned away.
+    expect(clean({ startedOn: '2026-02-30' })).toBeNull();
+    expect(clean({ stepWeek: 'soon' })).toBeNull();
   });
 
   it('drops a race date that is long before the start or more than 18 months off', () => {

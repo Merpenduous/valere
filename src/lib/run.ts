@@ -42,7 +42,7 @@ const PLAN_RUN_MAX_MILES = 50;
 /** The most steps a guided run can have: every block, repeat and step a planned run may hold. */
 const RUN_MAX_STEPS = PLAN_RUN_MAX_BLOCKS * PLAN_RUN_MAX_REPS * PLAN_RUN_MAX_STEPS;
 const RUN_MAX_MOVING_SEC = 24 * 60 * 60;
-/** A running profile that started longer ago than this is not restored. */
+/** A running profile's start is never kept further back than this. */
 const RUNNER_MAX_YEARS_BACK = 5;
 /** A race date further away than this is left off. The same limit the setup screen has. */
 const RACE_HORIZON_MONTHS = 18;
@@ -198,15 +198,15 @@ export function cleanPlanRun(raw: unknown): PlanRun | null {
  * Rebuilt from the fields Valere knows; anything else is left behind. `now`
  * is the moment it is being saved or restored.
  *
- * Dates are tidied rather than turned away where that is safe, so a backup
- * still brings someone's program back:
- *  - `startedOn` is moved to the Monday of its week. A start more than five
- *    years ago or after this week is not a real program: the profile is
- *    rejected.
+ * Dates are tidied rather than turned away, so a backup still brings
+ * someone's program back and a long-running profile can always be saved
+ * again. Where the runner is in the program lives in `step`, so nothing that
+ * matters is lost by moving a date:
+ *  - `startedOn` is moved to the Monday of its week and kept between five
+ *    years ago and this week. It only feeds the "Week N of M" label.
  *  - `stepWeek` is moved to the Monday of its week and kept between
  *    `startedOn` and this week. A week in the future would stop the program
- *    moving on until that week came, so it becomes this week; nothing is lost
- *    by that, because `step` still says where the runner is.
+ *    moving on until that week came, so it becomes this week.
  *  - `raceDate` is dropped when it is more than a week before the start, or
  *    more than 18 months after the later of the start and today.
  */
@@ -220,9 +220,10 @@ export function cleanRunnerProfile(raw: unknown, now: Date = new Date()): Runner
   if (!isWhole(x.step, MAX_RUN_STEP)) return null;
 
   const thisWeek = mondayOf(now);
-  const startedOn = mondayOfDay(x.startedOn);
   const earliest = mondayOf(new Date(now.getFullYear() - RUNNER_MAX_YEARS_BACK, now.getMonth(), now.getDate()));
-  if (startedOn < earliest || startedOn > thisWeek) return null;
+  let startedOn = mondayOfDay(x.startedOn);
+  if (startedOn < earliest) startedOn = earliest;
+  if (startedOn > thisWeek) startedOn = thisWeek;
   let stepWeek = mondayOfDay(x.stepWeek);
   if (stepWeek < startedOn) stepWeek = startedOn;
   if (stepWeek > thisWeek) stepWeek = thisWeek;

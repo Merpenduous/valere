@@ -335,6 +335,20 @@ describe('S4: race day for someone still on run/walk', () => {
     }
   });
 
+  it('does not count a rung that was skipped on the way into race week as built', () => {
+    // 12 minute runs, then 15, then two all-easy weeks skip the 20 minute rung: race week is on 25 minute runs.
+    const p = runner({ goal: 'first_5k', ability: 'run_15min', step: 3, stepWeek: '2026-01-19', skippedOn: '2026-01-19', raceDate: '2026-01-24' });
+    const wk = planRunWeek(p, adult, day('2026-01-19'));
+    const race = wk.runs.find((r) => r.kind === 'race')!;
+    // The longest run without stopping so far is 15 minutes, so race day is not 40 minutes without stopping.
+    expect(longest(race)).toBeLessThanOrEqual(30);
+    expect(wk.raceUnready).toBe(true);
+    // Without the skip the 20 minute rung was run last week, and 40 minutes is within reach.
+    const steady = planRunWeek({ ...p, skippedOn: undefined }, adult, day('2026-01-19'));
+    expect(longest(steady.runs.find((r) => r.kind === 'race')!)).toBe(40);
+    expect(steady.raceUnready).toBe(false);
+  });
+
   it('does not flag a race the full program prepares for', () => {
     for (const goal of ['5k', '10k', 'half'] as const) {
       const p = runner({ goal, ability: 'run_30min', raceDate: iso(day(START, 7 * 20 + 5)) });
