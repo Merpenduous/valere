@@ -148,7 +148,7 @@ describe('withRuns', () => {
     // Half marathon on Monday 23 November; the long run is normally on Sunday.
     const half: RunnerProfile = { goal: 'half', ability: 'run_60min', runsPerWeek: 3, surface: 'outdoor', startedOn: '2026-09-07', step: 9, stepWeek: '2026-11-16', longRunDay: 6, raceDate: '2026-11-23' };
     const a = { ...lifter, runner: half };
-    const res = replaceRuns(lifts(a), a, WEEK1);
+    const res = replaceRuns(lifts(a), a, WEEK1, []);
     const long = res.plan.days.find((d) => (d.cardio ?? []).some((c) => c.run?.kind === 'long'))!;
     expect(long.dayOfWeek).toBeLessThanOrEqual(3);
     expect(res.compromises).toContain('long_run_before_race');
@@ -170,17 +170,17 @@ describe('withRuns', () => {
     expect(res.compromises).not.toContain('hard_runs_close');
     expect(runsOf(res.plan).filter((r) => isHardRun(r.kind)).map((r) => r.kind)).toEqual(['long']);
     const note = placementNote(res);
-    expect(note).toMatch(/no open day for 2 runs/);
+    expect(note).toMatch(/no open day left this week for 2 runs/);
     expect(note).toMatch(/is an easy run this week/);
-    expect(runWeekNote(res.plan, tight, WEEK1)).toBe(note);
+    expect(runWeekNote(res.plan, tight, WEEK1, [])).toBe(note);
   });
 
   it('says nothing when the week fits, and nothing for someone who does not run', () => {
     const res = withRuns(lifts(answers), planRunWeek(runner, answers, WEEK1).runs, answers);
     expect(placementNote(res)).toBeNull();
-    expect(runWeekNote(res.plan, answers, WEEK1)).toBeNull();
-    expect(runWeekNote(lifts(lifter), lifter, WEEK1)).toBeNull();
-    expect(runWeekNote(lifts(lifter), null, WEEK1)).toBeNull();
+    expect(runWeekNote(res.plan, answers, WEEK1, [])).toBeNull();
+    expect(runWeekNote(lifts(lifter), lifter, WEEK1, [])).toBeNull();
+    expect(runWeekNote(lifts(lifter), null, WEEK1, [])).toBeNull();
     expect(placementNote({ unplaced: [], compromises: ['on_leg_day', 'no_rest_day'] })).toMatch(/no day without a run or a lift/);
     expect(placementNote({ unplaced: [], compromises: ['on_leg_day'] })).toMatch(/shares a day with leg work/);
   });
@@ -198,11 +198,12 @@ describe('withRuns', () => {
     }
   });
 
-  it('keeps other cardio the plan already had, such as a ride from the AI coach', () => {
+  it('leaves the runs as the only cardio: a ride from the AI coach comes off, and a day that was only the ride goes', () => {
     const ride: PlanDay = { id: 'day-6', dayOfWeek: 6, title: 'Easy ride', exercises: [], cardio: [{ machine: 'bike', name: 'Ride', minutes: 30, inclinePct: null, cue: 'Easy.' }] };
     const base = lifts(answers);
     const { plan } = withRuns({ ...base, days: [...base.days, ride] }, planRunWeek(runner, answers, WEEK1).runs, answers);
-    expect(plainCardio(plan)).toEqual(ride.cardio);
+    expect(plainCardio(plan)).toEqual([]);
+    expect(plan.days.some((d) => d.title === 'Easy ride')).toBe(false);
     expect(runsOf(plan)).toHaveLength(3);
   });
 
@@ -222,8 +223,8 @@ describe('withRuns', () => {
       const before = JSON.stringify(plan);
       expect(withRuns(plan, runs, a)).toEqual({ plan, unplaced: [], compromises: [] });
       expect(withRuns(plan, runs, a).plan).toBe(plan);
-      expect(replaceRuns(plan, a, WEEK1).plan).toBe(plan);
-      expect(replaceRuns(plan, null, WEEK1).plan).toBe(plan);
+      expect(replaceRuns(plan, a, WEEK1, []).plan).toBe(plan);
+      expect(replaceRuns(plan, null, WEEK1, []).plan).toBe(plan);
       expect(runsReplaceCardio(plan)).toBe(plan);
       expect(stripRuns(plan)).toBe(plan);
       expect(JSON.stringify(plan)).toBe(before);
@@ -234,12 +235,12 @@ describe('withRuns', () => {
 describe('moving the lifting days of a plan with runs', () => {
   it('keeps every run and the same lifts, then places the runs around the new days', () => {
     const who = { ...answers, runner: racer };
-    const start = replaceRuns(lifts(who), who, WEEK1).plan;
+    const start = replaceRuns(lifts(who), who, WEEK1, []).plan;
     expect(scheduleDays(start).map((d) => d.dayOfWeek)).toEqual([0, 2, 4]);
     const next = { ...who, trainingDays: [1, 3, 6] };
     const moved = moveDays(start, [1, 3, 6]);
     expect(runsOf(moved)).toHaveLength(4);
-    const placed = replaceRuns(moved, next, WEEK1);
+    const placed = replaceRuns(moved, next, WEEK1, []);
     expect(placed.unplaced).toEqual([]);
     expect(runsOf(placed.plan)).toHaveLength(4);
     expect(liftDays(placed.plan).map((d) => d.dayOfWeek)).toEqual([1, 3, 6]);
@@ -251,17 +252,17 @@ describe('moving the lifting days of a plan with runs', () => {
     expect(moveDays(start, [0, 1, 2, 3, 4, 5].slice(0, start.days.length))).toBe(start);
   });
 
-  it('lets the run replace the AI coach’s cardio on the day it lands on, and only there', () => {
+  it('takes the AI coach’s cardio off every day of a runner’s plan, run day or not', () => {
     const finisher = { machine: 'bike' as const, name: 'Easy spin', minutes: 10, inclinePct: null, cue: 'Easy.' };
     const busy: OnboardingAnswers = { ...answers, daysPerWeek: 5, blackoutDays: [6] };
     const ai: WeeklyPlan = { ...lifts(busy), source: 'ai', days: lifts(busy).days.map((d) => ({ ...d, cardio: [finisher] })) };
-    const placed = replaceRuns(ai, busy, WEEK1).plan;
+    const placed = replaceRuns(ai, busy, WEEK1, []).plan;
     const out = runsReplaceCardio(placed);
     expect(runsOf(out)).toHaveLength(3);
     for (const d of out.days) {
       const ran = (d.cardio ?? []).some((c) => c.run);
       if (ran) expect(d.cardio).toHaveLength(1);
-      else if (d.exercises.length) expect(d.cardio).toEqual([finisher]);
+      else expect(d.cardio ?? []).toEqual([]);
     }
     expect(out.days.some((d) => d.exercises.length > 0 && (d.cardio ?? []).some((c) => c.run))).toBe(true);
   });
@@ -332,30 +333,36 @@ describe('dayParts', () => {
   const liftOnly: PlanDay = lifts(answers).days[0];
 
   it('does not mark the run done when the lifts are finished, or the lifts when the run is', () => {
-    expect(dayParts(both, [], WEEK1)).toEqual({ lifts: false, run: false });
-    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9 })], WEEK1)).toEqual({ lifts: true, run: false });
-    expect(dayParts(both, [logged(WEEK1, both.id, { run: 'right' })], WEEK1)).toEqual({ lifts: false, run: true });
-    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9, run: 'right' })], WEEK1)).toEqual({ lifts: true, run: true });
-    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9 }), logged(WEEK1, both.id, { run: null })], WEEK1)).toEqual({ lifts: true, run: true });
+    expect(dayParts(both, [], WEEK1, { days: [both] })).toMatchObject({ lifts: false, run: false });
+    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9 })], WEEK1, { days: [both] })).toMatchObject({ lifts: true, run: false });
+    expect(dayParts(both, [logged(WEEK1, both.id, { run: 'right' })], WEEK1, { days: [both] })).toMatchObject({ lifts: false, run: true });
+    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9, run: 'right' })], WEEK1, { days: [both] })).toMatchObject({ lifts: true, run: true });
+    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9 }), logged(WEEK1, both.id, { run: null })], WEEK1, { days: [both] })).toMatchObject({ lifts: true, run: true });
   });
 
   it('needs a logged run, not just any cardio, and only counts this week, this day and finished workouts', () => {
-    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9, walk: true })], WEEK1).run).toBe(false);
-    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9, run: 'easy' })], WEEK2)).toEqual({ lifts: false, run: false });
-    expect(dayParts(both, [logged(WEEK1, 'day-4', { sets: 9, run: 'easy' })], WEEK1)).toEqual({ lifts: false, run: false });
-    expect(dayParts(both, [logged(WEEK1, null, { run: 'easy' })], WEEK1).run).toBe(false);
-    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9, run: 'easy', finished: false })], WEEK1)).toEqual({ lifts: false, run: false });
-    expect(dayParts(both, [{ ...logged(WEEK1, both.id, { sets: 9 }), startedAt: 'not a date' }], WEEK1).lifts).toBe(false);
+    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9, walk: true })], WEEK1, { days: [both] }).run).toBe(false);
+    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9, run: 'easy' })], WEEK2, { days: [both] })).toMatchObject({ lifts: false, run: false });
+    // The lifts belong to the day they were logged for. The run is the week's run of that kind wherever it was started from:
+    // the same rule the program moves on by, so a tick and the program never disagree.
+    expect(dayParts(both, [logged(WEEK1, 'day-4', { sets: 9, run: 'easy' })], WEEK1, { days: [both] })).toMatchObject({ lifts: false, run: true });
+    expect(dayParts(both, [logged(WEEK1, null, { run: 'easy' })], WEEK1, { days: [both] }).run).toBe(true);
+    // One logged run ticks off one planned run, never two.
+    const twoDays = { days: [both, runOnly] };
+    const one = [logged(WEEK1, both.id, { run: 'easy' })];
+    expect([dayParts(both, one, WEEK1, twoDays).run, dayParts(runOnly, one, WEEK1, twoDays).run]).toEqual([true, false]);
+    expect(dayParts(both, [logged(WEEK1, both.id, { sets: 9, run: 'easy', finished: false })], WEEK1, { days: [both] })).toMatchObject({ lifts: false, run: false });
+    expect(dayParts(both, [{ ...logged(WEEK1, both.id, { sets: 9 }), startedAt: 'not a date' }], WEEK1, { days: [both] }).lifts).toBe(false);
   });
 
   it('leaves out the part a day does not have', () => {
-    expect(dayParts(runOnly, [logged(WEEK1, runOnly.id, { run: 'easy' })], WEEK1)).toEqual({ lifts: null, run: true });
-    expect(dayParts(liftOnly, [logged(WEEK1, liftOnly.id, { sets: 9 })], WEEK1)).toEqual({ lifts: true, run: null });
+    expect(dayParts(runOnly, [logged(WEEK1, runOnly.id, { run: 'easy' })], WEEK1, { days: [runOnly] })).toMatchObject({ lifts: null, run: true });
+    expect(dayParts(liftOnly, [logged(WEEK1, liftOnly.id, { sets: 9 })], WEEK1, { days: [liftOnly] })).toMatchObject({ lifts: true, run: null });
   });
 
   it('counts lifts and runs across the week', () => {
-    const plan = replaceRuns(lifts(answers), answers, WEEK1).plan;
-    expect(weekParts(plan, [], WEEK1)).toEqual({ done: 0, total: 6 });
+    const plan = replaceRuns(lifts(answers), answers, WEEK1, []).plan;
+    expect(weekParts(plan, [], WEEK1)).toEqual({ done: 0, total: 6, started: 0 });
     const firstRun = runDays(plan)[0];
     const firstLift = liftDays(plan)[0];
     const done = [logged(WEEK1, firstRun.id, { run: 'easy' }), logged(WEEK1, firstLift.id, { sets: 9 }), logged(WEEK1, null, { walk: true })];
@@ -373,7 +380,7 @@ describe('ensureRunWeek', () => {
 
   /** A runner's first week, saved the way onboarding would leave it. */
   async function seed(a: OnboardingAnswers = answers, sessions: WorkoutSession[] = []): Promise<WeeklyPlan> {
-    const plan = replaceRuns(lifts(a), a, WEEK1).plan;
+    const plan = replaceRuns(lifts(a), a, WEEK1, []).plan;
     await store.saveProfile('Sam', a);
     await store.savePlan(plan);
     for (const s of sessions) await store.saveSession(s);
@@ -402,12 +409,12 @@ describe('ensureRunWeek', () => {
     // The runner then moves the long run to Monday. This week it cannot go there: Sunday's long run was yesterday.
     const now = (await store.getProfile())!.answers!;
     const moved: OnboardingAnswers = { ...now, runner: { ...now.runner!, longRunDay: 0 } };
-    const res = replaceRuns((await store.getPlan())!, moved, WEEK2);
+    const res = replaceRuns((await store.getPlan())!, moved, WEEK2, []);
     expect(hardDays(res.plan)).not.toContain(0);
     expect(res.compromises).toContain('long_run_day');
     // Without a hard Sunday behind it, Monday is fine.
     const fresh: OnboardingAnswers = { ...moved, runner: { ...moved.runner!, prevHardDay: null } };
-    expect(hardDays(replaceRuns((await store.getPlan())!, fresh, WEEK2).plan)).toContain(0);
+    expect(hardDays(replaceRuns((await store.getPlan())!, fresh, WEEK2, []).plan)).toContain(0);
   });
 
   it('counts a run as done only when it went far enough, so three abandoned runs repeat the week', async () => {

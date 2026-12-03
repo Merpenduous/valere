@@ -17,8 +17,8 @@ import {
   parseImport,
   sessionsToCsv,
   type WeightUnit,
-  withRestoredRunner,
 } from '@/lib/data-transfer';
+import { restoreRunner } from '@/lib/runner-setup';
 import { deleteAllHealthData } from '@/lib/sleep-store';
 import { useFocusData } from '@/lib/use-async';
 
@@ -153,9 +153,8 @@ export default function DataScreen() {
       }
       if (preview.result.runner) {
         // Only when there is no running program here already: the one on this account always wins.
-        const profile = await store.getProfile();
-        const answers = withRestoredRunner(profile?.answers, preview.result.runner);
-        if (profile && answers) await store.saveProfile(profile.displayName, answers);
+        // This week's runs go on the plan straight away, the same way saving the running plan puts them there.
+        await restoreRunner(store, preview.result.runner, new Date());
       }
       setDone(`Added ${plural(preview.fresh.length, 'workout')} to your history.${planNote}`);
       setPicked(null);

@@ -8,7 +8,7 @@
 // Everything here is pure, so it is tested without a phone.
 import { cleanEntry, cleanPlanCardio } from './cardio';
 import { isValidPlan } from './plan';
-import { cleanRunnerProfile, isRunMachine, paceSecPerMile } from './run';
+import { cleanRunnerProfile, isRunMachine, paceSecPerMile, restoredRunnerProfile } from './run';
 import type {
   CardioEntry,
   CardioMachine,
@@ -850,13 +850,16 @@ export function cleanBackupPlan(raw: unknown): WeeklyPlan | null {
  * The answers to save so a backup's running program comes back, or null when
  * nothing should change: the backup has none, there is no profile to put it
  * on, or the person already has a running program (theirs always wins).
+ * `restoreRunner` in runner-setup saves them and puts the runs on the plan.
  */
 export function withRestoredRunner(
   current: OnboardingAnswers | null | undefined,
   runner: RunnerProfile | null | undefined,
+  now: Date = new Date(),
 ): OnboardingAnswers | null {
   if (!current || !runner || current.runner) return null;
-  return { ...current, runner };
+  // The program position is checked against the program for the person restoring it, not trusted from the file.
+  return { ...current, runner: restoredRunnerProfile(runner, current, now) };
 }
 
 /** Reads any supported file into workouts for this person. Throws ImportError with a plain message. */

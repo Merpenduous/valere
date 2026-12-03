@@ -132,8 +132,8 @@ describe('run/walk ladder', () => {
 });
 
 describe('goal plans', () => {
-  it('run 8, 10 and 12 weeks by default and end with race day', () => {
-    for (const [goal, n] of [['5k', 8], ['10k', 10], ['half', 12]] as const) {
+  it('run 8, 10 and 24 weeks by default and end with race day', () => {
+    for (const [goal, n] of [['5k', 8], ['10k', 10], ['half', 24]] as const) {
       const weeks = live(runner({ goal }));
       expect(weeks).toHaveLength(n);
       expect(programWeeks({ goal, ability: 'run_30min' }, adult, day(START))).toBe(n);
@@ -160,7 +160,8 @@ describe('goal plans', () => {
     expect(live(runner({ goal: '5k' })).map((w) => w.phase)).toEqual(['base', 'base', 'base', 'base', 'base', 'build', 'peak', 'taper']);
     const half = live(runner({ goal: 'half' })).map((w) => w.phase);
     expect(half.slice(0, 9).every((p) => p === 'base')).toBe(true);
-    expect(half.slice(9)).toEqual(['peak', 'taper', 'taper']);
+    expect(half.slice(9, 21).every((p) => p === 'build')).toBe(true);
+    expect(half.slice(21)).toEqual(['peak', 'taper', 'taper']);
   });
 
   it('starts tempo at 10 minutes and uses hard repeats with equal recoveries for 5K and 10K only', () => {
@@ -318,7 +319,7 @@ describe('gates', () => {
     // A profile that slipped through is still safe: it starts on run/walk, not on long runs.
     const weeks = live(runner({ goal: 'half', ability: 'run_15min' }));
     expect(weeks[0].phase).toBe('run_walk');
-    expect(weeks).toHaveLength(5 + 12);
+    expect(weeks).toHaveLength(5 + 24);
     expect(live(runner({ goal: 'half', ability: 'run_30min' }))[0].phase).toBe('base');
   });
 });
@@ -342,11 +343,14 @@ describe('race dates and the taper', () => {
 
   it('tapers a half for two weeks, about 75% then 50%', () => {
     const weeks = live(runner({ goal: 'half', ability: 'run_60min' }));
-    const [peak, first, race] = weeks.slice(9);
-    expect([peak.phase, first.phase, race.phase]).toEqual(['peak', 'taper', 'taper']);
-    expect(longOf(first) / longOf(peak)).toBeCloseTo(0.75, 1);
-    expect(weekRunningMinutes(first.runs) / weekRunningMinutes(peak.runs)).toBeCloseTo(0.75, 1);
-    expect(runningMinutes(race.runs[0]) / runningMinutes(peak.runs[0])).toBeCloseTo(0.5, 1);
+    expect(weeks).toHaveLength(18);
+    // Week 15 is the last full week: the last building week after it is a lighter one, then the taper.
+    const [full, peak, first, race] = weeks.slice(14);
+    expect([full.phase, peak.phase, first.phase, race.phase]).toEqual(['build', 'peak', 'taper', 'taper']);
+    expect(peak.cutback).toBe(true);
+    expect(longOf(first) / longOf(full)).toBeCloseTo(0.75, 1);
+    expect(weekRunningMinutes(first.runs) / weekRunningMinutes(full.runs)).toBeCloseTo(0.75, 1);
+    expect(runningMinutes(race.runs[0]) / runningMinutes(full.runs[0])).toBeCloseTo(0.5, 1);
     expect(race.runs.map((r) => r.kind)).toEqual(['easy', 'easy', 'race']);
     expect(race.runs[2].distanceMi).toBe(13.1);
     expect(runLabel(race.runs[2])).toBe('Race day: Half marathon');
@@ -355,7 +359,7 @@ describe('race dates and the taper', () => {
   it('puts the race on race day and keeps quality at least 5 days before it', () => {
     for (const goal of ['5k', '10k', 'half'] as const) {
       for (let dow = 0; dow < 7; dow++) {
-        const p = runner({ goal, raceDate: raceIn(goal === 'half' ? 12 : goal === '10k' ? 10 : 8, dow), longRunDay: 6 });
+        const p = runner({ goal, raceDate: raceIn(goal === 'half' ? 24 : goal === '10k' ? 10 : 8, dow), longRunDay: 6 });
         expect(raceDayOf(p)).toBe(dow);
         const weeks = live(p);
         const last = weeks[weeks.length - 1];
@@ -374,12 +378,12 @@ describe('race dates and the taper', () => {
     }
   });
 
-  it('stretches a half to 14 weeks when race day allows', () => {
-    const weeks = live(runner({ goal: 'half', raceDate: raceIn(14) }));
-    expect(weeks).toHaveLength(14);
-    expect(weeks.every((w) => !w.tooClose && w.of === 14)).toBe(true);
-    expect(weeks.slice(12).map((w) => w.phase)).toEqual(['taper', 'taper']);
-    // The two extra weeks never rush the long run: it gets at least as far as in the 12-week plan.
+  it('stretches a half to 26 weeks when race day allows', () => {
+    const weeks = live(runner({ goal: 'half', raceDate: raceIn(26) }));
+    expect(weeks).toHaveLength(26);
+    expect(weeks.every((w) => !w.tooClose && w.of === 26)).toBe(true);
+    expect(weeks.slice(24).map((w) => w.phase)).toEqual(['taper', 'taper']);
+    // The two extra weeks never rush the long run: it gets at least as far as in the 24-week plan.
     expect(Math.max(...weeks.map(longOf))).toBeGreaterThanOrEqual(Math.max(...live(runner({ goal: 'half' })).map(longOf)));
   });
 

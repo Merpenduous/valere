@@ -6,7 +6,7 @@ import { buildRulePlan, withSchedule } from '../plan';
 import { lastWeekRuns, runEntries } from '../run';
 import { loadRunDraft, saveRunDraft } from '../run-draft';
 import { formPace, manualRunForm, paceLabel, runMachine, saveRun, timerRunForm, withRunFeel } from '../run-log';
-import { dayParts, replaceRuns, RUN_SCREEN, runKindName, runRoute } from '../run-plan';
+import { dayParts, replaceRuns, RUN_SCREEN, runKindName, runRoute, weekParts } from '../run-plan';
 import { plannedMinutes } from '../run-program';
 import { isEarlyStop, pause, resume, skipStep, start, summarise } from '../run-timer';
 import { LocalStore } from '../store';
@@ -36,7 +36,7 @@ const MONDAY = new Date(2026, 10, 16, 9, 0);
 const runner: RunnerProfile = { goal: 'first_5k', ability: 'none', runsPerWeek: 3, surface: 'outdoor', startedOn: '2026-11-16', step: 0, stepWeek: '2026-11-16' };
 const answers: OnboardingAnswers = { goals: ['health'], experience: 'new', birthYear: 1990, daysPerWeek: 3, minutes: 45, equipment: 'gym', limitations: [], runner };
 
-const plan: WeeklyPlan = replaceRuns(buildRulePlan(withSchedule(answers), MONDAY), answers, MONDAY).plan;
+const plan: WeeklyPlan = replaceRuns(buildRulePlan(withSchedule(answers), MONDAY), answers, MONDAY, []).plan;
 const runOf = (d: PlanDay): PlanCardio | undefined => (d.cardio ?? []).find((c) => c.run);
 /** A run day from the plan: one that is only the run, or a lifting day with the run after the lifts. */
 const pick = (lifts: boolean): { day: PlanDay; planned: PlanCardio } => {
@@ -87,7 +87,7 @@ describe('a guided run', () => {
     form = withRunFeel(form, { notes: 'Legs felt good after the third one.' });
     expect(paceLabel(formPace(form)!)).toBe('14:47 min/mi');
 
-    expect(dayParts(day, await store.listSessions(), at(day)).run).toBe(false);
+    expect(dayParts(day, await store.listSessions(), at(day), plan).run).toBe(false);
     const saved = await saveRun(store, { entry: entryOf(form), day, base: null, forUser: store.userId, sessionId: 'run-1', now: at(day) });
 
     const sessions = await store.listSessions();
@@ -114,7 +114,7 @@ describe('a guided run', () => {
       },
     ]);
 
-    expect(dayParts(day, sessions, at(day))).toEqual({ lifts: null, run: true });
+    expect(dayParts(day, sessions, at(day), plan)).toMatchObject({ lifts: null, run: true });
     const week = lastWeekRuns(sessions, plan, '2026-11-16', new Date(2026, 10, 23, 9, 0));
     expect(week).toMatchObject({ planned: 3, completed: 1, efforts: ['right'], longRunHard: false, weeksSinceLastRun: 0 });
     expect(runEntries(sessions)[0]).toMatchObject({ sessionId: 'run-1', kind: 'run_walk', source: 'timer', effort: 'right', distanceMi: 2.3 });
@@ -134,7 +134,9 @@ describe('a guided run', () => {
       sets: [{ exercise: day.exercises[0].name, setIndex: 0, weightLb: 20, reps: 10, effort: 'right' }],
     };
     await store.saveSession(lifts);
-    expect(dayParts(day, await store.listSessions(), at(day))).toEqual({ lifts: true, run: false });
+    // This day (the lifts with the run after them) is the whole plan for this test.
+    const plan = { days: [day] };
+    expect(dayParts(day, await store.listSessions(), at(day), plan)).toMatchObject({ lifts: true, run: false });
 
     const summary = summarise(planned.run!, start(T0), T0 + sec(2040));
     const form = withRunFeel(timerRunForm(planned.run!, 'outdoor', summary), { effort: 'hard' });
@@ -145,7 +147,7 @@ describe('a guided run', () => {
     expect(sessions[0]).toMatchObject({ id: 'lift-1', title: day.title, startedAt: lifts.startedAt, finishedAt: lifts.finishedAt, sets: lifts.sets });
     expect(sessions[0].cardio).toHaveLength(1);
     expect(sessions[0].cardio?.[0].run).toMatchObject({ source: 'timer', effort: 'hard', stepsDone: 18 });
-    expect(dayParts(day, sessions, at(day))).toEqual({ lifts: true, run: true });
+    expect(dayParts(day, sessions, at(day), plan)).toMatchObject({ lifts: true, run: true });
     expect(lastWeekRuns(sessions, plan, '2026-11-16', new Date(2026, 10, 23, 9, 0))).toMatchObject({ completed: 1, efforts: ['hard'] });
   });
 
@@ -163,14 +165,17 @@ describe('a guided run', () => {
 
     // Discarded: nothing is saved and the run is still to do.
     expect(await store.listSessions()).toEqual([]);
-    expect(dayParts(day, [], at(day)).run).toBe(false);
+    expect(dayParts(day, [], at(day), plan).run).toBe(false);
 
     // Saved anyway: the entry says how little was done, and the day's run is ticked off.
     await saveRun(store, { entry: entryOf(timerRunForm(run, 'outdoor', stopped)), day, base: null, forUser: store.userId, sessionId: 'run-2', now: at(day) });
     const sessions = await store.listSessions();
     expect(sessions[0].cardio?.[0]).toMatchObject({ durationSec: 90, run: { source: 'timer', stepsDone: 0, stepsTotal: 18, movingSec: 90 } });
     expect(sessions[0].cardio?.[0].run).not.toHaveProperty('effort');
-    expect(dayParts(day, sessions, at(day)).run).toBe(true);
+    // 90 seconds is a start, not the run: it is not ticked off, not missing either, and the program does not count it.
+    expect(dayParts(day, sessions, at(day), plan)).toMatchObject({ run: false, runStatus: 'started' });
+    expect(weekParts(plan, sessions, at(day))).toMatchObject({ done: 0, started: 1 });
+    expect(lastWeekRuns(sessions, plan, '2026-11-16', new Date(2026, 10, 23, 9, 0)).completed).toBe(0);
   });
 
   it('cannot be saved with no time on it', () => {
@@ -188,7 +193,7 @@ describe('a run typed in by hand', () => {
     await saveRun(store, { entry: entryOf(withRunFeel(form, { effort: 'easy' })), day, base: null, forUser: store.userId, sessionId: 'run-3', now: at(day) });
     const sessions = await store.listSessions();
     expect(sessions[0].cardio?.[0]).toMatchObject({ machine: 'treadmill', durationSec: planned.minutes * 60, run: { kind: 'run_walk', source: 'manual', effort: 'easy' } });
-    expect(dayParts(day, sessions, at(day)).run).toBe(true);
+    expect(dayParts(day, sessions, at(day), plan).run).toBe(true);
   });
 
   it('is a free run when nothing was planned, in a workout of its own', async () => {

@@ -5,14 +5,14 @@ import { AppState, Platform, StyleSheet, Text, Vibration, View } from 'react-nat
 import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { RunFeel } from '@/components/run-feel';
-import { Button, Card, CoachCard, ErrorText, Loading, ProgressBar, Screen, Tip } from '@/components/ui';
+import { Button, Card, Chip, CoachCard, ErrorText, Loading, ProgressBar, Screen, Tip } from '@/components/ui';
 import { newSessionId } from '@/components/workout-logger';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type CardioForm, fromForm, lastCardioOn } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
 import { clearRunDraft, loadRunDraft, saveRunDraft } from '@/lib/run-draft';
-import { formPace, manualRunForm, paceLabel, runMachine, saveRun, timerRunForm, withRunFeel } from '@/lib/run-log';
+import { formPace, manualRunForm, manualRunStart, paceLabel, runMachine, runWhenChoices, saveRun, timerRunForm, withRunFeel } from '@/lib/run-log';
 import { runKindName, runRowLabel } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import {
@@ -136,6 +136,9 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   const [form, setForm] = useState<CardioForm>(() => manualRunForm(planned, planMachine));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // For a run typed in afterwards: how many days ago it was. Today unless they say otherwise.
+  const [daysAgo, setDaysAgo] = useState(0);
+  const [earlier, setEarlier] = useState(false);
   // "Finish early" pauses the timer while it asks. "Keep going" starts it again only if it did.
   const pausedToAsk = useRef(false);
   const first = name ? name.split(' ')[0] : null;
@@ -197,6 +200,8 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   function logManual() {
     setSummary(null);
     setForm(manualRunForm(planned, planMachine));
+    setDaysAgo(0);
+    setEarlier(false);
     setError(null);
     setMode('summary');
   }
@@ -266,7 +271,10 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
     setSaving(true);
     setError(null);
     try {
-      await saveRun(store, { entry: res.entry, day, base: joins, forUser, sessionId: newSessionId(), now: new Date() });
+      const at = new Date();
+      // A guided run is dated by when its timer started. A run typed in afterwards is dated by the day picked.
+      const startedAt = res.entry.run?.source === 'timer' && clock ? new Date(clock.startedAt) : manualRunStart(at, daysAgo);
+      await saveRun(store, { entry: res.entry, day, base: joins, forUser, sessionId: newSessionId(), now: at, startedAt });
       clearRunDraft(forUser, store.userId);
       done();
     } catch (e) {
@@ -370,7 +378,9 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
             {clockText(summary.movingSec)} on the timer and {summary.stepsDone} of {summary.stepsTotal} steps done. That’s fine: some days
             are like that.
           </Text>
-          <Text style={type.small}>Save it and it counts as this run done. Discard it and the run stays on your plan for another go.</Text>
+          <Text style={type.small}>
+            Save it and it goes in your history as a run you started. Either way the run stays on your plan for another go.
+          </Text>
         </Card>
       </Screen>
     );
@@ -449,6 +459,9 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   const pace = formPace(form);
   const timed = summary !== null && form.run?.source === 'timer';
   const title = run && form.run?.kind !== 'free' ? runLabel(run) : 'Run';
+  // A run added to a workout saved a moment ago belongs to that workout's day.
+  const askWhen = !timed && !joins;
+  const whens = runWhenChoices(new Date());
   return (
     <Screen
       footer={
@@ -477,6 +490,37 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
         <Text style={type.small}>No run on your plan for this one, so it’s logged as a free run.</Text>
       )}
       {timed && summary.abandoned ? <Tip>This run was left open for a long time. Check the time before you save.</Tip> : null}
+
+      {askWhen ? (
+        <Card>
+          <Text style={type.label}>WHEN</Text>
+          <View style={styles.whenRow}>
+            {whens.slice(0, 2).map((w) => (
+              <Chip
+                key={w.daysAgo}
+                label={w.label}
+                selected={daysAgo === w.daysAgo}
+                onPress={() => {
+                  setDaysAgo(w.daysAgo);
+                  setEarlier(false);
+                }}
+                style={styles.whenChip}
+              />
+            ))}
+            <Chip label="Earlier" selected={daysAgo > 1} onPress={() => setEarlier(true)} style={styles.whenChip} />
+          </View>
+          {earlier || daysAgo > 1 ? (
+            <View style={styles.whenRow}>
+              {whens.slice(2).map((w) => (
+                <Chip key={w.daysAgo} label={w.label} selected={daysAgo === w.daysAgo} onPress={() => setDaysAgo(w.daysAgo)} style={styles.whenChip} />
+              ))}
+            </View>
+          ) : null}
+          <Text style={type.small}>
+            {daysAgo === 0 ? 'Logged for today.' : `Logged for ${whens[daysAgo]?.label === 'Yesterday' ? 'yesterday' : whens[daysAgo]?.label}, so it counts in the right week.`}
+          </Text>
+        </Card>
+      ) : null}
 
       <CardioFields
         form={form}
@@ -517,6 +561,8 @@ const TONES: Record<RunStepKind, { bg: string; line: string; ink: string }> = {
 };
 
 const styles = StyleSheet.create({
+  whenRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  whenChip: { flexGrow: 1, alignItems: 'center' },
   outlineRow: { flexDirection: 'row', alignItems: 'baseline', gap: space.md, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },
   outlineNo: { width: 16, textAlign: 'center' },
   stepCard: { borderWidth: 2, borderRadius: 18, padding: space.xl, alignItems: 'center', gap: space.xs },

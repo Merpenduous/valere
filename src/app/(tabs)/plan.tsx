@@ -8,9 +8,9 @@ import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/comp
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
-import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, moveDays, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
+import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
-import { dayParts, ensureRunWeek, hasRun, replaceRuns, runRoute, runRowLabel, runWeekNote, weekParts } from '@/lib/run-plan';
+import { dayParts, ensureRunWeek, hasRun, runRoute, runRowLabel, runWeekNote, weekParts, withBlackouts, withLiftDays } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -18,6 +18,8 @@ import { runDraftDayId } from '@/lib/run-draft';
 import { draftDayId } from '@/lib/workout-draft';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+/** Said once under a run that was logged but stopped well short. It never scolds. */
+const RUN_STARTED_NOTE = 'You logged part of this run. It is still here if you want another go.';
 
 function listDays(days: number[]): string {
   const names = days.map((d) => DAY_NAMES[d]);
@@ -84,7 +86,7 @@ export default function PlanScreen() {
   const blocked = new Set(blackouts);
   const editing = picks !== null;
   const stillPlanned = liftDays.map((d) => d.dayOfWeek).filter((d) => blocked.has(d));
-  const runNote = runWeekNote(plan, answers, now);
+  const runNote = runWeekNote(plan, answers, now, sessions);
 
   async function saveAnswers(next: OnboardingAnswers) {
     await store.saveProfile(data?.profile?.displayName ?? '', next);
@@ -102,13 +104,11 @@ export default function PlanScreen() {
     setPendingBlackouts(next);
     if (adding && picks?.includes(dow)) setPicks(picks.filter((d) => d !== dow));
     try {
-      const nextAnswers = { ...answers, blackoutDays: next };
-      await saveAnswers(nextAnswers);
-      // Runs never sit on a blacked-out day, so they are placed again right away.
-      if (plan && nextAnswers.runner) {
-        const replaced = replaceRuns(plan, nextAnswers, new Date()).plan;
-        if (JSON.stringify(replaced.days) !== JSON.stringify(plan.days)) await store.savePlan(replaced);
-      }
+      // Runs never sit on a blacked-out day, so the ones still to do are placed again right away.
+      // A run already done this week stays where it was done.
+      const edit = withBlackouts(plan, answers, next, new Date(), sessions);
+      await saveAnswers(edit.answers);
+      if (edit.plan) await store.savePlan(edit.plan);
       await reload();
     } catch {
       setDayNote('Could not save that. Try again.');
@@ -132,17 +132,11 @@ export default function PlanScreen() {
     setSavingDays(true);
     setDayNote(null);
     try {
-      const next: OnboardingAnswers = {
-        ...answers,
-        daysPerWeek: picks.length as OnboardingAnswers['daysPerWeek'],
-        trainingDays: picks,
-      };
-      await saveAnswers(next);
       // Same number of days: keep the workouts and move them. A new count needs new workouts.
       // Only the lifting days move; a runner's runs are then placed around them again.
-      await store.savePlan(
-        picks.length === liftDays.length ? replaceRuns(moveDays(plan, picks), next, new Date()).plan : await generatePlan(next, store.social),
-      );
+      const edit = withLiftDays(plan, answers, picks, new Date(), sessions);
+      await saveAnswers(edit.answers);
+      await store.savePlan(edit.plan ?? (await generatePlan(edit.answers, store.social, sessions)));
       setPicks(null);
       await reload();
     } catch {
@@ -156,7 +150,7 @@ export default function PlanScreen() {
     if (!answers) return;
     setRebuilding(true);
     try {
-      await store.savePlan(await generatePlan(answers, store.social));
+      await store.savePlan(await generatePlan(answers, store.social, sessions));
       await reload();
     } finally {
       setRebuilding(false);
@@ -301,11 +295,12 @@ export default function PlanScreen() {
         const isNext = today?.day.id === day.id;
         const withRun = hasRun(day);
         const lifts = day.exercises.length > 0;
-        const dp = withRun ? dayParts(day, sessions, now) : null;
+        const dp = withRun ? dayParts(day, sessions, now, plan) : null;
+        const runStarted = dp?.runStatus === 'started';
         // With a run on the day, the lifts and the run are ticked off separately.
         const done = dp ? dp.run === true && dp.lifts !== false : doneDayIds.has(day.id);
         const liftsDone = dp ? dp.lifts === true : done;
-        const partDone = !dp || done ? '' : dp.lifts ? ' · LIFTS DONE' : dp.run ? ' · RUN DONE' : '';
+        const partDone = !dp || done ? '' : dp.lifts ? ' · LIFTS DONE' : dp.run ? ' · RUN DONE' : runStarted ? ' · RUN STARTED' : '';
         const paused = pausedDayId === day.id;
         const runPaused = pausedRunDayId === day.id;
         // A day that is only a run starts the run; every other day starts the workout.
@@ -347,10 +342,11 @@ export default function PlanScreen() {
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
                   <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
+                  {c.run && runStarted ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
                   <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
                 </View>
                 <Text style={[type.small, { fontWeight: '700' }, c.run && dp?.run ? { color: colors.green } : null]}>
-                  {c.run ? (dp?.run ? 'RUN · DONE' : 'RUN') : 'CARDIO'}
+                  {c.run ? (dp?.run ? 'RUN · DONE' : runStarted ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
                 </Text>
               </View>
             ))}
@@ -363,7 +359,9 @@ export default function PlanScreen() {
                       ? 'Resume run'
                       : done
                         ? 'Run it again'
-                        : 'Start run'
+                        : runStarted
+                          ? 'Have another go'
+                          : 'Start run'
                     : paused
                       ? 'Resume workout'
                       : liftsDone
@@ -377,7 +375,7 @@ export default function PlanScreen() {
             ) : null}
             {(isNext || paused) && lifts && withRun ? (
               <Button
-                label={runPaused ? 'Resume run' : dp?.run ? 'Run it again' : 'Start run'}
+                label={runPaused ? 'Resume run' : dp?.run ? 'Run it again' : runStarted ? 'Have another go' : 'Start run'}
                 variant="outline"
                 icon={<Icon name="play" color={colors.blue} size={18} />}
                 accessibilityHint="Do the run on its own. It is also offered after your lifts."

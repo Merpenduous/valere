@@ -123,7 +123,9 @@ export default function EquipmentScreen() {
     setRebuilding(true);
     setError(null);
     try {
-      await store.savePlan(await generatePlan(answers, store.social));
+      // A runner's runs already done this week keep their day in the new plan.
+      const sessions = answers.runner ? await store.listSessions() : [];
+      await store.savePlan(await generatePlan(answers, store.social, sessions));
       router.navigate('/plan');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not build a new plan. Try again.');

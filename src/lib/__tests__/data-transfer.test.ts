@@ -13,6 +13,7 @@ import {
   sessionsToCsv,
   withRestoredRunner,
 } from '../data-transfer';
+import { runnerPace } from '../run-program';
 import type { OnboardingAnswers, PlanRun, Profile, RunDetail, RunnerProfile, WorkoutSession } from '../types';
 
 const me = { userId: 'u1', unit: 'lb' as const };
@@ -258,8 +259,11 @@ describe('runs in exports and imports', () => {
   });
 
   it('puts the running program back only when there is none already', () => {
-    expect(withRestoredRunner(answers, runner)).toEqual({ ...answers, runner });
-    expect(withRestoredRunner({ ...answers, runner: null }, runner)).toEqual({ ...answers, runner });
+    // The pace is worked out for the person restoring it, as of the week the program started.
+    const restored = { ...runner, ...runnerPace(answers, new Date(`${runner.startedOn}T12:00:00`)) };
+    const when = new Date(`${runner.stepWeek}T12:00:00`);
+    expect(withRestoredRunner(answers, runner, when)).toEqual({ ...answers, runner: restored });
+    expect(withRestoredRunner({ ...answers, runner: null }, runner, when)).toEqual({ ...answers, runner: restored });
     const mine = { ...runner, goal: 'half' as const };
     expect(withRestoredRunner({ ...answers, runner: mine }, runner)).toBeNull();
     expect(withRestoredRunner(answers, null)).toBeNull();

@@ -74,6 +74,18 @@ export type RunnerProfile = {
   afterRace?: boolean;
   /** The weekday (0 = Monday) of last week's last hard run, so this week does not put a hard run the day after it. */
   prevHardDay?: number | null;
+  /**
+   * The last week the runner actually ran, written down when that week is
+   * left behind: its Monday, its step, and the running minutes and long-run
+   * minutes the plan had for it. Time off is always measured from here.
+   */
+  ran?: { week: string; step: number; minutes: number; long: number };
+  /** This week's long run is no longer than this many minutes: about 10 more than the longest run done in the last three weeks. */
+  longCapMin?: number;
+  /** This week no easy run is longer than this many minutes. Set when the runs a week change, so no single run grows that week. */
+  easyCapMin?: number;
+  /** Race day is behind the runner and the plan had not finished building, so it carries on building with no race at the end. */
+  building?: boolean;
 };
 
 /** One stretch of a run, repeated `reps` times: "run 2 min, walk 2 min" x 6. */

@@ -132,16 +132,16 @@ describe('this week against the plan', () => {
   const plan: WeeklyPlan = { weekStart: '2026-11-30', rationale: '', source: 'rules', days: [liftDay(0), runDay(1), runDay(3), runDay(5)] };
 
   it('counts the runs on the plan and the ones ticked off this week', () => {
-    expect(runWeekStatus(plan, [], now)).toEqual({ done: 0, planned: 3 });
+    expect(runWeekStatus(plan, [], now)).toEqual({ done: 0, planned: 3, started: 0 });
     const done = [ranOn(2026, 12, 1, { planDayId: 'day-1' })];
-    expect(runWeekStatus(plan, done, now)).toEqual({ done: 1, planned: 3 });
+    expect(runWeekStatus(plan, done, now)).toEqual({ done: 1, planned: 3, started: 0 });
     // Last week's run for the same plan day does not tick this week's.
-    expect(runWeekStatus(plan, [ranOn(2026, 11, 24, { planDayId: 'day-1' })], now)).toEqual({ done: 0, planned: 3 });
+    expect(runWeekStatus(plan, [ranOn(2026, 11, 24, { planDayId: 'day-1' })], now)).toEqual({ done: 0, planned: 3, started: 0 });
   });
 
   it('says nothing is planned without a plan, or with a plan from another week', () => {
-    expect(runWeekStatus(null, [], now)).toEqual({ done: 0, planned: 0 });
-    expect(runWeekStatus({ ...plan, weekStart: '2026-11-23' }, [], now)).toEqual({ done: 0, planned: 0 });
+    expect(runWeekStatus(null, [], now)).toEqual({ done: 0, planned: 0, started: 0 });
+    expect(runWeekStatus({ ...plan, weekStart: '2026-11-23' }, [], now)).toEqual({ done: 0, planned: 0, started: 0 });
     expect(nextPlannedRun({ ...plan, weekStart: '2026-11-23' }, [], now)).toBeNull();
     expect(nextPlannedRun(null, [], now)).toBeNull();
   });

@@ -20,6 +20,7 @@ import {
   runBests,
   runTotals,
   runWeekStatus,
+  runWeekStatusLine,
   weeklyChartMetric,
   weeklyRunTotals,
 } from '@/lib/run-progress';
@@ -134,10 +135,14 @@ export default function Runs() {
         <Text style={type.heading}>This week</Text>
         {status.planned > 0 ? (
           <>
-            <Text style={type.body}>
-              {Math.min(status.done, status.planned)} of {plural(status.planned, 'planned run')} done
-            </Text>
+            <Text style={type.body}>{runWeekStatusLine(status)}</Text>
             <ProgressBar value={status.done / status.planned} color={colors.green} />
+            {status.started > 0 ? (
+              <Text style={type.small}>
+                Started means you logged part of {status.started === 1 ? 'a run' : 'those runs'}. {status.started === 1 ? 'It is' : 'They are'} still on your plan
+                if you want another go.
+              </Text>
+            ) : null}
           </>
         ) : null}
         <Text style={type.small}>

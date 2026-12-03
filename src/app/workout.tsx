@@ -26,7 +26,7 @@ export default function WorkoutScreen() {
   // A cardio-only day has no sets to tick off: it goes straight to the cardio log.
   if (day.exercises.length === 0) return <Redirect href={hasRun(day) ? runRoute(day.id) : { pathname: '/cardio', params: { day: day.id } }} />;
   // A run already logged for this day this week is not offered again after the lifts.
-  const runDone = dayParts(day, data.history, new Date()).run === true;
+  const runDone = plan ? dayParts(day, data.history, new Date(), plan).run === true : false;
 
   return (
     <WorkoutLogger

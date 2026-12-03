@@ -262,6 +262,23 @@ describe('S3: time off', () => {
 
   it('gives the same week whether the app was opened every idle week or once at the end', () => {
     for (const [name, p, mods] of profiles) {
+      // The week of 16 February was run in full. Then nothing for `idle` weeks.
+      const ran = good(planRunWeek(p, mods, day('2026-02-16')).runs.length);
+      for (let idle = 1; idle <= 7; idle++) {
+        const back = day('2026-02-16', 7 * (idle + 1));
+        // Opened once, at the end of the break.
+        const once = advanceRunner(p, { ...ran, weeksSinceLastRun: idle }, back, mods);
+        // Opened every week, starting with the first idle week: that Monday, last week had just been run, so the program moves on.
+        let weekly = advanceRunner(p, ran, day('2026-02-16', 7), mods);
+        for (let i = 1; i <= idle; i++) weekly = advanceRunner(weekly, off(i), day('2026-02-16', 7 * (i + 1)), mods);
+        expect([name, idle, labels(planRunWeek(weekly, mods, back))]).toEqual([name, idle, labels(planRunWeek(once, mods, back))]);
+        expect([name, idle, weekly]).toEqual([name, idle, once]);
+      }
+    }
+  });
+
+  it('still gives the same week when the last week before the break was not run either', () => {
+    for (const [name, p, mods] of profiles) {
       for (let idle = 1; idle <= 7; idle++) {
         const back = day('2026-02-16', 7 * (idle + 1));
         const once = advanceRunner(p, off(idle), back, mods);
@@ -351,7 +368,8 @@ describe('S4: race day for someone still on run/walk', () => {
 
   it('does not flag a race the full program prepares for', () => {
     for (const goal of ['5k', '10k', 'half'] as const) {
-      const p = runner({ goal, ability: 'run_30min', raceDate: iso(day(START, 7 * 20 + 5)) });
+      // The half needs its 24 weeks; 20 are plenty for the shorter races.
+      const p = runner({ goal, ability: 'run_30min', raceDate: iso(day(START, 7 * (goal === 'half' ? 24 : 20) + 5)) });
       expect([goal, planRunWeek(p, adult, day(START)).raceUnready]).toEqual([goal, false]);
     }
   });
@@ -555,7 +573,8 @@ function broken(goal: RunGoal, ability: RunAbility, runsPerWeek: 3 | 4, mods: Ru
     const nonRace = runs.filter((r) => r.kind !== 'race');
     const mins = weekRunningMinutes(nonRace);
     const long = Math.max(0, ...runs.filter((r) => r.kind === 'long').map(runningMinutes));
-    const ladder = wk.phase === 'run_walk' || runs.some((r) => r.kind === 'run_walk');
+    // The run/walk program is the ladder all the way, the weeks after a race included: its last rungs are runs without a walk break.
+    const ladder = wk.phase === 'run_walk' || runs.some((r) => r.kind === 'run_walk') || goal === 'first_5k';
     if (!ladder && !wasLadder) {
       if (mins > Math.floor(best * 1.1) + 1) V(`week of ${mins} min is over 10% above the best so far (${best})`, w);
       if (long > bestLong + 10) V(`long run ${long} is over 10 min above the longest so far (${bestLong})`, w);

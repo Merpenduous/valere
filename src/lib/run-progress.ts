@@ -6,7 +6,7 @@
 // Pace is never saved. It is worked out here each time from a run's time and
 // distance, so fixing either in the editor fixes the pace too.
 import { mondayOf } from './plan';
-import { type LoggedRun, paceSecPerMile } from './run';
+import { type LoggedRun, matchWeekRuns, paceSecPerMile, plannedRuns, weekRuns } from './run';
 import { dayParts, hasRun } from './run-plan';
 import type { PlanDay, RunnerProfile, WeeklyPlan, WorkoutSession } from './types';
 
@@ -98,24 +98,33 @@ export function weeklyChartMetric(weeks: Pick<RunWeekTotal, 'runs' | 'withDistan
 // ---------- This week against the plan ----------
 
 /**
- * Runs on this week's plan and how many of them are ticked off, counted the
- * way Today and Plan tick them. A plan from another week says nothing about
- * this one, so it counts as no planned runs.
+ * Runs on this week's plan and how many of them are done, counted exactly
+ * the way Today and Plan tick them and the program moves on (`matchWeekRuns`
+ * in run.ts). `started` are runs that were logged but stopped well short:
+ * not done, not missing. A plan from another week says nothing about this
+ * one, so it counts as no planned runs.
  */
 export function runWeekStatus(
   plan: Pick<WeeklyPlan, 'days' | 'weekStart'> | null | undefined,
   sessions: WorkoutSession[],
   now: Date,
-): { done: number; planned: number } {
-  if (!plan || plan.weekStart !== mondayOf(now)) return { done: 0, planned: 0 };
+): { done: number; planned: number; started: number } {
+  if (!plan || plan.weekStart !== mondayOf(now)) return { done: 0, planned: 0, started: 0 };
   let done = 0;
   let planned = 0;
-  for (const day of plan.days) {
-    if (!hasRun(day)) continue;
+  let started = 0;
+  for (const m of matchWeekRuns(plannedRuns(plan), weekRuns(sessions, mondayOf(now)))) {
     planned += 1;
-    if (dayParts(day, sessions, now).run) done += 1;
+    if (m.status === 'done') done += 1;
+    if (m.status === 'started') started += 1;
   }
-  return { done, planned };
+  return { done, planned, started };
+}
+
+/** "2 of 3 planned runs done", and "· 1 started" when a run was logged but stopped well short. */
+export function runWeekStatusLine(status: { done: number; planned: number; started: number }): string {
+  const base = `${Math.min(status.done, status.planned)} of ${status.planned} planned run${status.planned === 1 ? '' : 's'} done`;
+  return status.started > 0 ? `${base} · ${status.started} started` : base;
 }
 
 /**
@@ -131,7 +140,7 @@ export function nextPlannedRun(
   if (!plan || plan.weekStart !== mondayOf(now)) return null;
   const today = (now.getDay() + 6) % 7;
   const open = plan.days
-    .filter((d) => hasRun(d) && d.dayOfWeek >= today && !dayParts(d, sessions, now).run)
+    .filter((d) => hasRun(d) && d.dayOfWeek >= today && !dayParts(d, sessions, now, plan).run)
     .sort((a, b) => a.dayOfWeek - b.dayOfWeek);
   return open.length ? { day: open[0], today: open[0].dayOfWeek === today } : null;
 }

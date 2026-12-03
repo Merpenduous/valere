@@ -25,6 +25,8 @@ const day = (dayOfWeek: number, kind: PlanRun['kind'] | null) => ({
 });
 /** Three runs and a bike ride. */
 const plan: WeeklyPlan = { weekStart: '2026-11-16', rationale: '', source: 'rules', days: [day(0, 'easy'), day(2, 'easy'), day(3, null), day(5, 'long')] };
+/** A week on the run/walk ladder: three sessions, all the same. */
+const ladder: WeeklyPlan = { ...plan, days: [day(0, 'run_walk'), day(2, 'run_walk'), day(4, 'run_walk')] };
 
 // Monday 16 November 2026 is the week being looked back on; "now" is the Monday after.
 const WEEK = '2026-11-16';
@@ -98,7 +100,17 @@ describe('lastWeekRuns', () => {
   it('sums up a full week: every run done, with how each felt', () => {
     const sessions = [on(2026, 11, 16, [ran('easy', 'easy')]), on(2026, 11, 18, [ran('easy', 'right')]), on(2026, 11, 21, [ran('long', 'right')])];
     const last = lastWeekRuns(sessions, plan, WEEK, now);
-    expect(last).toEqual({ planned: 3, completed: 3, efforts: expect.arrayContaining(['easy', 'right', 'right']), longRunHard: false, weeksSinceLastRun: 0, easyWeeks: 0 });
+    expect(last).toEqual({
+      planned: 3,
+      completed: 3,
+      efforts: expect.arrayContaining(['easy', 'right', 'right']),
+      longRunHard: false,
+      longRunMissed: false,
+      weeksSinceLastRun: 0,
+      easyWeeks: 0,
+      // Typed in by hand, so the 30 minutes are taken as typed.
+      longestRecentMin: 30,
+    });
     expect(last.efforts).toHaveLength(3);
     expect(advanceKind(last)).toBe('advance');
   });
@@ -151,29 +163,29 @@ describe('lastWeekRuns', () => {
   });
 
   it('counts someone who has never logged a run from the week being looked back on', () => {
-    expect(lastWeekRuns([], plan, WEEK, now)).toEqual({ planned: 3, completed: 0, efforts: [], longRunHard: false, weeksSinceLastRun: 1, easyWeeks: 0 });
+    expect(lastWeekRuns([], plan, WEEK, now)).toEqual({ planned: 3, completed: 0, efforts: [], longRunHard: false, longRunMissed: true, weeksSinceLastRun: 1, easyWeeks: 0, longestRecentMin: null });
     expect(lastWeekRuns([], plan, WEEK, new Date(2026, 11, 7, 9, 0)).weeksSinceLastRun).toBe(3);
     expect(advanceKind(lastWeekRuns([], plan, WEEK, now))).toBe('repeat');
   });
 
   it('counts weeks in a row where every run was done and felt easy', () => {
     const easyWeek = (monday: number) => [on(2026, 11, monday, [ran('run_walk', 'easy')]), on(2026, 11, monday + 2, [ran('run_walk', 'easy')]), on(2026, 11, monday + 4, [ran('run_walk', 'easy')])];
-    const two = lastWeekRuns([...easyWeek(9), ...easyWeek(16)], plan, WEEK, now);
+    const two = lastWeekRuns([...easyWeek(9), ...easyWeek(16)], ladder, WEEK, now);
     expect(two.easyWeeks).toBe(2);
     expect(advanceKind(two)).toBe('skip_stage');
-    expect(lastWeekRuns(easyWeek(16), plan, WEEK, now).easyWeeks).toBe(1);
-    expect(advanceKind(lastWeekRuns(easyWeek(16), plan, WEEK, now))).toBe('advance');
+    expect(lastWeekRuns(easyWeek(16), ladder, WEEK, now).easyWeeks).toBe(1);
+    expect(advanceKind(lastWeekRuns(easyWeek(16), ladder, WEEK, now))).toBe('advance');
     // A week with a run missing, a run with no effort given, or one that was not easy breaks the streak.
     const missing = [...easyWeek(9).slice(1), ...easyWeek(16)];
-    expect(lastWeekRuns(missing, plan, WEEK, now).easyWeeks).toBe(1);
+    expect(lastWeekRuns(missing, ladder, WEEK, now).easyWeeks).toBe(1);
     const unsaid = [...easyWeek(16).slice(1), on(2026, 11, 16, [ran('run_walk')])];
-    expect(lastWeekRuns(unsaid, plan, WEEK, now).easyWeeks).toBe(0);
+    expect(lastWeekRuns(unsaid, ladder, WEEK, now).easyWeeks).toBe(0);
     const right = [...easyWeek(16).slice(1), on(2026, 11, 16, [ran('run_walk', 'right')])];
-    expect(lastWeekRuns(right, plan, WEEK, now).easyWeeks).toBe(0);
+    expect(lastWeekRuns(right, ladder, WEEK, now).easyWeeks).toBe(0);
     // With no plan for the week, the runner's runs a week stand in for it.
     expect(lastWeekRuns(easyWeek(16), null, WEEK, now)).toMatchObject({ planned: 3, completed: 3, easyWeeks: 1 });
     expect(lastWeekRuns(easyWeek(16), null, WEEK, now, 4)).toMatchObject({ planned: 4, completed: 3, easyWeeks: 0 });
-    expect(lastWeekRuns(easyWeek(16), { ...plan, weekStart: '2026-11-09' }, WEEK, now, 4)).toMatchObject({ planned: 4, completed: 3 });
+    expect(lastWeekRuns(easyWeek(16), { ...ladder, weekStart: '2026-11-09' }, WEEK, now, 4)).toMatchObject({ planned: 4, completed: 3 });
   });
 
   it('feeds advanceRunner, which moves on once a week and not again in the same week', () => {
@@ -181,15 +193,15 @@ describe('lastWeekRuns', () => {
     const sessions = [on(2026, 11, 16, [ran('run_walk', 'right')]), on(2026, 11, 18, [ran('run_walk', 'right')]), on(2026, 11, 20, [ran('run_walk', 'right')])];
     // Still in the same week: nothing changes, whatever the tally says.
     const sameWeek = new Date(2026, 10, 20, 9, 0);
-    expect(advanceRunner(runner, lastWeekRuns(sessions, plan, runner.stepWeek, sameWeek), sameWeek)).toBe(runner);
-    const next = advanceRunner(runner, lastWeekRuns(sessions, plan, runner.stepWeek, now), now);
+    expect(advanceRunner(runner, lastWeekRuns(sessions, ladder, runner.stepWeek, sameWeek), sameWeek)).toBe(runner);
+    const next = advanceRunner(runner, lastWeekRuns(sessions, ladder, runner.stepWeek, now), now);
     expect(next).toMatchObject({ step: 1, stepWeek: '2026-11-23', slow: false, quality: 'all' });
     expect(next.lighter ?? false).toBe(false);
-    expect(advanceRunner(next, lastWeekRuns(sessions, plan, next.stepWeek, now), now)).toBe(next);
+    expect(advanceRunner(next, lastWeekRuns(sessions, ladder, next.stepWeek, now), now)).toBe(next);
   });
 
   it('does not fall over on a bad week start or a workout with a bad date', () => {
     const odd = { ...on(2026, 11, 16, [ran()]), startedAt: 'not a date' };
-    expect(lastWeekRuns([odd], plan, 'nope', now)).toEqual({ planned: 3, completed: 0, efforts: [], longRunHard: false, weeksSinceLastRun: 0, easyWeeks: 0 });
+    expect(lastWeekRuns([odd], plan, 'nope', now)).toEqual({ planned: 3, completed: 0, efforts: [], longRunHard: false, longRunMissed: false, weeksSinceLastRun: 0, easyWeeks: 0, longestRecentMin: null });
   });
 });

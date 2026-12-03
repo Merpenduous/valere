@@ -19,7 +19,7 @@ import {
 } from '@/lib/cardio';
 import { computeStats, weeklyTopWeight } from '@/lib/progress';
 import { type LoggedRun, runEntries } from '@/lib/run';
-import { runWeekStatus, weeklyChartMetric, weeklyRunTotals } from '@/lib/run-progress';
+import { runWeekStatus, runWeekStatusLine, weeklyChartMetric, weeklyRunTotals } from '@/lib/run-progress';
 import { formatDuration, sleepSummary, type SleepEntry } from '@/lib/sleep';
 import { listSleep } from '@/lib/sleep-store';
 import type { WeeklyPlan, WorkoutSession } from '@/lib/types';
@@ -263,7 +263,7 @@ function RunningCard({ runs, plan, sessions }: { runs: LoggedRun[]; plan: Weekly
         : minutesLabel(week.seconds);
   const count =
     status.planned > 0
-      ? `${Math.min(status.done, status.planned)} of ${status.planned} planned run${status.planned === 1 ? '' : 's'} done`
+      ? runWeekStatusLine(status)
       : week.runs > 0
         ? `${week.runs} run${week.runs === 1 ? '' : 's'}`
         : null;

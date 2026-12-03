@@ -18,6 +18,7 @@ import {
   RUN_GOAL_NAMES,
   type RunnerForm,
   type RunnerLoaded,
+  runnerSuggestion,
   runnerSummary,
   runnerWarnings,
   runnerWeekLabel,
@@ -51,8 +52,8 @@ const SURFACES: { id: RunnerProfile['surface']; label: string }[] = [
 export default function Runner() {
   const store = useStore();
   const { data, error } = useFocusData(async () => {
-    const [profile, plan] = await Promise.all([store.getProfile(), store.getPlan()]);
-    return { profile, plan };
+    const [profile, plan, sessions] = await Promise.all([store.getProfile(), store.getPlan(), store.listSessions()]);
+    return { profile, plan, sessions };
   });
 
   if (error && !data) {
@@ -64,7 +65,7 @@ export default function Runner() {
     );
   }
   if (!data) return <Loading />;
-  const { profile, plan } = data;
+  const { profile, plan, sessions } = data;
   if (!profile?.answers) {
     return (
       <Screen>
@@ -73,7 +74,7 @@ export default function Runner() {
       </Screen>
     );
   }
-  return <Form loaded={{ profile, plan }} />;
+  return <Form loaded={{ profile, plan, sessions }} />;
 }
 
 function Form({ loaded }: { loaded: RunnerLoaded }) {
@@ -95,7 +96,9 @@ function Form({ loaded }: { loaded: RunnerLoaded }) {
   // What would be saved, so the summary is of exactly that.
   const preview = issues.length ? null : existing ? editRunnerProfile(existing, form, today, answers) : newRunnerProfile(form, today, answers);
   const summary = preview ? runnerSummary(preview, answers, today) : [];
-  const warnings = preview ? runnerWarnings(form, answers, loaded.plan, today) : [];
+  const warnings = preview ? runnerWarnings(form, answers, loaded.plan, today, loaded.sessions) : [];
+  // A half marathon whose race date leaves too few weeks: the 10K is offered with one tap.
+  const suggest = preview ? runnerSuggestion(preview, answers, today) : null;
   const onLadder = form.goal === 'first_5k' || !canRun30(form.ability);
 
   const set = (patch: Partial<RunnerForm>) => {
@@ -110,7 +113,7 @@ function Form({ loaded }: { loaded: RunnerLoaded }) {
     setBusy('save');
     setSaveError(null);
     try {
-      await saveRunner(store, loaded, form, new Date(), (a) => generatePlan(a, store.social));
+      await saveRunner(store, loaded, form, new Date(), (a) => generatePlan(a, store.social, loaded.sessions));
       leave();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : 'Could not save. Try again.');
@@ -239,6 +242,14 @@ function Form({ loaded }: { loaded: RunnerLoaded }) {
 
       {summary.length ? (
         <CoachCard title={existing && !restart ? 'Your program' : 'What Val has planned'}>{summary.join('\n\n')}</CoachCard>
+      ) : null}
+      {suggest ? (
+        <Button
+          label={`Switch to ${RUN_GOAL_NAMES[suggest]}`}
+          variant="outline"
+          accessibilityHint="Keeps your race date and trains you for the shorter distance instead."
+          onPress={() => set({ goal: suggest })}
+        />
       ) : null}
       {warnings.map((w) => (
         <Tip key={w}>{w}</Tip>

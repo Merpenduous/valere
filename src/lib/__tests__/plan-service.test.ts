@@ -3,9 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { cleanPlanCardio } from '../cardio';
 import { applySchedule, buildRulePlan, withRuleCardio, withSchedule } from '../plan';
 import { generatePlan } from '../plan-service';
-import { replaceRuns, runsOf, runsReplaceCardio } from '../run-plan';
+import { aiRunConstraints, checkAiRunPlacement, coachRunnerPlan, readAiRunPlan } from '../run-ai';
+import { hasRun, replaceRuns, ruledRationale, runsOf, runsReplaceCardio, weekDone } from '../run-plan';
 import { planRunWeek } from '../run-program';
-import type { OnboardingAnswers, RunnerProfile, WeeklyPlan } from '../types';
+import type { OnboardingAnswers, RunnerProfile, WeeklyPlan, WorkoutSession } from '../types';
 
 jest.mock('../local-storage', () => ({}));
 // The plan service, answered by the test. `mockCall` gets what the app sent.
@@ -113,7 +114,7 @@ describe('a plan for a runner from the AI coach', () => {
     expect(JSON.stringify(plan)).not.toMatch(/runIndex|Coach run (name|cue)/);
     // Not what the rules would have done with the same lifts.
     const lifts = { ...reply([lift(0), lift(2), lift(4)]).data.plan } as unknown as WeeklyPlan;
-    expect(plan.days).not.toEqual(replaceRuns(lifts, runnerAnswers, TODAY).plan.days);
+    expect(plan.days).not.toEqual(replaceRuns(lifts, runnerAnswers, TODAY, []).plan.days);
   });
 
   it('places the runs by the rules around the coach’s lifts when the coach’s days break a rule', async () => {
@@ -121,7 +122,7 @@ describe('a plan for a runner from the AI coach', () => {
     mockCall.mockResolvedValue(reply([lift(0), runDay(1, [mark(0)]), lift(2, [mark(3)]), lift(4, [mark(1)]), runDay(5, [mark(2)])]));
     const plan = await generatePlan(runnerAnswers, true);
     const lifts = { ...reply([lift(0), lift(2), lift(4)]).data.plan } as unknown as WeeklyPlan;
-    expect(plan).toEqual(runsReplaceCardio(replaceRuns(lifts, runnerAnswers, TODAY).plan));
+    expect(plan).toEqual(runsReplaceCardio(replaceRuns(lifts, runnerAnswers, TODAY, []).plan));
     expect(plan.days.filter((d) => d.exercises.length > 0).map((d) => d.title)).toEqual(['Coach day 0', 'Coach day 2', 'Coach day 4']);
     expect(runsOf(plan)).toHaveLength(4);
   });
@@ -130,7 +131,7 @@ describe('a plan for a runner from the AI coach', () => {
     mockCall.mockResolvedValue(reply([lift(0, [walk()]), lift(2), lift(4)]));
     const plan = await generatePlan(runnerAnswers, true);
     const lifts = { ...reply([lift(0, [walk()]), lift(2), lift(4)]).data.plan } as unknown as WeeklyPlan;
-    expect(plan).toEqual(runsReplaceCardio(replaceRuns(lifts, runnerAnswers, TODAY).plan));
+    expect(plan).toEqual(runsReplaceCardio(replaceRuns(lifts, runnerAnswers, TODAY, []).plan));
   });
 
   it.each([
@@ -142,14 +143,14 @@ describe('a plan for a runner from the AI coach', () => {
     arrange();
     const plan = await generatePlan(runnerAnswers, true);
     expect(mockCall).toHaveBeenCalledTimes(1);
-    expect(plan).toEqual(replaceRuns(buildRulePlan(runnerAnswers, TODAY), runnerAnswers, TODAY).plan);
+    expect(plan).toEqual(replaceRuns(buildRulePlan(runnerAnswers, TODAY), runnerAnswers, TODAY, []).plan);
     expect(plan.source).toBe('rules');
   });
 
   it('does not call the coach for someone signed out', async () => {
     const plan = await generatePlan(runnerAnswers, false);
     expect(mockCall).not.toHaveBeenCalled();
-    expect(plan).toEqual(replaceRuns(buildRulePlan(runnerAnswers, TODAY), runnerAnswers, TODAY).plan);
+    expect(plan).toEqual(replaceRuns(buildRulePlan(runnerAnswers, TODAY), runnerAnswers, TODAY, []).plan);
   });
 });
 
@@ -176,7 +177,8 @@ describe('a plan for someone who does not run', () => {
   it.each(lifters)('sends only the answers and the week, with %s', async (_name, picked) => {
     mockCall.mockResolvedValue(reply([lift(0), lift(2), lift(4)]));
     await generatePlan(picked, true);
-    const answers = withSchedule(picked);
+    // Byte for byte what a lifter always sent. An empty `runner` left by stopping the running plan is the one thing taken off.
+    const { runner: _none, ...answers } = withSchedule(picked);
     expect(mockCall).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(sent())).toBe(JSON.stringify({ answers, weekStart: WEEK }));
     expect(Object.keys(sent())).toEqual(['answers', 'weekStart']);
@@ -209,5 +211,227 @@ describe('a plan for someone who does not run', () => {
     expect(JSON.stringify(await generatePlan(picked, true))).toBe(JSON.stringify(withRuleCardio(buildRulePlan(answers), answers)));
     mockCall.mockResolvedValue({ data: { plan: { rationale: 'x', days: [] } } });
     expect(JSON.stringify(await generatePlan(picked, true))).toBe(JSON.stringify(withRuleCardio(buildRulePlan(answers), answers)));
+  });
+});
+
+// ---------- Review 2 ----------
+
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const plainCardio = (plan: WeeklyPlan) => plan.days.flatMap((d) => (d.cardio ?? []).filter((c) => !c.run));
+const runDaysOf = (plan: WeeklyPlan) => plan.days.filter(hasRun).map((d) => d.dayOfWeek);
+/** The coach's good week: easy Tuesday, an easy run with Wednesday's lifts, tempo Thursday, long run Saturday. */
+const goodDays = () => [lift(0), runDay(1, [mark(0)]), lift(2, [mark(3)]), runDay(3, [mark(1)]), lift(4), runDay(5, [mark(2)])];
+
+describe('review 2, finding 2: what is sent to the coach', () => {
+  it('never sends a running profile on any path, not even an empty one', async () => {
+    mockCall.mockResolvedValue(reply([lift(0), lift(2), lift(4)]));
+    // A runner: the profile is taken off.
+    await generatePlan(runnerAnswers, true);
+    // Someone who stopped the running plan: `runner` is still on their answers, as null.
+    await generatePlan({ ...lifter, runner: null }, true);
+    // A lifter who never ran.
+    await generatePlan(lifter, true);
+    expect(mockCall).toHaveBeenCalledTimes(3);
+    for (const [request] of mockCall.mock.calls) {
+      const r = request as { answers: Record<string, unknown> };
+      expect('runner' in r.answers).toBe(false);
+      expect(JSON.stringify(r)).not.toMatch(/"runner"/);
+    }
+    // A lifter's request is otherwise exactly their answers and the week.
+    expect(mockCall.mock.calls[2][0]).toEqual({ answers: lifter, weekStart: WEEK });
+    expect(mockCall.mock.calls[1][0]).toEqual({ answers: lifter, weekStart: WEEK });
+  });
+});
+
+describe('review 2, finding 2: a runner’s plan has no cardio but the program’s runs, whatever the coach sends', () => {
+  it('when the coach’s placing is used', async () => {
+    const days = goodDays();
+    // A finisher on the two lifting days that have no run.
+    days[0] = lift(0, [walk(null)]);
+    days[4] = lift(4, [walk(null)]);
+    mockCall.mockResolvedValue(reply(days));
+    const plan = await generatePlan(runnerAnswers, true);
+    expect(runDaysOf(plan)).toEqual([1, 2, 3, 5]);
+    expect(plainCardio(plan)).toEqual([]);
+    expect(plan.rationale).toBe('Coach rationale.');
+  });
+
+  it('when the coach’s placing is turned down and the rules place the runs around the coach’s lifts', async () => {
+    // Two hard runs back to back, and walks everywhere.
+    mockCall.mockResolvedValue(reply([lift(0, [walk(null)]), runDay(1, [mark(0)]), lift(2, [mark(3), walk(null)]), runDay(3, [mark(1)]), lift(4, [mark(2)]), runDay(6, [walk(null)])]));
+    const plan = await generatePlan(runnerAnswers, true);
+    expect(plan.source).toBe('ai');
+    expect(plan.days.filter((d) => d.exercises.length).map((d) => d.exercises[0].name)).toEqual(['Coach squat', 'Coach squat', 'Coach squat']);
+    expect(runsOf(plan)).toHaveLength(4);
+    expect(plainCardio(plan)).toEqual([]);
+    // The day that was only a walk is gone with it.
+    expect(plan.days.some((d) => d.exercises.length === 0 && !hasRun(d))).toBe(false);
+  });
+
+  it('when an older server answers with no run marked at all', async () => {
+    // What the server sent before it knew about runs: cardio on every day, none of it one of the week's runs.
+    mockCall.mockResolvedValue(reply([lift(0, [walk()]), lift(2, [walk()]), lift(4, [walk()]), runDay(5, [{ machine: 'outdoor', name: 'Easy jog', minutes: 30, inclinePct: null, cue: 'Easy.' }])]));
+    const plan = await generatePlan(runnerAnswers, true);
+    expect(runsOf(plan)).toHaveLength(4);
+    expect(plainCardio(plan)).toEqual([]);
+    expect(JSON.stringify(plan)).not.toMatch(/Incline walk|Easy jog/);
+  });
+
+  it('and when the runs were not sent at all', () => {
+    const week = planRunWeek(racer, runnerAnswers, TODAY);
+    const raw = reply([lift(0, [walk()]), lift(2, [walk()]), lift(4, [walk()])]).data.plan;
+    const built = coachRunnerPlan(raw, runnerAnswers, week, TODAY, WEEK, false)!;
+    expect(built.placedBy).toBe('rules');
+    expect(plainCardio(built.plan)).toEqual([]);
+    expect(runsOf(built.plan)).toHaveLength(4);
+  });
+});
+
+describe('review 2, finding 2: the note never describes run days the plan does not have', () => {
+  const coachNote = 'Your long run is on Saturday, so Friday’s lifts are lighter. Squats and rows build the base with light weights. I kept your running to easy efforts. Thursday is your tempo day.';
+  const withNote = (days: unknown[]) => ({ data: { plan: { weekStart: WEEK, source: 'ai', rationale: coachNote, days } } });
+
+  it('keeps the coach’s note when the coach’s placing is used', async () => {
+    mockCall.mockResolvedValue(withNote(goodDays()));
+    expect((await generatePlan(runnerAnswers, true)).rationale).toBe(coachNote);
+  });
+
+  it('on fallback drops every sentence that names a weekday or mentions running, and says where the runs really are', async () => {
+    // The long run on Sunday, off the day the person picked: the placing is turned down.
+    mockCall.mockResolvedValue(withNote([lift(0), runDay(1, [mark(0)]), lift(2, [mark(3)]), runDay(3, [mark(1)]), lift(4), runDay(6, [mark(2)])]));
+    const plan = await generatePlan(runnerAnswers, true);
+    const days = runDaysOf(plan);
+    const list = days.map((d) => DAYS[d]);
+    const said = `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}`;
+    expect(plan.rationale).toBe(`Squats and rows build the base with light weights. Your runs this week are on ${said}, placed around your lifting days.`);
+    // Every weekday the note names has a run on it.
+    for (const [i, name] of DAYS.entries()) expect([name, plan.rationale.includes(name)]).toEqual([name, days.includes(i)]);
+  });
+
+  it('is one simple rule, and doing it twice changes nothing', () => {
+    const plan = replaceRuns(buildRulePlan(runnerAnswers, TODAY), runnerAnswers, TODAY, []).plan;
+    const noted = { ...plan, rationale: coachNote };
+    const once = ruledRationale(noted);
+    expect(once).toMatch(/^Squats and rows build the base with light weights\. Your runs this week are on /);
+    expect(ruledRationale({ ...plan, rationale: once })).toBe(once);
+    // A note that is all about running leaves only the sentence the rules wrote.
+    expect(ruledRationale({ ...plan, rationale: 'Run easy on Tuesday! Jog Thursday.' })).toMatch(/^Your runs this week are on /);
+    // With no runs on the plan there is nothing to add.
+    expect(ruledRationale({ days: [], rationale: 'Lift well.' })).toBe('Lift well.');
+    for (const word of ['Mondays are', 'your 5K', 'a 10k', 'the race', 'two miles', 'tempo work', 'intervals', 'some cardio', 'jogging']) {
+      expect([word, ruledRationale({ days: [], rationale: `Keep ${word} gentle. Lift well.` })]).toEqual([word, 'Lift well.']);
+    }
+  });
+
+  it('is also what an AI plan gets when the rules move its runs later on', () => {
+    mockCall.mockReset();
+    const week = planRunWeek(racer, runnerAnswers, TODAY);
+    const coachPlan = coachRunnerPlan(withNote(goodDays()).data.plan, runnerAnswers, week, TODAY, WEEK)!.plan;
+    expect(coachPlan.rationale).toBe(coachNote);
+    // The note is only rewritten when the runs really end up somewhere else.
+    const spots = (plan: WeeklyPlan) => plan.days.flatMap((d) => (d.cardio ?? []).filter((c) => c.run).map((c) => `${d.dayOfWeek}:${c.run!.kind}`));
+    const again = replaceRuns(coachPlan, runnerAnswers, TODAY, []).plan;
+    expect(again.rationale === coachNote).toBe(JSON.stringify(spots(again)) === JSON.stringify(spots(coachPlan)));
+    // Thursday is blacked out: the tempo run moves, and the note stops saying Thursday is the tempo day.
+    const moved = replaceRuns(coachPlan, { ...runnerAnswers, blackoutDays: [3] }, TODAY, []).plan;
+    expect(runDaysOf(moved)).not.toContain(3);
+    expect(moved.rationale).not.toMatch(/Thursday|Saturday, so Friday/);
+    expect(moved.rationale).toMatch(/^Squats and rows build the base with light weights\. Your runs this week are on /);
+  });
+});
+
+describe('review 2, finding 1: the coach path keeps the runs already done', () => {
+  // Wednesday 18 November 2026. Monday's easy run is done.
+  const WED = new Date(2026, 10, 18, 9, 0);
+  const done: WorkoutSession = {
+    id: 'mon',
+    userId: 'u',
+    loggedBy: 'u',
+    planDayId: 'day-0',
+    title: 'Easy run',
+    startedAt: new Date(2026, 10, 16, 18, 0).toISOString(),
+    finishedAt: new Date(2026, 10, 16, 18, 30).toISOString(),
+    sets: [],
+    cardio: [{ machine: 'treadmill', durationSec: 1800, run: { kind: 'easy', source: 'manual', effort: 'right' } }],
+  };
+  /** Monday's easy run where it was done, the other easy run with Wednesday's lifts, tempo Thursday, long run Saturday. */
+  const kept = () => [lift(0, [mark(0)]), lift(2, [mark(3)]), runDay(3, [mark(1)]), lift(4), runDay(5, [mark(2)])];
+  const week = () => planRunWeek(racer, runnerAnswers, WED);
+  const problems = (days: unknown[]) => checkAiRunPlacement(readAiRunPlan(reply(days).data.plan)!, week().runs, aiRunConstraints(runnerAnswers, week(), weekDone(week().runs, [done], WED)));
+
+  beforeEach(() => {
+    jest.setSystemTime(WED);
+  });
+
+  it('tells the coach which run is done and on which day, and the first day still open', async () => {
+    mockCall.mockResolvedValue(reply(kept()));
+    await generatePlan(runnerAnswers, true, [done]);
+    const sentWeek = sent().runWeek as { runs: Record<string, unknown>[]; firstOpenDay?: number };
+    expect(sentWeek.runs.map((r) => r.doneDay)).toEqual([0, undefined, undefined, undefined]);
+    expect(sentWeek.runs.slice(1).every((r) => !('doneDay' in r))).toBe(true);
+    expect(sentWeek.firstOpenDay).toBe(2);
+    // Still nothing else about the runner, and nothing from the log but that one weekday.
+    expect(JSON.stringify(sent())).not.toMatch(/runner|blocks|steps|seconds|raceDate|startedAt|durationSec|effort|sessions/i);
+  });
+
+  it('adds neither field on a Monday with nothing done, so that request is exactly what it was', async () => {
+    jest.setSystemTime(TODAY);
+    mockCall.mockResolvedValue(reply(goodDays()));
+    await generatePlan(runnerAnswers, true, []);
+    const sentWeek = sent().runWeek as Record<string, unknown>;
+    expect(Object.keys(sentWeek).sort()).toEqual(['blackoutDays', 'keepFreeDays', 'latestLongRunDay', 'longRunDay', 'prevHardDay', 'raceDay', 'runDays', 'runs']);
+    expect(JSON.stringify(sentWeek)).not.toMatch(/doneDay|firstOpenDay/);
+  });
+
+  it('uses the coach’s placing when the done run is left where it was done', async () => {
+    expect(problems(kept())).toEqual([]);
+    mockCall.mockResolvedValue(reply(kept()));
+    const plan = await generatePlan(runnerAnswers, true, [done]);
+    expect(plan.days.map((d) => [d.dayOfWeek, (d.cardio ?? []).map((c) => c.run?.kind)])).toEqual([
+      [0, ['easy']],
+      [2, ['easy']],
+      [3, ['tempo']],
+      [4, []],
+      [5, ['long']],
+    ]);
+  });
+
+  it('turns down a placing that moves the done run, repeats it, or puts a run still to do on a day already gone', async () => {
+    const moved = [lift(0), lift(2, [mark(3)]), runDay(3, [mark(1)]), lift(4, [mark(0)]), runDay(5, [mark(2)])];
+    const twice = [lift(0, [mark(0)]), lift(2, [mark(3)]), runDay(3, [mark(1)]), lift(4, [mark(0)]), runDay(5, [mark(2)])];
+    const past = [lift(0, [mark(0)]), runDay(1, [mark(3)]), lift(2), runDay(3, [mark(1)]), lift(4), runDay(5, [mark(2)])];
+    expect(problems(moved)).toContain('done_run_moved');
+    expect(problems(twice)).toContain('duplicate_run');
+    expect(problems(past)).toEqual(['past_day']);
+    for (const days of [moved, twice, past]) {
+      mockCall.mockResolvedValue(reply(days));
+      const plan = await generatePlan(runnerAnswers, true, [done]);
+      // The rules place the week: Monday's easy run stays, once, and nothing still to do is before Wednesday.
+      const easy = plan.days.filter((d) => (d.cardio ?? []).some((c) => c.run?.kind === 'easy')).map((d) => d.dayOfWeek);
+      expect(easy[0]).toBe(0);
+      expect(runsOf(plan).length).toBeLessThanOrEqual(4);
+      expect(runDaysOf(plan).filter((d) => d !== 0).every((d) => d >= 2)).toBe(true);
+      expect(plan.days.filter((d) => d.exercises.length).map((d) => d.exercises[0].name)).toEqual(['Coach squat', 'Coach squat', 'Coach squat']);
+    }
+  });
+
+  it('keeps a hard run still to do 48 hours from a hard run already done', () => {
+    // The long run was done on Tuesday instead: the tempo run cannot go on Wednesday.
+    const longDone: WorkoutSession = { ...done, id: 'tue', startedAt: new Date(2026, 10, 17, 18, 0).toISOString(), cardio: [{ machine: 'treadmill', durationSec: 58 * 60, run: { kind: 'long', source: 'manual' } }] };
+    const c = aiRunConstraints(runnerAnswers, week(), weekDone(week().runs, [longDone], WED));
+    expect(c.doneDays).toEqual([null, null, 1, null]);
+    expect(c.hardDoneDays).toEqual([1]);
+    const days = [lift(0), runDay(1, [mark(2)]), lift(2, [mark(1)]), runDay(3, [mark(0)]), lift(4), runDay(5, [mark(3)])];
+    expect(checkAiRunPlacement(readAiRunPlan(reply(days).data.plan)!, week().runs, c)).toEqual(['hard_runs_close']);
+    const spaced = [lift(0), runDay(1, [mark(2)]), lift(2, [mark(0)]), runDay(3, [mark(1)]), lift(4), runDay(5, [mark(3)])];
+    expect(checkAiRunPlacement(readAiRunPlan(reply(spaced).data.plan)!, week().runs, c)).toEqual([]);
+  });
+
+  it('places the rest by the rules on the plan the app builds itself', async () => {
+    mockCall.mockRejectedValue(new Error('offline'));
+    const plan = await generatePlan(runnerAnswers, true, [done]);
+    expect(plan.source).toBe('rules');
+    expect(plan.days.find((d) => d.dayOfWeek === 0)?.cardio?.some((c) => c.run?.kind === 'easy')).toBe(true);
+    expect(runDaysOf(plan).filter((d) => d !== 0).every((d) => d >= 2)).toBe(true);
   });
 });

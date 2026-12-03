@@ -6,8 +6,8 @@
 import { cleanPlanCardio } from './cardio';
 import { applySchedule, blackoutsOf, isValidPlan, scheduleFor } from './plan';
 import { isHardRun, plannedMinutes, raceDayOf, runLabel, type RunWeek } from './run-program';
-import { replaceRuns, runCardio, runKindName, runsReplaceCardio } from './run-plan';
-import type { OnboardingAnswers, PlanCardio, PlanDay, PlanRun, RunKind, WeeklyPlan } from './types';
+import { replaceRuns, ruledRationale, runCardio, runKindName, type WeekDone, weekDone } from './run-plan';
+import type { OnboardingAnswers, PlanCardio, PlanDay, PlanRun, RunKind, WeeklyPlan, WorkoutSession } from './types';
 
 // ---------- What the coach is told ----------
 
@@ -22,6 +22,8 @@ export type AiRun = {
   label: string;
   /** Long runs, tempo, intervals and race day. */
   hard: boolean;
+  /** The day this run was already done on this week. Only there for a run that is done: it stays on that day. */
+  doneDay?: number;
 };
 
 /** Where the week's runs may go. Days are 0 = Monday ... 6 = Sunday. */
@@ -40,6 +42,8 @@ export type AiRunLimits = {
   latestLongRunDay: number | null;
   /** Days to leave without a run because race day is near. */
   keepFreeDays: number[];
+  /** Today, when the week is already part-way through: a run still to do goes on this day or later. Left out on a Monday. */
+  firstOpenDay?: number;
 };
 
 /** Everything about the week's runs that is sent to the coach. */
@@ -51,6 +55,10 @@ export type AiRunConstraints = AiRunLimits & {
   liftDays: number[];
   /** The person picked their days or blacked some out, so the lifts must be on exactly `liftDays`. Otherwise only the number of them is fixed. */
   fixedLiftDays: boolean;
+  /** For each of the week's runs, the day it was already done on, or null when it is still to do. */
+  doneDays: (number | null)[];
+  /** Days a hard run was done on this week, whether or not it is one of the week's runs. */
+  hardDoneDays: number[];
 };
 
 const MAX_RUNS = 7;
@@ -68,10 +76,16 @@ const weekday = (d: unknown): number | null => weekdays([d])[0] ?? null;
  * Where this week's runs may go for these answers: the same limits the
  * built-in placing works to. `answers` are the answers the plan is asked for
  * (schedule worked out); `week` is this week's runs from `planRunWeek`.
+ * `done` is what has already happened this week (`weekDone`): a run that is
+ * done is fixed on the day it was done, and the rest go on today or later.
  */
-export function aiRunConstraints(answers: OnboardingAnswers, week: Pick<RunWeek, 'runs' | 'limits'>): AiRunConstraints {
+export function aiRunConstraints(answers: OnboardingAnswers, week: Pick<RunWeek, 'runs' | 'limits'>, done?: WeekDone | null): AiRunConstraints {
   const runner = answers.runner;
+  const first = weekday(done?.earliest) ?? 0;
   return {
+    doneDays: week.runs.map((_, index) => weekday(done?.fixed.find((f) => f.index === index)?.dayOfWeek)),
+    hardDoneDays: weekdays(done?.hardDays),
+    ...(first > 0 ? { firstOpenDay: first } : {}),
     blackoutDays: weekdays(blackoutsOf(answers)),
     longRunDay: weekday(runner?.longRunDay),
     // Race day only counts in the week that has the race.
@@ -88,17 +102,20 @@ export function aiRunConstraints(answers: OnboardingAnswers, week: Pick<RunWeek,
 /**
  * What is sent to the coach about this week's runs, or null when there is
  * nothing it could place. Built field by field, so nothing else from the
- * running profile can ride along.
+ * running profile can ride along. `doneDays` (from `aiRunConstraints`) marks
+ * the runs already done this week with the day they were done on.
  */
-export function aiRunWeek(runs: PlanRun[], limits: AiRunLimits): AiRunWeek | null {
+export function aiRunWeek(runs: PlanRun[], limits: AiRunLimits, doneDays: (number | null)[] = []): AiRunWeek | null {
   if (runs.length < 1 || runs.length > MAX_RUNS) return null;
   const list: AiRun[] = [];
   for (const [index, run] of runs.entries()) {
     const minutes = plannedMinutes(run);
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > MAX_RUN_MINUTES) return null;
     const label = runLabel(run).replace(/[^A-Za-z0-9 ×:,.]/g, ' ').trim().slice(0, MAX_LABEL) || runKindName(run.kind);
-    list.push({ index, kind: run.kind, minutes, label, hard: isHardRun(run.kind) });
+    const doneDay = weekday(doneDays[index]);
+    list.push({ index, kind: run.kind, minutes, label, hard: isHardRun(run.kind), ...(doneDay !== null ? { doneDay } : {}) });
   }
+  const first = weekday(limits.firstOpenDay);
   return {
     runs: list,
     blackoutDays: limits.blackoutDays,
@@ -108,6 +125,7 @@ export function aiRunWeek(runs: PlanRun[], limits: AiRunLimits): AiRunWeek | nul
     prevHardDay: limits.prevHardDay,
     latestLongRunDay: limits.latestLongRunDay,
     keepFreeDays: limits.keepFreeDays,
+    ...(first !== null && first > 0 ? { firstOpenDay: first } : {}),
   };
 }
 
@@ -192,6 +210,10 @@ export type AiPlacementProblem =
   | 'hard_runs_close'
   /** A hard run the day after last week's last hard run. */
   | 'hard_after_last_week'
+  /** A run already done this week is not on the day it was done. (Done twice is `duplicate_run`.) */
+  | 'done_run_moved'
+  /** A run still to do is on a day that has already passed. */
+  | 'past_day'
   | 'no_rest_day'
   /** The lifting days are not the person's schedule: one dropped, added or moved, or a day of other cardio added. */
   | 'strength_days';
@@ -207,6 +229,11 @@ function gap(a: number, b: number): number {
  *
  * `runs` are this week's runs in the order they were sent, so a run index is
  * a place in that list.
+ *
+ * A run already done this week (`doneDays`) must be on the day it was done,
+ * once. The other rules about where a run may go are for runs still to do: a
+ * done run is history, wherever it was run. It still counts as a hard day
+ * for the runs around it.
  */
 export function checkAiRunPlacement(plan: AiRunPlan, runs: Pick<PlanRun, 'kind'>[], constraints: AiRunConstraints): AiPlacementProblem[] {
   const out = new Set<AiPlacementProblem>();
@@ -238,14 +265,24 @@ export function checkAiRunPlacement(plan: AiRunPlan, runs: Pick<PlanRun, 'kind'>
   const at = dayOf as number[];
 
   const blocked = new Set(c.blackoutDays);
+  const doneDays = c.doneDays ?? [];
+  const isDone = (i: number) => doneDays[i] != null;
+  const firstOpen = c.firstOpenDay ?? 0;
   const hard: number[] = [];
+  const doneHard: number[] = [];
   runs.forEach((run, i) => {
     const day = at[i];
+    if (isDone(i)) {
+      if (day !== doneDays[i]) out.add('done_run_moved');
+      if (isHardRun(run.kind)) doneHard.push(day);
+      return;
+    }
     const onRaceDay = run.kind === 'race' && c.raceDay !== null && day === c.raceDay;
     if (run.kind === 'race' && c.raceDay !== null && !onRaceDay) out.add('race_day');
-    // Race day is fixed by the calendar, so a blackout does not move it.
+    // Race day is fixed by the calendar, so a blackout does not move it, and neither does the week being part-way through.
     if (blocked.has(day) && !onRaceDay) out.add('blackout_day');
-    if (c.keepFreeDays.includes(day)) out.add('keep_free_day');
+    if (day < firstOpen && !onRaceDay) out.add('past_day');
+    if (c.keepFreeDays.includes(day) && !onRaceDay) out.add('keep_free_day');
     if (run.kind === 'long' && c.latestLongRunDay !== null && day > c.latestLongRunDay) out.add('long_run_late');
     if (isHardRun(run.kind)) {
       if (hard.some((h) => gap(h, day) < 2)) out.add('hard_runs_close');
@@ -253,12 +290,19 @@ export function checkAiRunPlacement(plan: AiRunPlan, runs: Pick<PlanRun, 'kind'>
       hard.push(day);
     }
   });
+  // A hard run still to do stays 48 hours from every hard run already done this week.
+  const hardDone = [...new Set([...doneHard, ...(c.hardDoneDays ?? [])])];
+  if (hard.some((h) => hardDone.some((d) => d !== h && gap(h, d) < 2))) out.add('hard_runs_close');
 
   // The long run goes on the day the person picked whenever that day is open. A race with no date stands in for it.
   const long = runs.findIndex((r) => r.kind === 'long' || (r.kind === 'race' && c.raceDay === null));
   const pick = c.longRunDay;
   const open =
     pick !== null &&
+    long >= 0 &&
+    !isDone(long) &&
+    pick >= firstOpen &&
+    !runs.some((_, i) => isDone(i) && at[i] === pick) &&
     !blocked.has(pick) &&
     !c.keepFreeDays.includes(pick) &&
     !(c.latestLongRunDay !== null && pick > c.latestLongRunDay) &&
@@ -289,7 +333,17 @@ export type CoachRunnerPlan = {
  * coach's lifts are kept and the built-in rules place the runs: nothing of
  * the coach's placing is kept in part.
  *
- * `asked` is false when the runs were not sent to the coach.
+ * Either way the runs are the only cardio on the plan. Any other cardio the
+ * coach wrote (a finisher on a lifting day, a response from an older server
+ * that knows nothing about the runs) is left off: it would sit outside the
+ * running program's weekly limits.
+ *
+ * When the rules place the runs, the coach's note may describe run days the
+ * plan does not have, so it is rewritten by `ruledRationale`.
+ *
+ * `asked` is false when the runs were not sent to the coach. `sessions` are
+ * the person's logged workouts: runs already done this week stay on the day
+ * they were done, on both paths.
  */
 export function coachRunnerPlan(
   rawPlan: unknown,
@@ -298,26 +352,28 @@ export function coachRunnerPlan(
   today: Date,
   weekStart: string,
   asked = true,
+  sessions: WorkoutSession[] = [],
 ): CoachRunnerPlan | null {
   const runner = answers.runner;
   const read = readAiRunPlan(rawPlan);
   if (!runner || !read) return null;
   const top = (rawPlan ?? {}) as Record<string, unknown>;
 
-  // The coach's week with no runs on it: its lifts, and any other cardio.
+  // The coach's week with no runs and no other cardio on it: its lifts.
   const lifts = {
     ...top,
     weekStart,
-    days: read.days.filter((d) => d.exercises.length > 0 || d.cardio.length > 0).map((d) => ({ ...d.raw, exercises: d.exercises, cardio: d.cardio })),
+    days: read.days.filter((d) => d.exercises.length > 0).map((d) => ({ ...d.raw, exercises: d.exercises, cardio: [] })),
   };
   if (!isValidPlan(lifts)) return null;
 
-  const problems: AiPlacementProblem[] = asked ? checkAiRunPlacement(read, week.runs, aiRunConstraints(answers, week)) : ['missing_run'];
+  const done = weekDone(week.runs, sessions, today);
+  const problems: AiPlacementProblem[] = asked ? checkAiRunPlacement(read, week.runs, aiRunConstraints(answers, week, done)) : ['missing_run'];
   if (!problems.length) {
     const days = read.days
       .filter((d) => d.exercises.length > 0 || d.runIndexes.length > 0)
       .map((d) => {
-        if (!d.runIndexes.length) return { ...d.raw, exercises: d.exercises, cardio: d.cardio };
+        if (!d.runIndexes.length) return { ...d.raw, exercises: d.exercises, cardio: [] };
         // The run is the app's own copy. On a run day it is the only cardio.
         const item = runCardio(week.runs[d.runIndexes[0]], runner.surface);
         if (d.exercises.length) return { ...d.raw, exercises: d.exercises, cardio: [item] };
@@ -328,6 +384,6 @@ export function coachRunnerPlan(
     if (isValidPlan(plan)) return { plan, placedBy: 'coach', problems: [] };
     problems.push('bad_days');
   }
-  const plan = runsReplaceCardio(replaceRuns(applySchedule(lifts, answers), answers, today).plan);
-  return { plan, placedBy: 'rules', problems };
+  const placed = replaceRuns(applySchedule(lifts, answers), answers, today, sessions).plan;
+  return { plan: { ...placed, rationale: ruledRationale(placed) }, placedBy: 'rules', problems };
 }

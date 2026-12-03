@@ -75,7 +75,7 @@ const GOOD: Record<number, unknown[]> = { 1: [mark(0)], 2: [mark(3)], 3: [mark(1
 /** What the rules make of the coach's lifts: the plan every bad placing must come out as. */
 function ruled(raw: unknown, a: OnboardingAnswers = answers): WeeklyPlan {
   const r = raw as ReturnType<typeof coach>;
-  // Cardio that is not one of the week's runs stays, as it did before the coach placed runs.
+  // Cardio that is not one of the week's runs is left off a runner's plan: `replaceRuns` takes it away.
   const other = (list: unknown[]) =>
     (list as Mark[]).filter((c) => c.runIndex == null && !c.run).map(({ runIndex: _mark, extra: _extra, ...c }) => c);
   const lifts = {
@@ -83,7 +83,7 @@ function ruled(raw: unknown, a: OnboardingAnswers = answers): WeeklyPlan {
     weekStart: WEEK,
     days: r.days.map((d) => ({ ...d, cardio: other(d.cardio) })).filter((d) => d.exercises.length > 0 || d.cardio.length > 0),
   } as unknown as WeeklyPlan;
-  return runsReplaceCardio(replaceRuns(applySchedule(lifts, a), a, TODAY).plan);
+  return runsReplaceCardio(replaceRuns(applySchedule(lifts, a), a, TODAY, []).plan);
 }
 
 const build = (raw: unknown, a: OnboardingAnswers = answers, w: Pick<RunWeek, 'runs' | 'limits'> = week) => coachRunnerPlan(raw, a, w, TODAY, WEEK)!;
@@ -214,8 +214,9 @@ describe('a placing from the coach that keeps every rule', () => {
     const res = build(coach([0, 2, 4], { ...GOOD, 0: [walk, made], 2: [walk, mark(3)] }));
     expect(res.placedBy).toBe('coach');
     expect(res.plan.days.find((d) => d.dayOfWeek === 2)!.cardio).toHaveLength(1);
-    // A walk on a lifting day with no run is other cardio, kept as it always was.
-    expect(res.plan.days.find((d) => d.dayOfWeek === 0)!.cardio).toEqual([{ machine: 'treadmill', name: 'Coach walk', minutes: 10, inclinePct: 4, cue: 'Coach cue.' }]);
+    // A walk on a lifting day with no run goes too: on a runner's plan the runs are the only cardio.
+    expect(res.plan.days.find((d) => d.dayOfWeek === 0)!.cardio).toEqual([]);
+    expect(res.plan.days.flatMap((d) => d.cardio ?? []).every((c) => c.run)).toBe(true);
     expect(runsOf(res.plan)).toHaveLength(4);
   });
 
@@ -255,10 +256,11 @@ describe('a placing from the coach that breaks a rule', () => {
     const lifts = (raw as ReturnType<typeof coach>).days.filter((d) => d.exercises.length > 0);
     if (problem !== 'bad_days') expect(res.plan).toEqual(ruled(raw, a));
     expect(res.plan.days.filter((d) => d.exercises.length > 0).map((d) => d.exercises)).toEqual(lifts.map((d) => d.exercises));
-    expect(res.plan.rationale).toBe('Coach rationale.');
+    // The coach's words about the lifts stay, and one sentence written by the rules says where the runs really are.
+    expect(res.plan.rationale).toMatch(/^Coach rationale\. Your runs this week are on [A-Za-z, ]+, placed around your lifting days\.$/);
     expect(res.plan.source).toBe('ai');
     // Every run of the week is still there once, from the app's own copy.
-    expect(runsOf(res.plan).map((r) => JSON.stringify(r)).sort()).toEqual(runsOf(replaceRuns(buildRulePlan(a, TODAY), a, TODAY).plan).map((r) => JSON.stringify(r)).sort());
+    expect(runsOf(res.plan).map((r) => JSON.stringify(r)).sort()).toEqual(runsOf(replaceRuns(buildRulePlan(a, TODAY), a, TODAY, []).plan).map((r) => JSON.stringify(r)).sort());
     expect(JSON.stringify(res.plan)).not.toMatch(/runIndex|Coach run (name|cue)/);
     expect(isValidPlan(res.plan)).toBe(true);
   });
@@ -376,26 +378,26 @@ describe('the line about what the week’s runs gave up', () => {
     const raw = coach([0, 2, 4], { 0: [mark(1)], 1: [mark(0)], 3: [mark(3)], 5: [mark(2)] }, mixed);
     const res = build(raw);
     expect(res.placedBy).toBe('coach');
-    expect(placementNote(replaceRuns(res.plan, answers, TODAY))).toBeNull();
+    expect(placementNote(replaceRuns(res.plan, answers, TODAY, []))).toBeNull();
     expect(planPlacement(res.plan, answers, TODAY)).toMatchObject({ unplaced: [], compromises: ['on_leg_day'] });
-    expect(runWeekNote(res.plan, answers, TODAY)).toMatch(/shares a day with leg work/);
+    expect(runWeekNote(res.plan, answers, TODAY, [])).toMatch(/shares a day with leg work/);
   });
 
   it('does not repeat a compromise of the rules’ placing that the coach’s placing does not have', () => {
     const raw = coach([0, 2, 4], GOOD);
     const res = build(raw);
-    expect(replaceRuns(res.plan, answers, TODAY).compromises).toContain('on_leg_day');
+    expect(replaceRuns(res.plan, answers, TODAY, []).compromises).toContain('on_leg_day');
     expect(planPlacement(res.plan, answers, TODAY).compromises).toEqual(['after_leg_day']);
-    expect(runWeekNote(res.plan, answers, TODAY)).toMatch(/day after a leg day/);
+    expect(runWeekNote(res.plan, answers, TODAY, [])).toMatch(/day after a leg day/);
     // With no leg day next to a hard run there is nothing to say.
     const clear = build(coach([0, 2, 4], { 1: [mark(0)], 3: [mark(1)], 4: [mark(3)], 5: [mark(2)] }, (d) => (d === 4 || d === 2 ? UPPER : LEGS)));
     expect(clear.placedBy).toBe('coach');
-    expect(runWeekNote(clear.plan, answers, TODAY)).toBeNull();
+    expect(runWeekNote(clear.plan, answers, TODAY, [])).toBeNull();
   });
 
   it('is unchanged for a plan the rules placed', () => {
-    const plan = replaceRuns(buildRulePlan(answers, TODAY), answers, TODAY);
-    expect(runWeekNote(plan.plan, answers, TODAY)).toBe(placementNote(plan));
+    const plan = replaceRuns(buildRulePlan(answers, TODAY), answers, TODAY, []);
+    expect(runWeekNote(plan.plan, answers, TODAY, [])).toBe(placementNote(plan));
     expect(planPlacement(plan.plan, answers, TODAY).compromises.sort()).toEqual([...plan.compromises].sort());
   });
 

@@ -157,7 +157,7 @@ describe('S8: the plan in a backup file', () => {
     const starter = buildRulePlan(lifter, NOW);
     const withFinisher = withRuleCardio(buildRulePlan(withSchedule({ ...answers, goals: ['health'] }), NOW), { ...answers, goals: ['health'] });
     const running: OnboardingAnswers = { ...lifter, runner: newRunnerProfile({ goal: '10k', ability: 'run_30min', runsPerWeek: 4, longRunDay: 5, surface: 'outdoor' }, NOW, lifter) };
-    const withRunsOn = replaceRuns(buildRulePlan(running, NOW), running, NOW).plan;
+    const withRunsOn = replaceRuns(buildRulePlan(running, NOW), running, NOW, []).plan;
     const ai: WeeklyPlan = { ...starter, source: 'ai', rationale: 'Three days to start.', days: starter.days.map((d) => ({ ...d, exercises: d.exercises.map((e) => ({ ...e, timed: e.name.includes('Plank') })) })) };
     for (const plan of [starter, withFinisher, withRunsOn, ai]) {
       expect(isValidPlan(plan)).toBe(true);

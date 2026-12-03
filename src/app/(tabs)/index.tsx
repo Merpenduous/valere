@@ -54,9 +54,9 @@ export default function TodayScreen() {
   const pausedDayId = draftDayId(store.userId, store.userId);
   const pausedRunDayId = runDraftDayId(store.userId, store.userId);
   const sessions = data?.sessions ?? [];
-  const runNote = runWeekNote(plan, data?.profile?.answers, now);
+  const runNote = runWeekNote(plan, data?.profile?.answers, now, sessions);
   const card = (day: PlanDay, early?: boolean) => (
-    <DayCard day={day} done={doneDayIds.has(day.id)} parts={dayParts(day, sessions, now)} paused={pausedDayId === day.id} runPaused={pausedRunDayId === day.id} early={early} />
+    <DayCard day={day} done={doneDayIds.has(day.id)} parts={dayParts(day, sessions, now, plan)} paused={pausedDayId === day.id} runPaused={pausedRunDayId === day.id} early={early} />
   );
 
   return (
@@ -124,7 +124,9 @@ function DayCard({ day, done: logged, parts, paused, runPaused, early }: DayCard
   // With a run on the day, the day is done when each part of it is.
   const done = withRun ? parts.run === true && parts.lifts !== false : logged;
   const liftsDone = withRun ? parts.lifts === true : logged;
-  const partDone = !withRun || done ? '' : parts.lifts ? ' · LIFTS DONE' : parts.run ? ' · RUN DONE' : '';
+  // Logged but stopped well short: not done, not missing, and still there to do.
+  const runStarted = withRun && parts.runStatus === 'started';
+  const partDone = !withRun || done ? '' : parts.lifts ? ' · LIFTS DONE' : parts.run ? ' · RUN DONE' : runStarted ? ' · RUN STARTED' : '';
   return (
     <Card highlight={!done}>
       <Text style={[type.label, { color: colors.blue }]}>
@@ -152,10 +154,13 @@ function DayCard({ day, done: logged, parts, paused, runPaused, early }: DayCard
             <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
             <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
             {c.run && c.cue ? <Text style={[type.small, { fontStyle: 'italic' }]}>{c.cue}</Text> : null}
+            {c.run && runStarted ? (
+              <Text style={type.small}>You logged part of this run, and that counts for something. It is still here if you want another go.</Text>
+            ) : null}
             <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
           </View>
           <Text style={[type.small, { fontWeight: '700' }, c.run && parts.run ? { color: colors.green } : null]}>
-            {c.run ? (parts.run ? 'RUN · DONE' : 'RUN') : 'CARDIO'}
+            {c.run ? (parts.run ? 'RUN · DONE' : runStarted ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
           </Text>
         </View>
       ))}
@@ -170,7 +175,7 @@ function DayCard({ day, done: logged, parts, paused, runPaused, early }: DayCard
       ) : null}
       {withRun ? (
         <Button
-          label={runPaused ? 'Resume run' : parts.run ? 'Run it again' : early && !lifts ? 'Run it today' : 'Start run'}
+          label={runPaused ? 'Resume run' : parts.run ? 'Run it again' : runStarted ? 'Have another go' : early && !lifts ? 'Run it today' : 'Start run'}
           icon={<Icon name="play" color={lifts || early ? colors.blue : '#FFFFFF'} size={18} />}
           variant={lifts || early ? 'outline' : 'primary'}
           accessibilityHint={lifts ? 'Do the run on its own. It is also offered after your lifts.' : 'Start the guided run, or log one you already did.'}

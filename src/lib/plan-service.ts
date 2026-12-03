@@ -4,9 +4,9 @@ import { firebase } from './firebase';
 import { cleanPlanCardio } from './cardio';
 import { applySchedule, buildRulePlan, isValidPlan, mondayOf, withRuleCardio, withSchedule } from './plan';
 import { aiRunConstraints, aiRunWeek, type AiRunWeek, answersForCoach, coachRunnerPlan } from './run-ai';
-import { replaceRuns } from './run-plan';
+import { replaceRuns, weekDone } from './run-plan';
 import { planRunWeek } from './run-program';
-import type { OnboardingAnswers, WeeklyPlan } from './types';
+import type { OnboardingAnswers, WeeklyPlan, WorkoutSession } from './types';
 
 type PlanRequest = { answers: Omit<OnboardingAnswers, 'runner'> | OnboardingAnswers; weekStart: string; runWeek?: AiRunWeek };
 
@@ -21,8 +21,12 @@ type PlanRequest = { answers: Omit<OnboardingAnswers, 'runner'> | OnboardingAnsw
  * and where they may go, and chooses their days around the lifts. Its choice
  * is checked here; if it breaks any rule the built-in rules place the runs
  * around the coach's lifts instead. The running profile itself is not sent.
+ *
+ * `sessions` are the person's logged workouts. A run already done this week
+ * stays on the day it was done on every path: the coach is told it is fixed
+ * there, and a placing that moves or repeats it is not used.
  */
-export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean): Promise<WeeklyPlan> {
+export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean, sessions: WorkoutSession[] = []): Promise<WeeklyPlan> {
   // Blacked-out days are resolved here, so both the coach and the rules skip them.
   const answers = withSchedule(picked);
   const today = new Date();
@@ -33,12 +37,17 @@ export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean)
       const call = httpsCallable<PlanRequest, { plan: WeeklyPlan }>(firebase.functions, 'generatePlan', { timeout: 120_000 });
       if (runner) {
         const week = planRunWeek(runner, answers, today);
-        const runWeek = aiRunWeek(week.runs, aiRunConstraints(answers, week));
+        const done = weekDone(week.runs, sessions, today);
+        const limits = aiRunConstraints(answers, week, done);
+        // Two runs done on one day cannot both be shown to the coach as fixed, so the rules place that week.
+        const tellable = done.fixed.length + done.rest.length === week.runs.length;
+        const runWeek = tellable ? aiRunWeek(week.runs, limits, limits.doneDays) : null;
         const { data } = await call({ answers: answersForCoach(answers), weekStart, ...(runWeek ? { runWeek } : {}) });
-        const built = coachRunnerPlan(data?.plan, answers, week, today, weekStart, runWeek !== null);
+        const built = coachRunnerPlan(data?.plan, answers, week, today, weekStart, runWeek !== null, sessions);
         if (built) return built.plan;
       } else {
-        const { data } = await call({ answers, weekStart });
+        // Someone who stopped running still has an empty `runner` on their answers. It is not sent either.
+        const { data } = await call({ answers: answersForCoach(answers), weekStart });
         const raw = data?.plan;
         const plan = {
           ...(raw ?? {}),
@@ -52,6 +61,6 @@ export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean)
       // fall through to rules
     }
   }
-  if (runner) return replaceRuns(buildRulePlan(answers, today), answers, today).plan;
+  if (runner) return replaceRuns(buildRulePlan(answers, today), answers, today, sessions).plan;
   return withRuleCardio(buildRulePlan(answers), answers);
 }

@@ -26,15 +26,23 @@
 //    and the week after the race is short and easy.
 //  - Race day is never one long run far beyond what the plan has built to.
 //    When it would be, it is run/walk and the screen says the plan cannot
-//    safely get the runner ready by then.
+//    safely get the runner ready by then. With no race date there is then no
+//    race day at all: the plan ends with its last long run and says so.
+//  - A half marathon takes longer to build to: about 24 weeks from a
+//    30-minute base, so the long run reaches about 100 minutes.
+//  - The long run only grows when the long run was done. It is never more
+//    than about 10 minutes longer than the longest run of the last 3 weeks.
+//  - In race week nothing is planned the day before or the day after race
+//    day, and the short runs sit at least two days before it.
 //  - Every run starts and ends with a 5 minute walk.
 //  - People under 16 or 55 and up, and people with sore knees, spend two
 //    weeks on each step instead of one. That pace is fixed when the program
 //    starts. Under 16 there are no tempo or interval sessions; at 55 and up,
 //    or with sore knees, tempo only.
-//  - Time off is counted from the last week actually run. Two or three weeks
-//    off: back two weeks, easy running only. Four or more: back to at most
-//    about 60% of that week, on run/walk if need be.
+//  - Time off is counted from the last week actually run, which is written
+//    down when it is finished. Two or three weeks off: back two weeks or
+//    more, to a week no bigger than that one, easy running only. Four or
+//    more: back to at most about 60% of that week, on run/walk if need be.
 import { ageFrom, liftKind } from './coach';
 import { mondayOf } from './plan';
 import type { Effort, Limitation, OnboardingAnswers, PlanRun, RunAbility, RunBlock, RunGoal, RunKind, RunnerProfile, RunStepKind } from './types';
@@ -107,12 +115,39 @@ type GoalSpec = {
   raceMi: number;
   /** A rough guess at race time for a beginner, only so race day has a length in the plan. */
   raceMin: number;
+  /**
+   * Race day is one run without stopping only when it is at most this many
+   * times the longest run the plan has built to.
+   */
+  raceMaxOfLongest: number;
 };
 
 type Quality = { tempoMin: number } | { reps: number; hardMin: number };
 
 const T = (tempoMin: number): Quality => ({ tempoMin });
 const I = (reps: number, hardMin: number): Quality => ({ reps, hardMin });
+
+// PLEASE REVIEW (coach): the half-marathon numbers below are a software
+// default waiting for a coach or the owner to confirm them. A 12-week half
+// from a 30-minute base only reached a 63 minute long run, which is not
+// enough for a race that takes a beginner about 150 minutes. With the same
+// weekly limits (10% a week, 10 minutes on the long run, a lighter week every
+// fourth), these lengths bring the long run to just over 100 minutes in the
+// last building week.
+export const HALF_PLAN = {
+  /** Weeks in the half-marathon plan from a 30-minute base (or after the run/walk weeks), taper included. */
+  weeks: 24,
+  /** Weeks in the half-marathon plan for someone who already runs an hour or more. */
+  weeksStrong: 18,
+  /**
+   * Half-marathon race day is one run without stopping only when it is at
+   * most this many times the longest run built: a long run of about 100
+   * minutes for a race of about 150. The shorter races keep 2.
+   */
+  raceMaxOfLongest: 1.5,
+};
+/** Race day is one run without stopping only when it is at most this many times the longest run the plan has built to. */
+const RACE_MAX_OF_LONGEST = 2;
 
 const GOALS: Record<RaceGoal, GoalSpec> = {
   '5k': {
@@ -126,6 +161,7 @@ const GOALS: Record<RaceGoal, GoalSpec> = {
     quality: [T(10), I(4, 2), T(15), I(5, 2), T(20), I(6, 2), I(4, 3)],
     raceMi: 3.1,
     raceMin: 35,
+    raceMaxOfLongest: RACE_MAX_OF_LONGEST,
   },
   '10k': {
     weeks: 10,
@@ -138,9 +174,11 @@ const GOALS: Record<RaceGoal, GoalSpec> = {
     quality: [T(10), I(4, 2), T(15), I(5, 2), T(20), I(6, 2), I(4, 3), I(5, 3), I(6, 3)],
     raceMi: 6.2,
     raceMin: 70,
+    raceMaxOfLongest: RACE_MAX_OF_LONGEST,
   },
   half: {
-    weeks: 12,
+    // Read from HALF_PLAN when the program is laid out: the length depends on where the runner starts.
+    weeks: HALF_PLAN.weeks,
     taperWeeks: 2,
     taper: [0.75, 0.5],
     longCapMin: 120,
@@ -151,6 +189,7 @@ const GOALS: Record<RaceGoal, GoalSpec> = {
     quality: [T(10), T(15), T(20)],
     raceMi: 13.1,
     raceMin: 150,
+    raceMaxOfLongest: HALF_PLAN.raceMaxOfLongest,
   },
 };
 
@@ -185,13 +224,14 @@ const INTERVALS_BEFORE_TAPER_WEEKS = 2;
 const RECOVERY = 0.6;
 /** After 4 or more weeks off, the first week back has at most this share of the running in the last week run. */
 const RESTART_SHARE = 0.6;
-/**
- * Race day is one run without stopping only when it is at most this many
- * times the longest run the plan has built to. Otherwise it is run/walk, no
- * longer than this many times the longest session so far.
- */
-const RACE_MAX_OF_LONGEST = 2;
+/** A race day that has to be run/walk is no longer than this many times the longest session so far. */
 const RACE_MAX_OF_SESSION = 2;
+/** The first tempo session must appear at least this many weeks before the last building week, or the plan stays easy and long runs only. */
+const FIRST_TEMPO_BEFORE_PEAK_WEEKS = 1;
+/** In race week the short runs sit at least this many days before race day, and nothing is planned the day after it. */
+const RACE_CLEAR_DAYS = 2;
+/** "No race ahead", where the weeks to race day are counted. */
+const NO_RACE = 9999;
 /** Run/walk on race day for someone past the ladder: run this long at most, then walk a minute. */
 const RACE_RUN_CHUNK_MIN = 10;
 /** No profile is ever further into a program than this many weeks (four years). */
@@ -444,6 +484,16 @@ function raceMinutes(goal: RunGoal): number {
   return goal === 'first_5k' ? 40 : GOALS[goal].raceMin;
 }
 
+/** How many times the longest run built race day may be and still be one run without stopping. */
+function raceMaxOfLongest(goal: RunGoal): number {
+  return goal === 'first_5k' ? RACE_MAX_OF_LONGEST : goal === 'half' ? HALF_PLAN.raceMaxOfLongest : GOALS[goal].raceMaxOfLongest;
+}
+
+/** Whether race day is too far beyond what the runner has built to for one run without stopping. */
+function raceTooFar(goal: RunGoal, built: Built): boolean {
+  return raceMinutes(goal) > raceMaxOfLongest(goal) * built.contMin;
+}
+
 /**
  * Race day. One run without stopping when the plan has built far enough for
  * that. Otherwise run/walk at the ratio the runner trains at, and no longer
@@ -453,7 +503,7 @@ function raceMinutes(goal: RunGoal): number {
 function raceRun(goal: RunGoal, built: Built): Draft {
   const minutes = raceMinutes(goal);
   const mi = raceMiles(goal);
-  if (minutes <= built.contMin * RACE_MAX_OF_LONGEST) return draft('race', [one('run', minutes)], mi);
+  if (!raceTooFar(goal, built)) return draft('race', [one('run', minutes)], mi);
   const run = built.walkMin > 0 ? built.runMin : Math.max(1, Math.min(built.contMin, RACE_RUN_CHUNK_MIN));
   const walk = built.walkMin > 0 ? built.walkMin : 1;
   const total = Math.min(minutes, Math.max(run + walk, built.sessionMin * RACE_MAX_OF_SESSION));
@@ -479,6 +529,8 @@ type Program = {
   spec: GoalSpec | null;
   /** The tempo and interval sessions this runner may be given, in order. */
   quality: Quality[];
+  /** Everything about the plan weeks that a level depends on, for remembering levels. */
+  key: string;
 };
 
 type ProgramProfile = Pick<RunnerProfile, 'goal' | 'ability'> & Partial<Pick<RunnerProfile, 'entryRung' | 'slow' | 'quality' | 'startedOn'>>;
@@ -492,13 +544,15 @@ function programOf(profile: ProgramProfile, slow: boolean, mode: RunQuality = 'a
   const from = restarted ? (profile.entryRung as number) + 1 : entryStage(profile.ability);
   const entry = Math.min(rungs, Math.max(1, from)) - 1;
   const ladderWeeks = onLadder ? (rungs - entry) * pace : 0;
-  if (profile.goal === 'first_5k') return { entry, pace, ladderWeeks, buildWeeks: 0, planWeeks: 0, taperWeeks: 0, total: ladderWeeks, spec: null, quality: [] };
+  if (profile.goal === 'first_5k') return { entry, pace, ladderWeeks, buildWeeks: 0, planWeeks: 0, taperWeeks: 0, total: ladderWeeks, spec: null, quality: [], key: 'first_5k' };
   const spec = GOALS[profile.goal];
+  // Someone who already runs an hour starts the half further on, so their plan is shorter.
+  const weeks = profile.goal !== 'half' ? spec.weeks : !onLadder && profile.ability === 'run_60min' ? HALF_PLAN.weeksStrong : HALF_PLAN.weeks;
   // At the slower pace every building week is done twice; the taper is not.
-  const buildWeeks = (spec.weeks - spec.taperWeeks) * pace;
+  const buildWeeks = (weeks - spec.taperWeeks) * pace;
   const planWeeks = buildWeeks + spec.taperWeeks;
   const quality = mode === 'none' ? [] : mode === 'tempo' ? spec.quality.filter(isTempo) : spec.quality;
-  return { entry, pace, ladderWeeks, buildWeeks, planWeeks, taperWeeks: spec.taperWeeks, total: ladderWeeks + planWeeks, spec, quality };
+  return { entry, pace, ladderWeeks, buildWeeks, planWeeks, taperWeeks: spec.taperWeeks, total: ladderWeeks + planWeeks, spec, quality, key: `${profile.goal}|${pace}|${mode}` };
 }
 
 /** The program for a profile, at the pace and with the sessions fixed when it started. */
@@ -509,6 +563,16 @@ function programFor(profile: ProgramProfile, mods: Partial<RunModifiers> | null 
 /** How many weeks the whole program takes for this runner when no race date squeezes it. */
 export function programWeeks(profile: ProgramProfile, mods: Partial<RunModifiers> | null, now: Date): number {
   return programFor(profile, mods, now).total;
+}
+
+/**
+ * The last step of the program for a profile (`last`), and the last step
+ * that builds, before any taper (`lastBuild`). Used to check that a profile
+ * from a backup file is somewhere the program can really be.
+ */
+export function programEnd(profile: ProgramProfile): { last: number; lastBuild: number } {
+  const prog = programFor(profile, null);
+  return { last: Math.max(0, prog.total - 1), lastBuild: Math.max(0, prog.ladderWeeks + prog.buildWeeks - 1) };
 }
 
 /** Minutes of the easy runs and the long run, and how many quality sessions have been introduced. */
@@ -561,6 +625,20 @@ function qualityIntroWeeks(prog: Program, count: number): number[] {
  * after a cutback adds nothing.
  */
 function levelAt(profile: Pick<RunnerProfile, 'ability' | 'runsPerWeek'>, prog: Program, week: number): Level {
+  // The same few levels are asked for again and again while a week is planned, so they are remembered.
+  const strong = prog.ladderWeeks === 0 && profile.ability === 'run_60min';
+  const key = `${prog.key}|${strong}|${profile.runsPerWeek}|${week}`;
+  const known = LEVELS.get(key);
+  if (known) return { ...known };
+  const lv = levelWalk(profile, prog, week);
+  if (LEVELS.size > 20000) LEVELS.clear();
+  LEVELS.set(key, { ...lv });
+  return lv;
+}
+
+const LEVELS = new Map<string, Level>();
+
+function levelWalk(profile: Pick<RunnerProfile, 'ability' | 'runsPerWeek'>, prog: Program, week: number): Level {
   const spec = prog.spec as GoalSpec;
   const runs = profile.runsPerWeek;
   const lv = startLevel(profile, spec, prog.ladderWeeks > 0);
@@ -654,7 +732,7 @@ export type RunPhase = 'run_walk' | 'base' | 'build' | 'peak' | 'taper' | 'maint
 export type PlaceLimits = {
   /** The last weekday (0 = Monday) the long run may go on so it is at least 4 days before race day, or null for any day. */
   latestLong: number | null;
-  /** Days to leave without a run where there is a choice: the day before a race on the first day of next week. */
+  /** Days no run goes on: the day before race day, and in race week every day after it. Race day itself is never one of them. */
   keepFree: number[];
 };
 
@@ -664,6 +742,21 @@ const NO_LIMITS: PlaceLimits = { latestLong: null, keepFree: [] };
 function limitsBefore(raceDow: number): PlaceLimits {
   const latest = raceDow + 7 - LONG_TO_RACE_DAYS;
   return { latestLong: latest >= 6 ? null : latest, keepFree: raceDow === 0 ? [6] : [] };
+}
+
+/** Race week: nothing the day before race day or after it, so the short runs sit at least two days before. */
+function limitsRaceWeek(raceDow: number): PlaceLimits {
+  return { latestLong: null, keepFree: [0, 1, 2, 3, 4, 5, 6].filter((d) => d !== raceDow && d > raceDow - RACE_CLEAR_DAYS) };
+}
+
+/** The week after race day: nothing on Monday when the race was on Sunday. */
+function limitsAfter(raceDow: number): PlaceLimits {
+  return raceDow === 6 ? { latestLong: null, keepFree: [0] } : NO_LIMITS;
+}
+
+/** How many short runs fit in race week at least two days before race day: two at most, none for a race on Monday or Tuesday. */
+function raceWeekShortRuns(raceDow: number): number {
+  return Math.max(0, Math.min(2, raceDow - RACE_CLEAR_DAYS + 1));
 }
 
 export type RunWeek = {
@@ -678,7 +771,7 @@ export type RunWeek = {
   lighter: boolean;
   /** Race day is this week. */
   raceWeek: boolean;
-  /** Weeks until race week (0 = this week), or null when the program is over. */
+  /** Weeks until race week (0 = this week), or null when the program is over or has no race in it. */
   weeksToRace: number | null;
   /**
    * Race day comes before the full program fits. The plan only builds as far
@@ -695,6 +788,14 @@ export type RunWeek = {
    * say so plainly and suggest a later date or a shorter goal.
    */
   raceUnready: boolean;
+  /**
+   * There is no race date and the whole program does not build far enough for
+   * the race distance, so it has no race day in it: it ends with its last
+   * long run. The screen should say so, and how to carry on.
+   */
+  baseOnly: boolean;
+  /** Race day is behind the runner and the plan is building on from where it got to. */
+  buildingOn: boolean;
   /** Extra limits on where this week's runs go. */
   limits: PlaceLimits;
 };
@@ -730,15 +831,38 @@ function builtByRace(profile: Pick<RunnerProfile, 'ability' | 'runsPerWeek'>, pr
 }
 
 /**
+ * With no race date, whether the whole program still ends short of the race
+ * distance by the same rule a race date is held to. Such a program has no
+ * race day in it.
+ */
+function endsWithoutRace(profile: Pick<RunnerProfile, 'goal' | 'ability' | 'runsPerWeek' | 'raceDate'>, prog: Program): boolean {
+  if (!prog.spec || parseDay(profile.raceDate)) return false;
+  return raceTooFar(profile.goal, builtBeforeTaper(profile, prog, prog.ladderWeeks + prog.buildWeeks - 1));
+}
+
+/**
+ * Whether a session first brought in during plan week `intro` may be used in
+ * plan week `planWeek`, `toPeak` weeks before the last building week. Counted
+ * as if the runner moved on once a week from here.
+ */
+function introducedBeforePeak(intro: number | undefined, planWeek: number, toPeak: number, weeks: number): boolean {
+  if (intro === undefined) return false;
+  return toPeak + (planWeek - intro) >= weeks;
+}
+
+/**
  * Hard repeats may be used this week only when they first appeared (or would
  * have, moving on once a week) at least two weeks before the taper starts.
  */
-function intervalsAllowed(prog: Program, planWeek: number, toRace: number): boolean {
+function intervalsAllowed(prog: Program, planWeek: number, toPeak: number): boolean {
   const first = prog.quality.findIndex((q) => !isTempo(q));
   if (first < 0) return true;
-  const intro = qualityIntroWeeks(prog, first + 1)[first];
-  if (intro === undefined) return false;
-  return toRace - prog.taperWeeks + 1 + (planWeek - intro) >= INTERVALS_BEFORE_TAPER_WEEKS;
+  return introducedBeforePeak(qualityIntroWeeks(prog, first + 1)[first], planWeek, toPeak, INTERVALS_BEFORE_TAPER_WEEKS - 1);
+}
+
+/** The first tempo run is never brought in during the last building week: with no earlier room the plan stays easy and long runs only. */
+function firstTempoAllowed(prog: Program, planWeek: number, toPeak: number): boolean {
+  return introducedBeforePeak(qualityIntroWeeks(prog, 1)[0], planWeek, toPeak, FIRST_TEMPO_BEFORE_PEAK_WEEKS);
 }
 
 /**
@@ -753,33 +877,64 @@ function intervalsAllowed(prog: Program, planWeek: number, toRace: number): bool
  */
 export function planRunWeek(profile: RunnerProfile, mods: Partial<RunModifiers> | null, today: Date): RunWeek {
   const prog = programFor(profile, mods);
-  const step = stepOf(profile);
   const monday = mondayOf(today);
   const raceDay = parseDay(profile.raceDate);
   const lighter = profile.lighter === true;
   const noQuality = profile.easyWeek === true;
+  const build = prog.ladderWeeks + prog.buildWeeks;
+  const toRaceDay = raceDay ? weeksBetween(monday, mondayOf(raceDay)) : null;
+  // Race day is behind the runner and the plan had more building in it: it carries on, with no race at the end.
+  const buildingOn = profile.building === true && prog.spec !== null && toRaceDay !== null && toRaceDay < 0 && !isStep(profile.peakStep);
   // With no race date, the program is over once race week (or the last rung) is behind the runner.
   const finished = !raceDay && isStep(profile.peakStep);
-  const toRace = raceDay ? weeksBetween(monday, mondayOf(raceDay)) : finished ? -1 : prog.total - 1 - step;
-  const build = prog.ladderWeeks + prog.buildWeeks;
+  const baseOnly = endsWithoutRace(profile, prog);
+  const noRace = buildingOn || (baseOnly && !finished);
+  // A program with no race in it never goes past its last building week.
+  const step = noRace ? Math.min(stepOf(profile), Math.max(0, build - 1)) : stepOf(profile);
+  const toRace = noRace ? NO_RACE : toRaceDay !== null ? toRaceDay : finished ? -1 : prog.total - 1 - step;
+  /** Weeks from this one to the last building week. */
+  const toPeak = noRace ? build - 1 - step : toRace - prog.taperWeeks;
   const inPlan = prog.spec !== null && step >= prog.ladderWeeks;
   const planWeek = step - prog.ladderWeeks;
 
-  let week = Math.min(step + 1, prog.total);
-  let of = prog.total;
-  if (raceDay) {
+  let of = noRace ? Math.max(1, build) : prog.total;
+  let week = Math.min(step + 1, of);
+  if (raceDay && !buildingOn) {
     of = Math.max(1, weeksBetween(profile.startedOn, mondayOf(raceDay)) + 1);
     week = Math.max(1, Math.min(of, weeksBetween(profile.startedOn, monday) + 1));
   }
-  const stamp = (runs: Draft[]): PlanRun[] => runs.map((r) => ({ ...r, week, of }));
+  // The long run is held near what was really run lately, and an easy run may be held for a week after a change of plan.
+  const longCap = typeof profile.longCapMin === 'number' && profile.longCapMin > 0 ? profile.longCapMin : null;
+  const easyCap = typeof profile.easyCapMin === 'number' && profile.easyCapMin > 0 ? profile.easyCapMin : null;
+  const held = (r: Draft): Draft => {
+    if (r.kind === 'long' && longCap !== null && runningMinutes(r) > longCap) return steady('long', Math.max(MIN_EASY_MIN, longCap));
+    if (r.kind === 'easy' && easyCap !== null && runningMinutes(r) > easyCap) return steady('easy', Math.max(MIN_EASY_MIN, easyCap));
+    return r;
+  };
+  const stamp = (runs: Draft[]): PlanRun[] => runs.map((r) => ({ ...held(r), week, of }));
+  const dated = raceDay !== null && !buildingOn;
   // With a race date the step stops moving once the taper starts, so the weeks still missing are the building steps never reached.
   const tapering = inPlan && toRace >= 0 && toRace < prog.taperWeeks;
-  const weeksShort = raceDay && toRace >= 0 ? Math.max(0, tapering ? build - 1 - step : prog.total - step - (toRace + 1)) : 0;
+  const weeksShort = dated && toRace >= 0 ? Math.max(0, tapering ? build - 1 - step : prog.total - step - (toRace + 1)) : 0;
   // On run/walk in race week, what the runner has built to is last week's rung: or the one before, when a rung was skipped on the way into this week.
   const rungDone = Math.max(0, step - (profile.skippedOn === monday ? 2 : 1));
   const builtNow = !inPlan && toRace === 0 ? builtAt(profile, prog, rungDone) : builtByRace(profile, prog, step, toRace);
-  const raceUnready = raceDay !== null && toRace >= 0 && raceMinutes(profile.goal) > RACE_MAX_OF_LONGEST * builtNow.contMin;
-  const info = { week, of, lighter: false, raceWeek: false, weeksToRace: toRace >= 0 ? toRace : null, tooClose: weeksShort > 0, weeksShort, raceUnready, limits: NO_LIMITS };
+  const raceUnready = dated && toRace >= 0 && raceTooFar(profile.goal, builtNow);
+  const info = {
+    week,
+    of,
+    lighter: false,
+    raceWeek: false,
+    weeksToRace: toRace >= 0 && toRace < NO_RACE ? toRace : null,
+    tooClose: weeksShort > 0,
+    weeksShort,
+    raceUnready,
+    baseOnly,
+    buildingOn,
+    limits: NO_LIMITS,
+  };
+  // Race day as a weekday. With no date the race goes on the long-run day.
+  const raceDow = raceDayOf(profile) ?? weekdayOr(profile.longRunDay, 5);
 
   // The program is over (or race day has passed): keep running at an easy, steady level.
   if (toRace < 0) {
@@ -793,18 +948,17 @@ export function planRunWeek(profile: RunnerProfile, mods: Partial<RunModifiers> 
       const lv = levelAt(profile, prog, at - prog.ladderWeeks);
       runs = recovery ? recoveryRuns(lv, profile.runsPerWeek) : levelRuns(lv, profile.runsPerWeek, CUTBACK, null);
     }
-    return { ...info, runs: stamp(runs), phase: 'maintain', cutback: false };
+    return { ...info, runs: stamp(runs), phase: 'maintain', cutback: false, limits: recovery ? limitsAfter(raceDow) : NO_LIMITS };
   }
 
   const raceWeek = toRace === 0 && (raceDay !== null || prog.spec !== null);
-  // Race day as a weekday. With no date the race goes on the long-run day.
-  const raceDow = raceDayOf(profile) ?? weekdayOr(profile.longRunDay, 5);
-  const limits = toRace === 1 ? limitsBefore(raceDow) : NO_LIMITS;
+  const limits = toRace === 1 ? limitsBefore(raceDow) : raceWeek ? limitsRaceWeek(raceDow) : NO_LIMITS;
+  const shortRuns = raceWeekShortRuns(raceDow);
 
   if (!inPlan) {
-    // Race day came while still on run/walk: two normal sessions and the race, with the walk breaks kept.
+    // Race day came while still on run/walk: the short sessions that fit before it, and the race, with the walk breaks kept.
     const tw = trainingWeek(profile, prog, step, lighter);
-    const runs = raceWeek ? [tw.runs[0], tw.runs[1], raceRun(profile.goal, builtAt(profile, prog, rungDone))] : tw.runs;
+    const runs = raceWeek ? [...tw.runs.slice(0, shortRuns), raceRun(profile.goal, builtAt(profile, prog, rungDone))] : tw.runs;
     return { ...info, runs: stamp(runs), phase: 'run_walk', cutback: false, lighter, raceWeek, limits };
   }
 
@@ -813,27 +967,35 @@ export function planRunWeek(profile: RunnerProfile, mods: Partial<RunModifiers> 
   if (toRace < spec.taperWeeks) {
     // Taper from the level reached in the last building week.
     const into = spec.taperWeeks - 1 - toRace;
-    const lv = levelAt(profile, prog, Math.max(0, raceDay ? planWeek : Math.min(planWeek, prog.buildWeeks - 1)));
+    const taperWeek = Math.max(0, raceDay ? planWeek : Math.min(planWeek, prog.buildWeeks - 1));
+    const lv = levelAt(profile, prog, taperWeek);
     const scale = spec.taper[into];
     if (raceWeek) {
       const easy = Math.max(MIN_EASY_MIN, Math.round(lv.easy * scale));
       const race = raceRun(profile.goal, builtBeforeTaper(profile, prog, raceDay ? step : Math.min(step, build - 1)));
-      return { ...info, runs: stamp([steady('easy', easy), steady('easy', easy), race]), phase: 'taper', cutback: false, raceWeek };
+      const short = Array.from({ length: shortRuns }, () => steady('easy', easy));
+      return { ...info, runs: stamp([...short, race]), phase: 'taper', cutback: false, raceWeek, limits };
     }
-    // A tempo session survives the first taper week only if it is sure to land 5 or more days before the race.
+    // A tempo session survives the first taper week only if it is sure to land 5 or more days before the race,
+    // and only when the runner has already done one: the taper is no place for a first.
     const tempo = prog.quality.find(isTempo) ?? null;
-    const keepQuality = lv.q > 0 && !lighter && !noQuality && raceDow + 1 >= QUALITY_TO_RACE_DAYS;
+    const usedBefore = lv.q >= 2 || (lv.q === 1 && firstTempoAllowed(prog, taperWeek, 0));
+    const keepQuality = usedBefore && !lighter && !noQuality && raceDow + 1 >= QUALITY_TO_RACE_DAYS;
     return { ...info, runs: stamp(levelRuns(lv, profile.runsPerWeek, scale, keepQuality ? tempo : null)), phase: 'taper', cutback: false, limits };
   }
 
   const tw = trainingWeek(profile, prog, step, lighter, noQuality);
   let runs = tw.runs;
   const easy = runningMinutes(runs[0]);
+  const reached = levelAt(profile, prog, planWeek).q;
   // Hard repeats are never brought in for the first time right before the taper: the latest tempo run is used instead.
-  if (runs.some((r) => r.kind === 'intervals') && !intervalsAllowed(prog, planWeek, toRace)) {
-    const q = levelAt(profile, prog, planWeek).q;
-    const tempo = prog.quality.slice(0, Math.max(0, q - 1)).filter(isTempo).pop();
+  if (runs.some((r) => r.kind === 'intervals') && !intervalsAllowed(prog, planWeek, toPeak)) {
+    const tempo = prog.quality.slice(0, Math.max(0, reached - 1)).filter(isTempo).pop();
     runs = runs.map((r) => (r.kind === 'intervals' ? (tempo ? qualityRun(tempo, easy) : steady('easy', runningMinutes(r))) : r));
+  }
+  // Nor is the very first tempo run brought in during the last building week.
+  if (reached === 1 && !firstTempoAllowed(prog, planWeek, toPeak)) {
+    runs = runs.map((r) => (isQualityRun(r.kind) ? steady('easy', runningMinutes(r)) : r));
   }
   // The week before race week, when the taper is only race week itself.
   if (toRace === 1) {
@@ -847,7 +1009,7 @@ export function planRunWeek(profile: RunnerProfile, mods: Partial<RunModifiers> 
       runs = runs.map((r) => (r.kind === 'long' ? steady('long', Math.min(runningMinutes(r), tapered)) : r));
     }
   }
-  const phase: RunPhase = toRace === spec.taperWeeks ? 'peak' : tw.phase;
+  const phase: RunPhase = toPeak === 0 ? 'peak' : tw.phase;
   return { ...info, runs: stamp(runs), phase, cutback: tw.cutback, lighter, limits };
 }
 
@@ -892,6 +1054,10 @@ export type LastWeekRuns = {
   weeksSinceLastRun: number;
   /** Weeks in a row, ending with last week, where every run was done and felt easy. */
   easyWeeks?: number;
+  /** The plan had a long run last week and it was not done. */
+  longRunMissed?: boolean;
+  /** The most minutes of running in one run over the last three weeks, or null when there was none. */
+  longestRecentMin?: number | null;
 };
 
 /** What `advanceRunner` decided, for the screen to explain. */
@@ -901,8 +1067,10 @@ const count = (v: unknown): number | null => (typeof v === 'number' && Number.is
 
 /**
  * Which move last week calls for.
- *  - Most runs done (one missed is fine) and at most one felt hard: move on.
- *    Missed runs are never made up or stacked.
+ *  - Most runs done (one missed is fine, unless it was the long run) and at
+ *    most one felt hard: move on. Missed runs are never made up or stacked.
+ *  - The long run not done: repeat the week, so the long run never grows
+ *    past one that was skipped.
  *  - Fewer than half done, or a week with no runs: repeat the week.
  *  - 2 or 3 weeks off: go back two weeks. 4 or more: start again from about half.
  *  - Two runs felt hard, or the long run did: repeat about 10% lighter with no quality session.
@@ -921,6 +1089,7 @@ export function advanceKind(last: LastWeekRuns): Exclude<RunAdvance, 'none'> {
   const efforts = Array.isArray(last.efforts) ? last.efforts : [];
   if (efforts.filter((e) => e === 'hard').length >= 2 || last.longRunHard) return 'repeat_lighter';
   if (completed < planned - 1 && completed / planned < 0.8) return 'repeat';
+  if (last.longRunMissed === true) return 'repeat';
   const allEasy = completed >= planned && efforts.length >= completed && efforts.every((e) => e === 'easy');
   return allEasy && (count(last.easyWeeks) ?? 0) >= 2 ? 'skip_stage' : 'advance';
 }
@@ -928,23 +1097,85 @@ export function advanceKind(last: LastWeekRuns): Exclude<RunAdvance, 'none'> {
 /** Time away: 0 for under two weeks, 1 for two or three, 2 for four or more. */
 const offTier = (weeks: number) => (weeks >= 4 ? 2 : weeks >= 2 ? 1 : 0);
 
+/** Running minutes in a week's runs, race day left out: race day has its own rule. */
+export function trainingMinutes(runs: Pick<PlanRun, 'kind' | 'blocks'>[]): number {
+  return weekRunningMinutes(runs.filter((r) => r.kind !== 'race'));
+}
+
+/** The longest long run in a week's runs, in running minutes. 0 when there is none. */
+export function longMinutes(runs: Pick<PlanRun, 'kind' | 'blocks'>[]): number {
+  return Math.max(0, ...runs.filter((r) => r.kind === 'long').map(runningMinutes));
+}
+
 /**
- * Where to start again after 4 or more weeks off: the latest earlier week
- * with at most about 60% of the running in the last week run. When even the
- * first week of the program is more than that, the runner goes onto the
- * run/walk ladder at the highest rung that is not.
+ * The latest step at or before `from` whose week, as it would really be
+ * planned for `now`, has no more running than `maxMinutes` and (when given)
+ * no longer a long run than `maxLong`. Null when no step is that small.
  */
-function restartFrom(profile: Pick<RunnerProfile, 'ability' | 'runsPerWeek'>, prog: Program, from: number, lastMinutes: number): { step: number; entryRung?: number } {
-  const minutes = (s: number) => weekRunningMinutes(trainingWeek(profile, prog, s, false, true).runs);
-  const target = lastMinutes * RESTART_SHARE;
-  for (let s = from - 1; s >= 0; s--) if (minutes(s) <= target) return { step: s };
+function stepWithin(
+  at: (step: number) => RunnerProfile,
+  mods: Partial<RunModifiers> | null,
+  now: Date,
+  from: number,
+  maxMinutes: number,
+  maxLong: number | null,
+): number | null {
+  for (let s = Math.min(MAX_RUN_STEP, Math.floor(from)); s >= 0; s--) {
+    const runs = planRunWeek(at(s), mods, now).runs;
+    if (trainingMinutes(runs) <= maxMinutes && (maxLong === null || longMinutes(runs) <= maxLong)) return s;
+  }
+  return null;
+}
+
+/**
+ * The highest run/walk rung with no more running in its week than `target`
+ * minutes, for a runner sent back onto the ladder after a long break. Null
+ * when the program has no rung below where it starts.
+ */
+function rungWithin(prog: Program, target: number): number | null {
   const top = prog.ladderWeeks > 0 ? prog.entry - 1 : RUN_WALK_STAGES.length - 1;
   for (let r = top; r >= 0; r--) {
     const rung = RUN_WALK_STAGES[r];
-    if (LADDER_RUNS * rung.reps * rung.runMin <= target) return { step: 0, entryRung: r };
+    if (LADDER_RUNS * rung.reps * rung.runMin <= target) return r;
   }
   // Nothing is small enough: the very first rung is the floor.
-  return top >= 0 ? { step: 0, entryRung: 0 } : { step: 0 };
+  return top >= 0 ? 0 : null;
+}
+
+/**
+ * The profile with this week held so it has no more running than
+ * `maxMinutes`, and (when given) no longer a long run than `maxLong`. The
+ * long run is held first and the easy runs are trimmed to fit. With no long
+ * run to go by, every run is held to an equal share. The holds are for this
+ * week only: they are dropped when the program next moves on. Run/walk
+ * sessions are not trimmed; an earlier rung is the way down there.
+ */
+function heldWithin(profile: RunnerProfile, mods: Partial<RunModifiers> | null, now: Date, maxMinutes: number, maxLong: number | null): RunnerProfile {
+  const runs = planRunWeek(profile, mods, now).runs.filter((r) => r.kind !== 'race');
+  if (!runs.length || runs.some((r) => r.kind === 'run_walk')) return profile;
+  const out: RunnerProfile = { ...profile };
+  const cap = (was: number | undefined, to: number) => Math.max(MIN_EASY_MIN, Math.min(was ?? to, to));
+  let long = longMinutes(runs);
+  if (maxLong !== null && long > maxLong) {
+    out.longCapMin = cap(out.longCapMin, maxLong);
+    long = out.longCapMin;
+  }
+  if (trainingMinutes(runs) - longMinutes(runs) + long <= maxMinutes) return out;
+  const rest = runs.filter((r) => r.kind !== 'long').length;
+  if (maxLong === null) {
+    const share = Math.floor(maxMinutes / runs.length);
+    if (long > share) out.longCapMin = cap(out.longCapMin, share);
+    out.easyCapMin = cap(undefined, share);
+  } else if (rest > 0) {
+    out.easyCapMin = cap(undefined, Math.floor((maxMinutes - long) / rest));
+  }
+  return out;
+}
+
+/** A day in the week after the one starting on `monday`. */
+function weekAfter(monday: string): Date | null {
+  const d = parseDay(monday);
+  return d ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7, 12) : null;
 }
 
 /**
@@ -955,22 +1186,43 @@ function restartFrom(profile: Pick<RunnerProfile, 'ability' | 'runsPerWeek'>, pr
  * profile the first time through (from `mods`, as of the week the program
  * started) and read from there ever after.
  *
- *  - Time off is worked out from the last week actually run, so opening the
- *    app once after N idle weeks gives the same week as opening it every
- *    week. Two or three weeks off: back two weeks, and the first week back
- *    has no tempo or interval run. Four or more: back to at most about 60% of
- *    the last week run, on the run/walk ladder if need be.
+ *  - The last week actually run is written down as it is left behind (`ran`:
+ *    its step, and the running and long-run minutes the plan had for it).
+ *    Time off is always worked out from that record, so opening the app once
+ *    after N idle weeks gives the same week as opening it every week.
+ *    Two or three weeks off: back two weeks or more, to a week no bigger
+ *    than the last one run (held to it for that week where no earlier week
+ *    is that small), with no tempo or interval run. Four or more:
+ *    back to at most about 60% of the last week run, on the run/walk ladder
+ *    if need be.
+ *  - The long run is never more than about 10 minutes longer than the
+ *    longest run of the last three weeks (`longCapMin`).
  *  - A lighter week is followed by the same week in full before moving on.
  *  - A rung is skipped only at the normal pace, and only after two all-easy
  *    weeks that both came after the last skip.
  *  - With a race date the step stops moving once the taper starts.
- *  - Race week is always left behind, however it went. After it the runner
- *    stays at an easy, steady level no higher than the plan reached (someone
- *    still on run/walk finishes the ladder and stays there).
+ *  - Race week is always left behind, however it went. The week after it is
+ *    short and easy. When the program had finished building, running then
+ *    stays at an easy, steady level. When race day came before it had (a
+ *    short build, or still on run/walk), the plan carries on building from
+ *    the step the runner reached, a week at a time, to the end of its
+ *    building weeks, with no second race.
+ *  - A program with no race date that would end short of the race distance
+ *    has no race week: it ends with its last building week.
  */
 export function advanceRunner(profile: RunnerProfile, last: LastWeekRuns, now: Date, mods: Partial<RunModifiers> | null = null): RunnerProfile {
   const stepWeek = mondayOf(now);
   if (profile.stepWeek >= stepWeek) return profile;
+  const idle = Math.max(0, Math.floor(count(last.weeksSinceLastRun) ?? 0));
+  const ranLast = (count(last.completed) ?? 0) > 0;
+  const next = weekAfter(profile.stepWeek);
+  if (idle >= 1 && ranLast && next && mondayOf(next) < stepWeek) {
+    // The app was not opened in the first week off. Move on from the last week run exactly as if it had been, then count the time off.
+    const first = advanceRunner(profile, { ...last, weeksSinceLastRun: 0 }, next, mods);
+    const idleWeek: LastWeekRuns = { planned: last.planned, completed: 0, efforts: [], longRunHard: false, weeksSinceLastRun: idle, easyWeeks: 0, longestRecentMin: last.longestRecentMin };
+    return advanceRunner(first, idleWeek, now, mods);
+  }
+
   const slow = slowOf(profile, mods);
   const quality = qualityOf(profile, mods);
   const prog = programOf(profile, slow, quality);
@@ -978,16 +1230,46 @@ export function advanceRunner(profile: RunnerProfile, last: LastWeekRuns, now: D
   const step = stepOf(profile);
   const build = prog.ladderWeeks + prog.buildWeeks;
   const raceDay = parseDay(profile.raceDate);
+  // Race day is behind the runner and the plan is building on, with no race ahead.
+  const building = profile.building === true && spec !== null && raceDay !== null && mondayOf(raceDay) < stepWeek && !isStep(profile.peakStep);
+  const baseOnly = endsWithoutRace(profile, prog);
 
   // Everything that lasts is kept. What holds for one week only is set again below where it applies.
   // Where an earlier program ended is only kept while the runner is still past the end of it.
-  const { lighter: _lighter, easyWeek: _easyWeek, afterRace: _afterRace, off: _off, peakStep: _peakStep, ...kept } = profile;
-  const base: RunnerProfile = { ...kept, slow, quality, stepWeek };
+  const {
+    lighter: _lighter,
+    easyWeek: _easyWeek,
+    afterRace: _afterRace,
+    off: _off,
+    peakStep: _peakStep,
+    longCapMin: _longCapMin,
+    easyCapMin: _easyCapMin,
+    building: _building,
+    ...kept
+  } = profile;
+  const base: RunnerProfile = { ...kept, slow, quality, stepWeek, ...(building ? { building: true } : {}) };
+  // The long run stays within about 10 minutes of the longest run really done lately.
+  const recent = count(last.longestRecentMin);
+  if (recent !== null) base.longCapMin = Math.max(MIN_EASY_MIN, Math.round(recent) + MAX_LONG_RISE_MIN);
+  // The week just left was run: write down what it was, so time off is always measured from it.
+  const ranAt = parseDay(profile.stepWeek);
+  if (ranLast && ranAt) {
+    const runs = planRunWeek(profile, mods, ranAt).runs;
+    base.ran = {
+      week: profile.stepWeek,
+      step: isStep(profile.peakStep) ? Math.min(step, profile.peakStep) : step,
+      minutes: weekRunningMinutes(runs),
+      long: longMinutes(runs),
+    };
+  }
   const to = (s: number, extra: Partial<RunnerProfile> = {}): RunnerProfile => ({ ...base, step: Math.min(MAX_RUN_STEP, Math.max(0, s)), ...extra });
 
+  const dated = raceDay !== null && !building;
   const finished = !raceDay && isStep(profile.peakStep);
-  const toRaceOld = raceDay ? weeksBetween(profile.stepWeek, mondayOf(raceDay)) : finished ? -1 : prog.total - 1 - step;
-  const toRaceNew = raceDay ? weeksBetween(stepWeek, mondayOf(raceDay)) : null;
+  const toRaceOld = dated ? weeksBetween(profile.stepWeek, mondayOf(raceDay)) : finished ? -1 : building || baseOnly ? NO_RACE : prog.total - 1 - step;
+  const toRaceNew = dated ? weeksBetween(stepWeek, mondayOf(raceDay)) : null;
+  /** The last step of a program that is not following a race date. */
+  const lastStep = building || baseOnly ? build - 1 : prog.total - 1;
 
   // Is the new week after the program: race day behind the runner, or the program done?
   let cur = step;
@@ -1008,38 +1290,59 @@ export function advanceRunner(profile: RunnerProfile, last: LastWeekRuns, now: D
   }
   const lasting: Partial<RunnerProfile> = maintain && peak !== null ? { peakStep: peak } : {};
 
-  const idle = Math.max(0, Math.floor(count(last.weeksSinceLastRun) ?? 0));
   if (idle >= 1) {
     const was = profile.off;
     const seen = was && isStep(was.weeks) ? was.weeks : 0;
-    const from = was && seen > 0 && isStep(was.from) ? Math.min(MAX_RUN_STEP, was.from) : cur;
-    // The running in the last week that was run: what the plan had for it, race day included.
-    const ran = parseDay(profile.stepWeek);
-    const minutes =
-      was && seen > 0 && isStep(was.minutes)
+    const ran = base.ran;
+    // A profile from before the last week run was written down falls back on what it kept about the break.
+    const from = ran ? Math.min(MAX_RUN_STEP, ran.step) : was && seen > 0 && isStep(was.from) ? Math.min(MAX_RUN_STEP, was.from) : cur;
+    const minutes = ran
+      ? ran.minutes
+      : was && seen > 0 && isStep(was.minutes)
         ? was.minutes
-        : ran
-          ? weekRunningMinutes(planRunWeek(profile, mods, ran).runs)
+        : ranAt
+          ? weekRunningMinutes(planRunWeek(profile, mods, ranAt).runs)
           : weekRunningMinutes(trainingWeek(profile, prog, from, false, true).runs);
     const off = { from, weeks: idle, minutes };
-    if (offTier(idle) <= offTier(seen)) return to(cur, { ...lasting, ...(profile.easyWeek ? { easyWeek: true } : {}), off });
-    if (offTier(idle) === 1) return to(from - 2, { ...lasting, easyWeek: true, off });
-    const again = restartFrom(profile, prog, from, minutes);
-    if (again.entryRung === undefined) return to(again.step, { ...lasting, easyWeek: true, off });
+    // (Two or three weeks off is worked out afresh each week from the same record, so it comes out the same however often the app is opened.)
+    if (offTier(idle) <= offTier(seen) && offTier(idle) !== 1) {
+      // Nothing new to allow for: the week that was not run is still the week to run.
+      return to(cur, { ...lasting, ...(profile.lighter ? { lighter: true } : {}), ...(profile.easyWeek ? { easyWeek: true } : {}), off });
+    }
+    const back = (s: number, extra: Partial<RunnerProfile> = {}) => to(s, { ...lasting, easyWeek: true, off, ...extra });
+    if (offTier(idle) === 1) {
+      // Back two weeks, and further if that week would be bigger than the last one run (a cutback week, or the week before a race).
+      const maxLong = ran && ran.long > 0 ? ran.long : null;
+      // On run/walk an earlier rung is easier whatever its minutes add up to (two runs of 15 are easier than one of 20), so it is simply two weeks back.
+      if (!spec || from - 2 < prog.ladderWeeks) return back(Math.max(0, from - 2));
+      const fits = stepWithin(back, mods, now, Math.max(0, from - 2), minutes, maxLong);
+      // No step is that small when the last week run was itself a short one (the week after a race, a lighter first week):
+      // then it is two weeks back, with this week's runs held to what that last week had.
+      return fits === null ? heldWithin(back(Math.max(0, from - 2)), mods, now, minutes, maxLong) : back(fits);
+    }
+    const target = minutes * RESTART_SHARE;
+    const fits = stepWithin(back, mods, now, from - 1, target, null);
+    if (fits !== null) return back(fits);
+    const rung = rungWithin(prog, target);
+    if (rung === null) return back(0);
     // Back on the ladder: the program is laid out afresh from that rung.
-    const laid = programOf({ ...profile, entryRung: again.entryRung }, slow, quality);
+    const laid = programOf({ ...profile, entryRung: rung }, slow, quality);
     // After the program, the way back up ends where the runner was, counted in the new layout.
     const reached = peak ?? 0;
     const top = maintain ? { peakStep: reached >= prog.ladderWeeks && spec ? laid.ladderWeeks + (reached - prog.ladderWeeks) : laid.ladderWeeks - 1 } : {};
-    return to(0, { ...top, entryRung: again.entryRung, easyWeek: true, off });
+    return to(0, { ...top, entryRung: rung, easyWeek: true, off });
   }
 
   const kind = advanceKind(last);
   const moveOn = kind === 'advance' || kind === 'skip_stage';
 
   if (maintain) {
+    // Race day came before the plan had finished building. After the short, easy week, it builds on from where the runner got to.
+    if (spec && raceDay && toRaceNew !== null && toRaceNew <= -2 && cur < build - 1) return to(cur, { building: true, easyWeek: true });
     // Easy and steady. After time off the level climbs back a week at a time, never past where the plan got to.
-    return to(moveOn ? Math.min(cur + 1, peak as number) : cur, { ...lasting, ...(afterRace ? { afterRace: true } : {}) });
+    // Race week on run/walk may have had no session of its rung at all (a race early in the week), so it never moves the runner up one.
+    const fromRaceWeek = dated && toRaceOld === 0 && cur < prog.ladderWeeks;
+    return to(moveOn && !fromRaceWeek ? Math.min(cur + 1, peak as number) : cur, { ...lasting, ...(afterRace ? { afterRace: true } : {}) });
   }
   if (kind === 'repeat_lighter') return to(step, { lighter: true });
   if (!moveOn) return to(step, profile.easyWeek ? { easyWeek: true } : {});
@@ -1054,8 +1357,11 @@ export function advanceRunner(profile: RunnerProfile, last: LastWeekRuns, now: D
     // Only when there is a rung to land on after the one skipped.
     if (fresh >= 2 && step + 2 <= prog.ladderWeeks - 1) return to(step + 2, { skippedOn: stepWeek });
   }
-  // The last week of a program with no race in it (the run/walk ladder): the program is done.
-  if (!raceDay && step + 1 > prog.total - 1) return to(build - 1, { peakStep: Math.max(0, build - 1) });
+  // The last week of a program with no race in it (the run/walk ladder, or a plan that ends without a race day): the program is done.
+  if (!dated && step + 1 > lastStep) {
+    const { building: _done, ...rest } = base;
+    return { ...rest, step: Math.max(0, build - 1), peakStep: Math.max(0, build - 1) };
+  }
   return to(step + 1);
 }
 
@@ -1085,12 +1391,14 @@ export type PlacementCompromise =
   /** No day is left without a run or a lift. */
   | 'no_rest_day';
 
+// Hard runs on back-to-back days cost more than everything else a week can
+// give up put together, so the long run moves off its day (and the screen
+// says so) before two hard runs ever sit side by side.
 const COST = {
+  hard_runs_close: 1000,
   late_long_run: 150,
-  hard_runs_close: 100,
   long_run_day: 80,
   no_rest_day: 60,
-  keep_free: 40,
   after_leg_day: 30,
   on_leg_day: 20,
 };
@@ -1132,11 +1440,23 @@ export type PlaceOptions = Partial<PlaceLimits> & {
   runDays?: number[];
   /** The weekday of last week's last hard run, so a hard run is not put the day after it. */
   prevHardDay?: number | null;
+  /**
+   * Runs of this week that are already done, each on the day it was done.
+   * They stay exactly there: nothing else goes on their day, and a hard one
+   * keeps other hard runs 48 hours away.
+   */
+  done?: PlacedRun[];
+  /** Other days this week a hard run was done on, to be kept clear of in the same way. */
+  hardDays?: number[];
+  /** The first day (0 = Monday) a run may still go on: today, when the week is placed part-way through. Race day is the one exception. */
+  earliest?: number | null;
 };
 
 /**
  * Put each run on a day of the week (0 = Monday ... 6 = Sunday). One run a
- * day, never on a blacked-out day. Every way of laying the week out is scored
+ * day, never on a blacked-out day, never on a day in `keepFree`, and never on
+ * a day before `earliest`. Runs already done (`done`) stay on their day and
+ * are returned with the rest. Every way of laying out what is left is scored
  * and the best one wins, so the result is always the least bad week:
  *  - hard runs (long, tempo, intervals, race) at least 48 hours apart, and
  *    not the day after last week's last hard run (`prevHardDay`);
@@ -1151,7 +1471,10 @@ export type PlaceOptions = Partial<PlaceLimits> & {
  * rather than accepted: a tempo or interval run that could only sit next to
  * another hard run becomes an easy run of the same length, and a long run
  * with no day far enough from race day becomes a short easy run. A run with
- * no open day left is returned in `unplaced`.
+ * no open day left is returned in `unplaced`. So is a run that, with the week
+ * already part-way through (`earliest` after Monday), would only fit by
+ * making three run days in a row or taking the week's last day off: missed
+ * runs are never stacked up at the end of the week.
  */
 export function placeRuns(
   strengthDays: StrengthDay[],
@@ -1167,18 +1490,27 @@ export function placeRuns(
   const prevHard = validDays([opts.prevHardDay])[0] ?? null;
   const latestLong = validDays([opts.latestLong])[0] ?? null;
   const keepFree = new Set(validDays(opts.keepFree));
+  const earliest = validDays([opts.earliest])[0] ?? 0;
+  // Runs already done keep their day. One a day, and a race still to come keeps race day.
+  const toRace = runs.some((r) => r.kind === 'race') ? raceDay : null;
+  const fixed: PlacedRun[] = [];
+  for (const f of opts.done ?? []) {
+    if (validDays([f.dayOfWeek]).length && f.dayOfWeek !== toRace && !fixed.some((x) => x.dayOfWeek === f.dayOfWeek)) fixed.push(f);
+  }
+  const taken = new Set(fixed.map((f) => f.dayOfWeek));
+  const doneHard = [...new Set([...fixed.filter((f) => isHardRun(f.run.kind)).map((f) => f.dayOfWeek), ...validDays(opts.hardDays)])];
   // The day the runner picked, and whether the long run can go there this week.
   const wanted = validDays([longRunDay])[0] ?? null;
   const tooLate = wanted !== null && latestLong !== null && wanted > latestLong;
-  const longDay = wanted !== null && !blocked.has(wanted) && !tooLate ? wanted : null;
+  const longDay = wanted !== null && !blocked.has(wanted) && !keepFree.has(wanted) && !taken.has(wanted) && wanted >= earliest && !tooLate ? wanted : null;
   const liked = validDays(opts.runDays);
-  // Race day is fixed by the calendar, so a blackout does not move it.
-  const open = [0, 1, 2, 3, 4, 5, 6].filter((d) => !blocked.has(d) || d === raceDay);
+  // Race day is fixed by the calendar, so nothing moves it: not a blackout, and not the week being part-way through.
+  const open = [0, 1, 2, 3, 4, 5, 6].filter((d) => d === toRace || (!blocked.has(d) && !keepFree.has(d) && !taken.has(d) && d >= earliest));
 
   // With more runs than open days, the least important runs are handed back.
   const order = runs.map((run, i) => ({ run, i })).sort((a, b) => keepOrder(a.run.kind) - keepOrder(b.run.kind) || a.i - b.i);
   const kept = order.slice(0, open.length).sort((a, b) => a.i - b.i);
-  const unplaced = order.slice(open.length).sort((a, b) => a.i - b.i).map((x) => x.run);
+  let unplaced = order.slice(open.length).sort((a, b) => a.i - b.i).map((x) => x.run);
   let list = kept.map((x) => x.run);
 
   const standsForLong = (run: PlanRun) => run.kind === 'long' || (run.kind === 'race' && raceDay === null);
@@ -1189,12 +1521,19 @@ export function placeRuns(
     const hard = days.filter((_, i) => isHardRun(of[i].kind));
     for (let i = 0; i < hard.length; i++) {
       for (let j = i + 1; j < hard.length; j++) if (gap(hard[i], hard[j]) < 2) n++;
+      for (let k = 0; k < doneHard.length; k++) if (doneHard[k] !== hard[i] && gap(hard[i], doneHard[k]) < 2) n++;
       if (prevHard !== null && hard[i] + 7 - prevHard < 2) n++;
     }
     return n;
   };
   const lateLong = (days: number[], of: PlanRun[]): boolean => latestLong !== null && of.some((r, i) => r.kind === 'long' && days[i] > latestLong);
-  const noRest = (days: number[]): boolean => [0, 1, 2, 3, 4, 5, 6].every((d) => strength.has(d) || days.includes(d));
+  const noRest = (days: number[]): boolean => [0, 1, 2, 3, 4, 5, 6].every((d) => strength.has(d) || taken.has(d) || days.includes(d));
+  /** Runs on three days in a row, done ones included. */
+  const threeInRow = (days: number[]): boolean => [0, 1, 2, 3, 4].some((d) => [d, d + 1, d + 2].every((x) => taken.has(x) || days.includes(x)));
+  // Part-way through the week the runs still to do are never squeezed into the days that are left:
+  // not onto three days running, and not onto the week's last day off. What does not fit is left off.
+  const partWay = earliest > 0;
+  const squeezed = (days: number[]): boolean => partWay && ((noRest(days) && !noRest([])) || (threeInRow(days) && !threeInRow([])));
 
   const broken = (days: number[], of: PlanRun[]): PlacementCompromise[] => {
     const out = new Set<PlacementCompromise>();
@@ -1227,8 +1566,8 @@ export function placeRuns(
         else if (run.kind === 'long' && latestLong !== null) s += Math.max(0, latestLong - d) * 4;
         else if (d < 5) s += 5;
       }
-      if (keepFree.has(d)) s += COST.keep_free;
       if (liked.length && !liked.includes(d)) s += 8;
+      for (let k = 0; k < fixed.length; k++) if (gap(d, fixed[k].dayOfWeek) < 2) s += 3;
       // Light preferences: spread the runs out and keep them in the order given.
       for (let j = i + 1; j < days.length; j++) {
         if (gap(d, days[j]) < 2) s += 3;
@@ -1236,6 +1575,7 @@ export function placeRuns(
       }
     });
     if (noRest(days)) s += COST.no_rest_day;
+    if (partWay && threeInRow(days)) s += COST.no_rest_day;
     return s;
   };
 
@@ -1265,8 +1605,19 @@ export function placeRuns(
   };
 
   let found = solve(list);
+  while (found && squeezed(found)) {
+    // The least important run that is not the race goes first: an easy run, then the tempo or interval run, then the long run.
+    let drop = -1;
+    list.forEach((r, i) => {
+      if (r.kind !== 'race' && (drop < 0 || keepOrder(r.kind) >= keepOrder(list[drop].kind))) drop = i;
+    });
+    if (drop < 0) break;
+    unplaced = [...unplaced, list[drop]];
+    list = list.filter((_, i) => i !== drop);
+    found = solve(list);
+  }
   // Only possible when two races claim the same day; hand everything back rather than guess.
-  if (!found) return { placed: [], unplaced: [...runs], compromises: [] };
+  if (!found) return { placed: [...fixed].sort((a, b) => a.dayOfWeek - b.dayOfWeek), unplaced: [...runs], compromises: [] };
   const changed: PlacementCompromise[] = [];
 
   // No open day is far enough from race day for the long run: a short easy run instead.
@@ -1291,7 +1642,7 @@ export function placeRuns(
   }
 
   const days = found;
-  const placed = list.map((run, i) => ({ run, dayOfWeek: days[i] })).sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+  const placed = [...fixed, ...list.map((run, i) => ({ run, dayOfWeek: days[i] }))].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
   return { placed, unplaced, compromises: [...broken(days, list), ...changed] };
 }
 

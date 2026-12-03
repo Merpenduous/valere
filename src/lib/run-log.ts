@@ -71,6 +71,40 @@ export function paceLabel(secPerMile: number): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')} min/mi`;
 }
 
+// ---------- When a run was ----------
+
+/** A run typed in afterwards can be dated back this many days, today included. */
+export const RUN_WHEN_DAYS = 7;
+const DAY_NAMES_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+export type RunWhen = {
+  /** Days before today: 0 is today, 1 yesterday. */
+  daysAgo: number;
+  /** "Today", "Yesterday", "Mon 2". */
+  label: string;
+};
+
+/** The days a run typed in by hand can be logged for: today and the six days before it, never a day still to come. */
+export function runWhenChoices(now: Date): RunWhen[] {
+  const out: RunWhen[] = [];
+  for (let daysAgo = 0; daysAgo < RUN_WHEN_DAYS; daysAgo++) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysAgo);
+    out.push({ daysAgo, label: daysAgo === 0 ? 'Today' : daysAgo === 1 ? 'Yesterday' : `${DAY_NAMES_SHORT[d.getDay()]} ${d.getDate()}` });
+  }
+  return out;
+}
+
+/**
+ * When a run typed in by hand started, for the day picked. Today is left to
+ * `saveRun` (it ends now). An earlier day is logged at midday: the time of
+ * day is not known and midday is never in the wrong day or the wrong week.
+ */
+export function manualRunStart(now: Date, daysAgo: number): Date | null {
+  const back = Number.isInteger(daysAgo) ? Math.min(RUN_WHEN_DAYS - 1, Math.max(0, daysAgo)) : 0;
+  if (back === 0) return null;
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() - back, 12, 0, 0);
+}
+
 type SaveStore = Pick<Store, 'userId' | 'saveSession' | 'updateSession'>;
 
 export type SaveRun = {
@@ -84,19 +118,35 @@ export type SaveRun = {
   /** Id for a new workout. Not used when the run joins `base`. */
   sessionId: string;
   now: Date;
+  /**
+   * When the run really started: the guided timer's own start, or the day
+   * picked for a run typed in afterwards. Without it the run is taken to
+   * have ended just now. Not used when the run joins `base`.
+   */
+  startedAt?: Date | null;
 };
 
 /**
  * Save a logged run, exactly as the cardio screen saves cardio: added to the
- * workout just finished, or as a workout of its own that ends now.
+ * workout just finished, or as a workout of its own.
+ *
+ * The workout is dated by when the run started, not by when Save was
+ * pressed, so a run finished late on Sunday and saved on Monday morning
+ * still belongs to Sunday's week. A start in the future, or more than a week
+ * back, is not believed: the run is then taken to have ended just now.
  */
-export async function saveRun(store: SaveStore, { entry, day, base, forUser, sessionId, now }: SaveRun): Promise<WorkoutSession> {
+export async function saveRun(store: SaveStore, { entry, day, base, forUser, sessionId, now, startedAt }: SaveRun): Promise<WorkoutSession> {
   if (base) {
     const session = { ...base, cardio: [...(base.cardio ?? []), entry] };
     await store.updateSession(session);
     return session;
   }
-  const end = now.getTime();
+  const lengthMs = Math.max(0, entry.durationSec) * 1000;
+  const savedAt = now.getTime();
+  const given = startedAt ? startedAt.getTime() : NaN;
+  const believed = Number.isFinite(given) && given <= savedAt && given >= savedAt - RUN_WHEN_DAYS * 24 * 60 * 60 * 1000;
+  const begin = believed ? given : savedAt - lengthMs;
+  const end = Math.min(savedAt, begin + lengthMs);
   const session: WorkoutSession = {
     id: sessionId,
     userId: forUser,
@@ -104,7 +154,7 @@ export async function saveRun(store: SaveStore, { entry, day, base, forUser, ses
     planDayId: day?.id ?? null,
     // A run-only plan day keeps the name it has on the plan.
     title: day && day.exercises.length === 0 ? day.title : cardioTitle([entry]),
-    startedAt: new Date(end - entry.durationSec * 1000).toISOString(),
+    startedAt: new Date(begin).toISOString(),
     finishedAt: new Date(end).toISOString(),
     sets: [],
     cardio: [entry],

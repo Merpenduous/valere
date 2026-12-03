@@ -384,7 +384,7 @@ describe('cardio in plans', () => {
       stepWeek: '2026-01-05',
     };
     let longest = 0;
-    for (let step = 0; step < 12; step++) {
+    for (let step = 0; step < 24; step++) {
       const today = new Date(2026, 0, 5 + 7 * step);
       const runs = buildRunWeek({ ...runner, step, stepWeek: '2026-01-05' }, null, today);
       const items = runs.map((run) => ({ machine: 'outdoor', name: 'Run', minutes: plannedMinutes(run), cue: '', run }));

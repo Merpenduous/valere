@@ -23,7 +23,7 @@ import {
   validateRunnerForm,
 } from '../runner-setup';
 import { LocalStore } from '../store';
-import type { OnboardingAnswers, Profile, RunAbility, RunGoal, RunnerProfile, WeeklyPlan, WorkoutSession } from '../types';
+import type { OnboardingAnswers, Profile, RunAbility, RunGoal, RunnerProfile, WeeklyPlan, WorkoutSession, PlanRun } from '../types';
 
 // The phone's storage, kept in memory for the test (as in store.test.ts).
 jest.mock('../local-storage', () => ({}));
@@ -259,7 +259,9 @@ describe('runnerSummary', () => {
     expect(runnerSummary(runner, lifter, TODAY)[0]).toBe('15 weeks in all: 5 weeks of run/walk to reach 30 minutes without stopping, then the 10-week 10K plan.');
     const strong = newRunnerProfile({ ...form, goal: 'half', ability: 'run_60min', runsPerWeek: 4 }, TODAY);
     const lines = runnerSummary(strong, lifter, TODAY);
-    expect(lines[0]).toMatch(/^12 weeks of mostly easy running for the Half marathon/);
+    expect(lines[0]).toMatch(/^18 weeks of mostly easy running for the Half marathon/);
+    const from30 = runnerSummary(newRunnerProfile({ ...form, goal: 'half', ability: 'run_30min' }, TODAY), lifter, TODAY);
+    expect(from30[0]).toMatch(/^24 weeks of mostly easy running for the Half marathon/);
     expect(lines[1]).toBe('Week 1: Easy run 30 min; Easy run 30 min; Long run 45 min; Easy run 30 min. Every run starts and ends with a 5 minute walk.');
   });
 
@@ -354,7 +356,7 @@ describe('runnerWarnings', () => {
     // Only two open days and three runs: one run has nowhere to go.
     const tight: OnboardingAnswers = { ...lifter, daysPerWeek: 2, blackoutDays: [0, 1, 2, 3, 4] };
     const warnings = runnerWarnings({ ...form, longRunDay: 5 }, tight, null, TODAY);
-    expect(warnings.join(' ')).toMatch(/no open day for one run/);
+    expect(warnings.join(' ')).toMatch(/no open day left this week for one run/);
   });
 });
 
@@ -372,7 +374,7 @@ describe('stopRunnerPlan', () => {
   it('takes the runs off and puts the cardio finisher back on a starter plan', () => {
     const before = withRuleCardio(buildRulePlan(lifter, TODAY), lifter);
     const answers = { ...lifter, runner };
-    const running = runnerPlan(before, answers, TODAY);
+    const running = runnerPlan(before, answers, TODAY, []);
     expect(runsOf(running)).toHaveLength(3);
     // While running, the finisher is off: the runs are the cardio.
     expect(running.days.flatMap((d) => d.cardio ?? []).every((c) => c.run)).toBe(true);
@@ -400,16 +402,20 @@ describe('stopRunnerPlan', () => {
   it('adds no finisher when the goals don’t call for one', () => {
     const strong: OnboardingAnswers = { ...lifter, goals: ['strength'], runner };
     const lifts = buildRulePlan(strong, TODAY);
-    const out = stopRunnerPlan(strong, runnerPlan(lifts, strong, TODAY));
+    const out = stopRunnerPlan(strong, runnerPlan(lifts, strong, TODAY, []));
     expect(out.plan).toEqual(lifts);
   });
 
-  it('leaves an AI plan’s own cardio alone', () => {
+  it('gives an AI plan back with its lifts and no cardio: the coach’s cardio came off when the runs went on', () => {
     const answers = { ...lifter, runner };
     const lifts = buildRulePlan(lifter, TODAY);
     const ai: WeeklyPlan = { ...lifts, source: 'ai', days: lifts.days.map((d, i) => (i === 0 ? { ...d, cardio: [{ machine: 'bike', name: 'Easy spin', minutes: 10, cue: 'Easy.' }] } : d)) };
-    const out = stopRunnerPlan(answers, replaceRuns(ai, answers, TODAY).plan);
-    expect(out.plan).toEqual(ai);
+    const running = replaceRuns(ai, answers, TODAY, []).plan;
+    expect(running.days.flatMap((d) => d.cardio ?? []).every((c) => c.run)).toBe(true);
+    const out = stopRunnerPlan(answers, running);
+    expect(out.plan.days.map((d) => [d.id, d.exercises])).toEqual(lifts.days.map((d) => [d.id, d.exercises]));
+    expect(out.plan.days.flatMap((d) => d.cardio ?? [])).toEqual([]);
+    expect(out.plan.source).toBe('ai');
   });
 });
 
@@ -417,20 +423,20 @@ describe('runnerPlan', () => {
   it('keeps the lifts and dates the plan this week', () => {
     const answers = { ...lifter, runner: newRunnerProfile(form, NEXT_WEEK) };
     const old = withRuleCardio(buildRulePlan(lifter, TODAY), lifter);
-    const plan = runnerPlan(old, answers, NEXT_WEEK);
+    const plan = runnerPlan(old, answers, NEXT_WEEK, []);
     expect(plan.weekStart).toBe('2026-11-23');
     expect(plan.days.filter((d) => d.exercises.length).map((d) => [d.id, d.exercises])).toEqual(old.days.map((d) => [d.id, d.exercises]));
-    expect(runnerPlan(old, lifter, NEXT_WEEK)).toBe(old);
+    expect(runnerPlan(old, lifter, NEXT_WEEK, [])).toBe(old);
   });
 
-  it('lets the run replace the coach’s cardio on a run day of an AI plan', () => {
+  it('makes the runs the only cardio on an AI plan, on run days and every other day', () => {
     const answers = { ...lifter, daysPerWeek: 5 as const, runner: newRunnerProfile(form, TODAY) };
     const lifts = buildRulePlan(answers, TODAY);
     const ai: WeeklyPlan = { ...lifts, source: 'ai', days: lifts.days.map((d) => ({ ...d, cardio: [{ machine: 'bike' as const, name: 'Easy spin', minutes: 10, cue: 'Easy.' }] })) };
-    const plan = runnerPlan(ai, answers, TODAY);
+    const plan = runnerPlan(ai, answers, TODAY, []);
     for (const d of plan.days) {
       if (hasRun(d)) expect(d.cardio).toHaveLength(1);
-      else expect(d.cardio?.[0].name).toBe('Easy spin');
+      else expect(d.cardio ?? []).toEqual([]);
     }
   });
 });
@@ -477,7 +483,10 @@ describe('setting up, changing and stopping, saved on the phone', () => {
     expect(now.profile.answers).toMatchObject(lifter);
     expect(now.profile.answers?.runner).toEqual({ goal: '10k', ability: 'run_30min', runsPerWeek: 3, longRunDay: 5, raceDate: '2027-03-14', surface: 'outdoor', startedOn: MONDAY, step: 0, stepWeek: MONDAY, slow: false, quality: 'all' });
     expect(now.plan).toEqual(saved.plan);
-    expect(runsOf(now.plan!)).toEqual(planRunWeek(now.profile.answers!.runner!, lifter, TODAY).runs);
+    // Set up on a Wednesday: every run of the week is there, on Wednesday or later, never on a day already gone.
+    const byRun = (runs: PlanRun[]) => runs.map((r) => JSON.stringify(r)).sort();
+    expect(byRun(runsOf(now.plan!))).toEqual(byRun(planRunWeek(now.profile.answers!.runner!, lifter, TODAY).runs));
+    expect(now.plan!.days.filter(hasRun).every((d) => d.dayOfWeek >= 2)).toBe(true);
     expect(now.plan!.days.find((d) => d.dayOfWeek === 5)?.cardio?.[0].run?.kind).toBe('long');
     // The lifts are untouched.
     expect(now.plan!.days.filter((d) => d.exercises.length).map((d) => [d.id, d.title, d.exercises])).toEqual(before.days.map((d) => [d.id, d.title, d.exercises]));
