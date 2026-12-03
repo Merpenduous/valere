@@ -3,6 +3,7 @@
 // does so Today and Plan tick the run off.
 import { type CardioForm, cardioTitle, formatDuration, formFromPlan, parseDuration } from './cardio';
 import { isRunMachine, paceSecPerMile, RUN_NOTES_MAX } from './run';
+import { type GpsState, isUseful, miles } from './run-gps';
 import { plannedMinutes, runningMinutes } from './run-program';
 import type { RunSummary } from './run-timer';
 import type { Store } from './store';
@@ -44,6 +45,50 @@ export function timerRunForm(run: PlanRun, machine: RunMachine, summary: RunSumm
       movingSec: summary.movingSec,
     },
   };
+}
+
+/** The totals of a GPS-measured run that the log needs. */
+export type GpsTotals = Pick<GpsState, 'distM' | 'movingMs' | 'splits'>;
+
+/**
+ * The form for a run that was timed and measured with GPS: the timer's form
+ * with the distance filled in, the mile splits, and the time GPS saw the
+ * runner moving. The time logged is still the timer's, so pace is worked out
+ * the same way for every run. When GPS measured next to nothing the run is
+ * logged as a plain timed run.
+ */
+export function gpsRunForm(run: PlanRun, machine: RunMachine, summary: RunSummary, gps: GpsTotals | null): CardioForm {
+  const form = timerRunForm(run, machine, summary);
+  if (!gps || !isUseful(gps) || !form.run) return form;
+  const detail: RunDetail = {
+    ...form.run,
+    source: 'gps',
+    // Never more than the time on the timer.
+    movingSec: Math.min(summary.movingSec, Math.round(gps.movingMs / 1000)),
+  };
+  if (gps.splits.length) detail.splits = gps.splits.map((s) => ({ mi: s.mi, sec: s.sec }));
+  return { ...form, values: { ...form.values, distance: miles(gps).toFixed(2) }, run: detail };
+}
+
+/**
+ * A GPS run as it is saved. The distance can be corrected by hand before
+ * saving; once it no longer is the distance GPS measured, the mile splits no
+ * longer add up to it, so they are dropped. With the distance taken out
+ * altogether nothing GPS measured is left, and it is saved as a timed run.
+ */
+export function gpsRunEntry(entry: CardioEntry, measuredMiles: string | null): CardioEntry {
+  const run = entry.run;
+  if (!run || run.source !== 'gps') return entry;
+  if (entry.distance !== undefined && measuredMiles !== null && entry.distance === Number(measuredMiles)) return entry;
+  const { splits: _splits, ...rest } = run;
+  if (entry.distance === undefined) return { ...entry, run: { ...rest, source: 'timer' } };
+  return { ...entry, run: rest };
+}
+
+/** "11:42" for a mile split of 702 seconds. */
+export function splitText(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /**

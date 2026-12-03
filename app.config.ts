@@ -42,6 +42,10 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       monochromeImage: './assets/images/android-icon-monochrome.png',
     },
     predictiveBackGestureEnabled: false,
+    // Permissions that must not reach the final manifest, whatever a library's own manifest asks for.
+    // Background location: runs are measured with "while using the app" only (see the expo-location plugin below).
+    // Start at boot: expo-task-manager declares it, but nothing in Valere should ever start with the phone.
+    blockedPermissions: ['android.permission.ACCESS_BACKGROUND_LOCATION', 'android.permission.RECEIVE_BOOT_COMPLETED'],
   },
   web: {
     output: 'static',
@@ -59,6 +63,31 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         photosPermission: 'Valere opens your photos when you choose a picture of gym equipment for Val to look at.',
         // Scanning takes still photos only; don't ask for the microphone.
         microphonePermission: false,
+      },
+    ],
+    [
+      'expo-location',
+      {
+        // Location is used for one thing: measuring a run the runner starts, on the phone. Only "While Using
+        // the App" is ever asked for. Nothing in the app requests "Always" / background location.
+        locationWhenInUsePermission:
+          'Valere uses your location during a run you start, to measure your distance and pace. Your route is not saved and your location stays on your phone.',
+        // Never shown: the app never asks for "Always". The text is here, and honest, because the location
+        // library contains that request and Apple expects a purpose string for anything a binary can ask.
+        locationAlwaysAndWhenInUsePermission:
+          'Valere only uses your location during a run you start, to measure your distance and pace. It does not track you at other times, and your location stays on your phone.',
+        // Legacy key (iOS 10 and earlier) and the precise-location upgrade prompt of the newer API: neither is used.
+        locationAlwaysPermission: false,
+        locationFullAccuracyPermission: false,
+        // No motion or activity detection: leave the usage string and the CoreMotion code out of the build.
+        motionUsagePermission: false,
+        isAndroidMotionActivityEnabled: false,
+        // iOS: a run started on screen keeps being measured with the phone locked (background mode "location").
+        isIosBackgroundLocationEnabled: true,
+        // Android: the same, through a foreground service with a visible notification...
+        isAndroidForegroundServiceEnabled: true,
+        // ...and NOT through background location. ACCESS_BACKGROUND_LOCATION must never be in the manifest.
+        isAndroidBackgroundLocationEnabled: false,
       },
     ],
     [

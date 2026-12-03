@@ -74,7 +74,7 @@ describe('cleanRunDraft', () => {
     expect(cleanRunDraft(null, now)).toBeNull();
     expect(cleanRunDraft('draft', now)).toBeNull();
     expect(cleanRunDraft([draft], now)).toBeNull();
-    expect(cleanRunDraft({ ...draft, v: 2 }, now)).toBeNull();
+    expect(cleanRunDraft({ ...draft, v: 3 }, now)).toBeNull();
     expect(cleanRunDraft({ ...draft, planDayId: '' }, now)).toBeNull();
     expect(cleanRunDraft({ ...draft, planDayId: 7 }, now)).toBeNull();
     expect(cleanRunDraft({ ...draft, savedAt: 'yesterday' }, now)).toBeNull();
