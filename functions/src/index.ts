@@ -17,7 +17,7 @@ import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
-import { buildPrompt, parseRunWeek, SCAN_PROMPT, SCAN_SYSTEM_PROMPT, systemPrompt } from './prompt.js';
+import { buildPrompt, parseRunWeek, planSystemPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT } from './prompt.js';
 
 initializeApp();
 const db = getFirestore();
@@ -339,7 +339,7 @@ export const generatePlan = onCall(
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         output_config: { effort: 'low', format: betaZodOutputFormat(PlanSchema) },
-        system: systemPrompt(runWeek),
+        system: planSystemPrompt(answers, runWeek),
         messages: [{ role: 'user', content: buildPrompt(answers, runWeek) }],
       });
       if (response.stop_reason === 'refusal' || !response.parsed_output) {

@@ -1,5 +1,7 @@
 import { z } from 'zod';
 
+import { GUIDE_NAMES } from './guide-names.js';
+
 export const SYSTEM_PROMPT = `You are Val, the coach inside Valere, a strength training app for beginners.
 You write one week of training for one person from their onboarding answers.
 
@@ -102,6 +104,40 @@ export function systemPrompt(runWeek?: RunWeekInput | null): string {
   return `${SYSTEM_PROMPT}\n\n${RUN_WEEK_RULES}${partDone ? `\n${RUN_WEEK_DONE_RULES}` : ''}`;
 }
 
+const NEED_LABEL = { bodyweight: 'No equipment', dumbbells: 'With dumbbells', gym: 'In a gym' } as const;
+type Need = keyof typeof GUIDE_NAMES;
+
+/**
+ * Which groups of guide names fit the person's equipment. Someone who scanned
+ * machines, or whose equipment answer is not one the app sends, gets them all.
+ */
+function guideGroups(answers: unknown): Need[] {
+  const a = (answers && typeof answers === 'object' ? answers : {}) as { equipment?: unknown; scannedEquipment?: unknown };
+  const scanned = Array.isArray(a.scannedEquipment) && a.scannedEquipment.length > 0;
+  if (!scanned && a.equipment === 'bodyweight') return ['bodyweight'];
+  if (!scanned && a.equipment === 'dumbbells') return ['bodyweight', 'dumbbells'];
+  return ['bodyweight', 'dumbbells', 'gym'];
+}
+
+/**
+ * The exercise names Val should use: the app has a written how-to guide for
+ * each, found by name. Only the names the person's equipment covers are
+ * listed, so the list stays short. The app still opens a guide for any other
+ * name by matching its words, so this narrows Val's choice without the app
+ * depending on it.
+ */
+export function exerciseNameRules(answers: unknown): string {
+  const groups = guideGroups(answers);
+  const lines = groups.map((g) => `${groups.length > 1 ? `${NEED_LABEL[g]}: ` : ''}${GUIDE_NAMES[g].join(', ')}`);
+  return `Exercise names. The app has a step-by-step guide for each exercise named below. For every strength exercise, use one of these names exactly as written. When the move you want is not listed, choose the closest listed move instead of inventing a name. The one exception is a move on a scannedEquipment machine that no listed name fits: it keeps the name given in scannedEquipment. This list is only about names. The equipment and body-area rules above still decide which of these moves you may prescribe.
+${lines.join('\n')}`;
+}
+
+/** The whole system prompt for a plan request: the coaching rules, the running rules for a running week, then the exercise names. */
+export function planSystemPrompt(answers: unknown, runWeek?: RunWeekInput | null): string {
+  return `${systemPrompt(runWeek)}\n\n${exerciseNameRules(answers)}`;
+}
+
 type ScannedForPrompt = { name?: unknown; kind?: unknown; exercises?: { name?: unknown; slot?: unknown; hardOn?: unknown }[] };
 
 /**
@@ -133,6 +169,8 @@ export function buildPrompt(answers: unknown, runWeek?: RunWeekInput | null): st
   return `${base}\n\nHere are this week's runs and where they may go, as JSON. Give each run a day.\n\n<runWeek>\n${JSON.stringify(runWeek, null, 2)}\n</runWeek>`;
 }
 
+const ALL_GUIDE_NAMES: string[] = [...GUIDE_NAMES.bodyweight, ...GUIDE_NAMES.dumbbells, ...GUIDE_NAMES.gym];
+
 export const SCAN_SYSTEM_PROMPT = `You are Val, the coach inside Valere, a strength training app for beginners.
 The person points their phone camera at gym equipment. You say what it is and what they can do on it.
 
@@ -146,6 +184,9 @@ The person points their phone camera at gym equipment. You say what it is and wh
 - message is one or two friendly sentences to the person ("you") about what you found.
 - If no gym equipment is visible, or the photo is too blurry or dark to tell, return no items and say so kindly in message, with a tip for a better photo.
 - Never identify or describe people in the photo.
+- Exercise names: the app has a step-by-step guide for each exercise in the list below. When an exercise you suggest is one of them, use that name exactly as written. When none of them fits what the machine does, name the exercise plainly, the way the machine's placard would. Never pick a listed name that needs different equipment from the item in the photo.
+
+Exercises with a guide: ${ALL_GUIDE_NAMES.join(', ')}
 
 You are not giving medical advice.`;
 

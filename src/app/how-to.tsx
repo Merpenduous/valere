@@ -1,8 +1,9 @@
+import { Image } from 'expo-image';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Screen } from '@/components/ui';
-import { colors, space, type } from '@/constants/theme';
+import { colors, radius, space, type } from '@/constants/theme';
 import { cardioGuideFor, guideFor } from '@/lib/exercise-guides';
 
 /** Step-by-step instructions for one exercise or cardio machine. Opened from any exercise's "How to" button. */
@@ -18,6 +19,17 @@ export default function HowToScreen() {
         {guide.title}
       </Text>
       <Text style={type.small}>You need: {guide.gear}</Text>
+
+      {/* The start-and-finish picture, for guides that have one. Its box is sized before the picture loads, so nothing below it moves. */}
+      {guide.image ? (
+        <Image
+          source={guide.image}
+          style={styles.picture}
+          contentFit="contain"
+          accessible
+          accessibilityLabel={guide.imageAlt?.trim() || `${guide.title}: the start and finish positions.`}
+        />
+      ) : null}
 
       <Card>
         <Text style={type.heading}>Steps</Text>
@@ -69,6 +81,15 @@ function Bullet({ text, color }: { text: string; color: string }) {
 }
 
 const styles = StyleSheet.create({
+  // Two frames side by side (start, finish), so twice as wide as it is tall. See docs/exercise-images.md.
+  picture: {
+    width: '100%',
+    aspectRatio: 2,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.bg,
+  },
   step: { flexDirection: 'row', gap: space.md, alignItems: 'flex-start', paddingVertical: 6 },
   num: { width: 28, height: 28, borderRadius: 14, backgroundColor: colors.blue, alignItems: 'center', justifyContent: 'center' },
   numText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },

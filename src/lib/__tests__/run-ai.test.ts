@@ -388,7 +388,15 @@ describe('the line about what the week’s runs gave up', () => {
     const res = build(raw);
     expect(replaceRuns(res.plan, answers, TODAY, []).compromises).toContain('on_leg_day');
     expect(planPlacement(res.plan, answers, TODAY).compromises).toEqual(['after_leg_day']);
-    expect(runWeekNote(res.plan, answers, TODAY, [])).toMatch(/day after a leg day/);
+    // Every lifting day here is squat and row, a full-body day, so the screen has no leg-day line at all.
+    expect(placementNote(planPlacement(res.plan, answers, TODAY))).toMatch(/day after a leg day/);
+    expect(runWeekNote(res.plan, answers, TODAY, [])).toBeNull();
+    // With a leg day of its own in the week, the line is about the coach's placing: after a leg day, not on one.
+    const split = build(coach([0, 2, 4], GOOD, (d) => (d === 2 ? UPPER : LEGS)));
+    expect(split.placedBy).toBe('coach');
+    const said = runWeekNote(split.plan, answers, TODAY, []);
+    expect(said).toBe(placementNote(planPlacement(split.plan, answers, TODAY)));
+    expect(said).toMatch(/day after a leg day/);
     // With no leg day next to a hard run there is nothing to say.
     const clear = build(coach([0, 2, 4], { 1: [mark(0)], 3: [mark(1)], 4: [mark(3)], 5: [mark(2)] }, (d) => (d === 4 || d === 2 ? UPPER : LEGS)));
     expect(clear.placedBy).toBe('coach');
@@ -397,7 +405,7 @@ describe('the line about what the week’s runs gave up', () => {
 
   it('is unchanged for a plan the rules placed', () => {
     const plan = replaceRuns(buildRulePlan(answers, TODAY), answers, TODAY, []);
-    expect(runWeekNote(plan.plan, answers, TODAY, [])).toBe(placementNote(plan));
+    expect(runWeekNote(plan.plan, answers, TODAY, [])).toBe(placementNote(plan, plan.plan.days));
     expect(planPlacement(plan.plan, answers, TODAY).compromises.sort()).toEqual([...plan.compromises].sort());
   });
 

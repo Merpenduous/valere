@@ -481,7 +481,7 @@ export function runnerWarnings(
   }
   const next = { ...answers, runner };
   const base = plan ?? buildRulePlan(withSchedule(next), today);
-  const note = placementNote(replaceRuns(base, next, today, sessions));
+  const note = placementNote(replaceRuns(base, next, today, sessions), base.days);
   if (note && !(noRest && note === NO_REST_NOTE)) out.push(note);
   // Race week has rules of its own (nothing the day before race day or after it), so it can lose its day off when
   // no other week does. Better to know now than in race week.
