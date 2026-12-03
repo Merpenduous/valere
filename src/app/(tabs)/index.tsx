@@ -9,6 +9,7 @@ import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
 import { DAY_NAMES, mondayOf, todaysDay } from '@/lib/plan';
 import { dayParts, type DayParts, ensureRunWeek, hasRun, runRoute, runRowLabel, runWeekNote } from '@/lib/run-plan';
+import { runDraftDayId } from '@/lib/run-draft';
 import { runLabel } from '@/lib/run-program';
 import type { PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -51,10 +52,11 @@ export default function TodayScreen() {
       .map((s) => s.planDayId),
   );
   const pausedDayId = draftDayId(store.userId, store.userId);
+  const pausedRunDayId = runDraftDayId(store.userId, store.userId);
   const sessions = data?.sessions ?? [];
   const runNote = runWeekNote(plan, data?.profile?.answers, now);
   const card = (day: PlanDay, early?: boolean) => (
-    <DayCard day={day} done={doneDayIds.has(day.id)} parts={dayParts(day, sessions, now)} paused={pausedDayId === day.id} early={early} />
+    <DayCard day={day} done={doneDayIds.has(day.id)} parts={dayParts(day, sessions, now)} paused={pausedDayId === day.id} runPaused={pausedRunDayId === day.id} early={early} />
   );
 
   return (
@@ -108,10 +110,12 @@ type DayCardProps = {
   /** The lifts and the run, ticked off separately. */
   parts: DayParts;
   paused: boolean;
+  /** A run for this day is on the timer, left part-way through. */
+  runPaused: boolean;
   early?: boolean;
 };
 
-function DayCard({ day, done: logged, parts, paused, early }: DayCardProps) {
+function DayCard({ day, done: logged, parts, paused, runPaused, early }: DayCardProps) {
   const store = useStore();
   const start = () => router.push({ pathname: '/workout', params: { day: day.id } });
   const startRun = () => router.push(runRoute(day.id));
@@ -166,10 +170,10 @@ function DayCard({ day, done: logged, parts, paused, early }: DayCardProps) {
       ) : null}
       {withRun ? (
         <Button
-          label={parts.run ? 'Run it again' : early && !lifts ? 'Run it today' : 'Start run'}
+          label={runPaused ? 'Resume run' : parts.run ? 'Run it again' : early && !lifts ? 'Run it today' : 'Start run'}
           icon={<Icon name="play" color={lifts || early ? colors.blue : '#FFFFFF'} size={18} />}
           variant={lifts || early ? 'outline' : 'primary'}
-          accessibilityHint={lifts ? 'Log the run on its own. It is also offered after your lifts.' : 'Log this run.'}
+          accessibilityHint={lifts ? 'Do the run on its own. It is also offered after your lifts.' : 'Start the guided run, or log one you already did.'}
           onPress={startRun}
           style={lifts ? undefined : { marginTop: space.sm }}
         />

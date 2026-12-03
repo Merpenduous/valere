@@ -14,6 +14,7 @@ import { dayParts, ensureRunWeek, hasRun, replaceRuns, runRoute, runRowLabel, ru
 import { runLabel } from '@/lib/run-program';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
+import { runDraftDayId } from '@/lib/run-draft';
 import { draftDayId } from '@/lib/workout-draft';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -77,6 +78,7 @@ export default function PlanScreen() {
   // Re-read on every focus (data changes then), so it's fresh after a paused workout.
   const scannedCount = data?.profile?.answers?.scannedEquipment?.length ?? 0;
   const pausedDayId = data ? draftDayId(store.userId, store.userId) : null;
+  const pausedRunDayId = data ? runDraftDayId(store.userId, store.userId) : null;
   const answers = data?.profile?.answers ?? null;
   const blackouts = pendingBlackouts ?? blackoutsOf(answers);
   const blocked = new Set(blackouts);
@@ -305,6 +307,7 @@ export default function PlanScreen() {
         const liftsDone = dp ? dp.lifts === true : done;
         const partDone = !dp || done ? '' : dp.lifts ? ' · LIFTS DONE' : dp.run ? ' · RUN DONE' : '';
         const paused = pausedDayId === day.id;
+        const runPaused = pausedRunDayId === day.id;
         // A day that is only a run starts the run; every other day starts the workout.
         const open = () => router.push(lifts || !withRun ? { pathname: '/workout', params: { day: day.id } } : runRoute(day.id));
         return (
@@ -356,9 +359,11 @@ export default function PlanScreen() {
               <Button
                 label={
                   !lifts && withRun
-                    ? done
-                      ? 'Run it again'
-                      : 'Start run'
+                    ? runPaused
+                      ? 'Resume run'
+                      : done
+                        ? 'Run it again'
+                        : 'Start run'
                     : paused
                       ? 'Resume workout'
                       : liftsDone
@@ -372,10 +377,10 @@ export default function PlanScreen() {
             ) : null}
             {(isNext || paused) && lifts && withRun ? (
               <Button
-                label={dp?.run ? 'Run it again' : 'Start run'}
+                label={runPaused ? 'Resume run' : dp?.run ? 'Run it again' : 'Start run'}
                 variant="outline"
                 icon={<Icon name="play" color={colors.blue} size={18} />}
-                accessibilityHint="Log the run on its own. It is also offered after your lifts."
+                accessibilityHint="Do the run on its own. It is also offered after your lifts."
                 onPress={() => router.push(runRoute(day.id))}
               />
             ) : null}
