@@ -10,6 +10,7 @@ import {
   type PlaceLimits,
   placeRuns,
   type PlacementCompromise,
+  placementCompromises,
   planRunWeek,
   plannedMinutes,
   raceDayOf,
@@ -224,10 +225,49 @@ export function placementNote(result: Pick<RunPlan, 'unplaced' | 'compromises'>)
   return parts.length ? parts.join(' ') : null;
 }
 
-/** The line for a saved plan: what placing this week's runs around its lifting days gave up. */
+/** Each run on a plan with its day, in day order. */
+function placedRuns(plan: Pick<WeeklyPlan, 'days'>): { run: PlanRun; dayOfWeek: number }[] {
+  return [...plan.days]
+    .sort((a, b) => a.dayOfWeek - b.dayOfWeek)
+    .flatMap((d) => (d.cardio ?? []).flatMap((c) => (c.run ? [{ run: c.run, dayOfWeek: d.dayOfWeek }] : [])));
+}
+
+/**
+ * What the week's runs give up on the days they are on in `plan`, whoever put
+ * them there. A run of the week that is not on the plan is `unplaced`.
+ */
+export function planPlacement(plan: WeeklyPlan, answers: OnboardingAnswers | null | undefined, today: Date): RunPlan {
+  const runner = answers?.runner;
+  if (!answers || !runner) return { plan, unplaced: [], compromises: [] };
+  const placed = placedRuns(plan);
+  const week = planRunWeek(runner, answers, today);
+  const onPlan = placed.map((p) => JSON.stringify(p.run));
+  const unplaced = week.runs.filter((r) => {
+    const at = onPlan.indexOf(JSON.stringify(r));
+    if (at >= 0) onPlan.splice(at, 1);
+    return at < 0;
+  });
+  const compromises = placementCompromises(
+    plan.days.filter((d) => d.exercises.length > 0),
+    placed,
+    runner.longRunDay,
+    { latestLong: week.limits.latestLong, raceDay: placed.some((p) => p.run.kind === 'race') ? raceDayOf(runner) : null, prevHardDay: runner.prevHardDay },
+  );
+  return { plan, unplaced, compromises };
+}
+
+/**
+ * The line for a saved plan: what this week's runs had to give up around its
+ * lifting days. When the runs are where the built-in rules put them, this is
+ * what the rules gave up. When they are somewhere else (the AI coach chose
+ * the days), it is worked out from the days they are really on, so the line
+ * never describes a week the person does not have.
+ */
 export function runWeekNote(plan: WeeklyPlan, answers: OnboardingAnswers | null | undefined, today: Date): string | null {
   if (!answers?.runner) return null;
-  return placementNote(replaceRuns(plan, answers, today));
+  const ruled = replaceRuns(plan, answers, today);
+  if (JSON.stringify(placedRuns(plan)) === JSON.stringify(placedRuns(ruled.plan))) return placementNote(ruled);
+  return placementNote(planPlacement(plan, answers, today));
 }
 
 // ---------- What has been done ----------

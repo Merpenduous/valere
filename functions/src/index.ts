@@ -17,7 +17,7 @@ import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
-import { buildPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT, SYSTEM_PROMPT } from './prompt.js';
+import { buildPrompt, parseRunWeek, SCAN_PROMPT, SCAN_SYSTEM_PROMPT, systemPrompt } from './prompt.js';
 
 initializeApp();
 const db = getFirestore();
@@ -273,6 +273,8 @@ const PlanSchema = z.object({
           minutes: z.number().int(),
           inclinePct: z.number().nullable(),
           cue: z.string(),
+          // Which of the week's runs this is, by its index in the request's runWeek. Null for any other cardio.
+          runIndex: z.number().int().nullable(),
         }),
       ),
     }),
@@ -323,6 +325,10 @@ export const generatePlan = onCall(
     uidOf(req);
     const answers = req.data?.answers;
     if (!answers || typeof answers !== 'object') throw new HttpsError('invalid-argument', 'answers is required.');
+    // This week's runs, from app builds that let Val choose their days. Older
+    // builds send none, and a runWeek that is not exactly the expected shape
+    // is ignored: the week is then planned as it always was.
+    const runWeek = parseRunWeek(req.data?.runWeek);
 
     const client = claudeClient();
     try {
@@ -333,8 +339,8 @@ export const generatePlan = onCall(
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         output_config: { effort: 'low', format: betaZodOutputFormat(PlanSchema) },
-        system: SYSTEM_PROMPT,
-        messages: [{ role: 'user', content: buildPrompt(answers) }],
+        system: systemPrompt(runWeek),
+        messages: [{ role: 'user', content: buildPrompt(answers, runWeek) }],
       });
       if (response.stop_reason === 'refusal' || !response.parsed_output) {
         // The app falls back to its built-in starter plan.
@@ -352,9 +358,11 @@ export const generatePlan = onCall(
               id: `day-${d.dayOfWeek}`,
               ...d,
               cardio: d.cardio
-                .filter((c) => c.minutes > 0 && c.minutes <= 120)
+                // A run from the request may be longer than other cardio; the app checks it against its own copy.
+                .filter((c) => c.minutes > 0 && (c.minutes <= 120 || (runWeek !== null && c.runIndex !== null && c.minutes <= 600)))
                 .slice(0, 3)
-                .map((c) => ({ ...c, name: c.name.slice(0, 60), cue: c.cue.slice(0, 200) })),
+                // With no runs in the request, nothing comes back marked as one.
+                .map((c) => ({ ...c, name: c.name.slice(0, 60), cue: c.cue.slice(0, 200), runIndex: runWeek ? c.runIndex : null })),
             }))
             .filter((d) => d.exercises.length > 0 || d.cardio.length > 0),
         },

@@ -1294,3 +1294,37 @@ export function placeRuns(
   const placed = list.map((run, i) => ({ run, dayOfWeek: days[i] })).sort((a, b) => a.dayOfWeek - b.dayOfWeek);
   return { placed, unplaced, compromises: [...broken(days, list), ...changed] };
 }
+
+/**
+ * The rules a week gives up with its runs on the days they are already on.
+ * `placeRuns` reports this for the days it chose; this says the same for any
+ * other placement, such as one the AI coach chose, so what the screen says is
+ * always about the plan as it is.
+ */
+export function placementCompromises(
+  strengthDays: StrengthDay[],
+  placed: PlacedRun[],
+  longRunDay?: number | null,
+  opts: Pick<PlaceOptions, 'raceDay' | 'prevHardDay' | 'latestLong'> = {},
+): PlacementCompromise[] {
+  const strength = new Set(validDays(strengthDays.map((d) => d.dayOfWeek)));
+  const legs = new Set(validDays(strengthDays.filter((d) => (d.exercises ?? []).some((e) => liftKind(e.name) === 'lower')).map((d) => d.dayOfWeek)));
+  const raceDay = validDays([opts.raceDay])[0] ?? null;
+  const prevHard = validDays([opts.prevHardDay])[0] ?? null;
+  const latestLong = validDays([opts.latestLong])[0] ?? null;
+  const wanted = validDays([longRunDay])[0] ?? null;
+  const tooLate = wanted !== null && latestLong !== null && wanted > latestLong;
+  const out = new Set<PlacementCompromise>();
+
+  const hard = placed.filter((p) => isHardRun(p.run.kind)).map((p) => p.dayOfWeek);
+  hard.forEach((d, i) => {
+    if (hard.some((e, j) => j > i && gap(d, e) < 2)) out.add('hard_runs_close');
+    if (prevHard !== null && d + 7 - prevHard < 2) out.add('hard_runs_close');
+    if (legs.has(d)) out.add('on_leg_day');
+    if (legs.has((d + 6) % 7)) out.add('after_leg_day');
+  });
+  const long = placed.find((p) => p.run.kind === 'long' || (p.run.kind === 'race' && raceDay === null));
+  if (long && wanted !== null && long.dayOfWeek !== wanted) out.add(tooLate && long.run.kind === 'long' ? 'long_run_before_race' : 'long_run_day');
+  if ([0, 1, 2, 3, 4, 5, 6].every((d) => strength.has(d) || placed.some((p) => p.dayOfWeek === d))) out.add('no_rest_day');
+  return [...out];
+}
