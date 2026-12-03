@@ -5,11 +5,13 @@
 import './local-storage';
 
 import { cleanPlanRun, isRunMachine } from './run';
+import { cleanGpsDraft, type GpsDraft } from './run-gps';
 import { RUN_MAX_SEC, type RunClock } from './run-timer';
 import type { CardioMachine, PlanRun } from './types';
 
 export type RunDraft = {
-  v: 1;
+  /** 2 when the run is being measured with GPS. */
+  v: 1 | 2;
   /** The plan day the run belongs to. */
   planDayId: string;
   run: PlanRun;
@@ -19,6 +21,13 @@ export type RunDraft = {
   /** The strength workout saved just before the run, when the run is added to it. */
   baseSessionId: string | null;
   savedAt: string;
+  /**
+   * A run measured with GPS: the totals so far (metres, moving time, mile
+   * splits, gaps). Numbers only. Where the runner is or has been is never
+   * written here, so after the app is closed the stretch run meanwhile cannot
+   * be worked out and is not guessed.
+   */
+  gps?: GpsDraft;
 };
 
 /** Drafts older than this are dropped: nobody resumes yesterday's run. */
@@ -61,7 +70,7 @@ function cleanClock(raw: unknown, now: number): RunClock | null {
  */
 export function cleanRunDraft(raw: unknown, now: number = Date.now()): RunDraft | null {
   const x = record(raw);
-  if (!x || x.v !== 1) return null;
+  if (!x || (x.v !== 1 && x.v !== 2)) return null;
   if (typeof x.planDayId !== 'string' || !x.planDayId || x.planDayId.length > MAX_ID) return null;
   if (typeof x.savedAt !== 'string') return null;
   const saved = Date.parse(x.savedAt);
@@ -72,14 +81,17 @@ export function cleanRunDraft(raw: unknown, now: number = Date.now()): RunDraft 
   // The run can't have started longer ago than a draft is kept.
   if (now - clock.startedAt > RUN_DRAFT_MAX_AGE_MS) return null;
   const base = x.baseSessionId;
+  // GPS totals that do not check out are dropped; the timer part of the draft is still good.
+  const gps = x.v === 2 ? cleanGpsDraft(x.gps) : null;
   return {
-    v: 1,
+    v: gps ? 2 : 1,
     planDayId: x.planDayId,
     run,
     clock,
     machine: x.machine,
     baseSessionId: typeof base === 'string' && base && base.length <= MAX_ID ? base : null,
     savedAt: new Date(saved).toISOString(),
+    ...(gps ? { gps } : {}),
   };
 }
 
@@ -117,4 +129,25 @@ export function clearRunDraft(userId: string, loggedBy: string): void {
 /** The plan day id of a resumable run, if any (for "Resume run" labels). */
 export function runDraftDayId(userId: string, loggedBy: string, now: number = Date.now()): string | null {
   return cleanRunDraft(readRaw(runDraftKey(userId, loggedBy)), now)?.planDayId ?? null;
+}
+
+// ---------- GPS on or off ----------
+
+/** Whether this person last chose to measure runs with GPS on this phone. A choice, not a permission: the phone is still asked. */
+const RUN_GPS_KEY = 'valere.runGps';
+
+export function loadRunGpsChoice(): boolean {
+  try {
+    return localStorage.getItem(RUN_GPS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveRunGpsChoice(on: boolean): void {
+  try {
+    localStorage.setItem(RUN_GPS_KEY, on ? '1' : '0');
+  } catch {
+    // Not remembered: they are asked again next time.
+  }
 }

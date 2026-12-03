@@ -1,6 +1,7 @@
+import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
-import { AppState, Platform, StyleSheet, Text, Vibration, View } from 'react-native';
+import { AppState, Platform, StyleSheet, Switch, Text, Vibration, View } from 'react-native';
 
 import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
@@ -11,8 +12,35 @@ import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type CardioForm, fromForm, lastCardioOn } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
-import { clearRunDraft, loadRunDraft, saveRunDraft } from '@/lib/run-draft';
-import { formPace, manualRunForm, manualRunStart, paceLabel, runMachine, runWhenChoices, saveRun, timerRunForm, withRunFeel } from '@/lib/run-log';
+import { clearRunDraft, loadRunDraft, loadRunGpsChoice, saveRunDraft, saveRunGpsChoice } from '@/lib/run-draft';
+import {
+  addFixes,
+  currentPaceSecPerMile,
+  type Fix,
+  fromDraft,
+  type GpsAnswer,
+  type GpsState,
+  initial as initialGps,
+  isShort,
+  isUseful,
+  miles,
+  signalQuality,
+  toDraft,
+} from '@/lib/run-gps';
+import { check as checkGps, isAvailable as gpsAvailable, openSettings, request as requestGps, startTracking, stopTracking } from '@/lib/run-location';
+import {
+  formPace,
+  gpsRunEntry,
+  gpsRunForm,
+  manualRunForm,
+  manualRunStart,
+  paceLabel,
+  runMachine,
+  runWhenChoices,
+  saveRun,
+  splitText,
+  withRunFeel,
+} from '@/lib/run-log';
 import { runKindName, runRowLabel, runToStart } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import {
@@ -21,6 +49,7 @@ import {
   isAbandoned,
   isEarlyStop,
   isPaused,
+  movingSec,
   pause,
   resume,
   type RunClock,
@@ -33,6 +62,7 @@ import {
   stepLength,
   summarise,
   timerState,
+  totalSeconds,
 } from '@/lib/run-timer';
 import type { Store } from '@/lib/store';
 import type { CardioMachine, PlanCardio, PlanDay, PlanRun, RunStepKind, WorkoutSession } from '@/lib/types';
@@ -116,6 +146,24 @@ type FlowProps = {
 
 type Mode = 'start' | 'resume' | 'guided' | 'early' | 'summary';
 
+/** The name the screen is kept awake under, so only this screen lets it sleep again. */
+const KEEP_AWAKE = 'valere-run';
+
+/** Why GPS is not measuring, in the runner's words. The timer and typing a distance work in every one of these. */
+function gpsProblem(why: GpsAnswer): string {
+  switch (why) {
+    case 'denied':
+    case 'blocked':
+      return 'Location is off for Valere, so this run uses the timer. You can type your distance at the end.';
+    case 'services_off':
+      return 'Location is turned off on this phone. The timer still works.';
+    case 'approximate':
+      return 'Valere has approximate location only, which is too rough to measure a run. Turn on Precise Location in Settings, or carry on with the timer.';
+    default:
+      return 'Couldn’t start GPS. Your run is on the timer.';
+  }
+}
+
 /** A buzz when the step changes. Never worth failing a run over, so anything that goes wrong is ignored. */
 function buzz() {
   try {
@@ -147,24 +195,136 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   const baseId = base?.id ?? boot.draft?.baseSessionId ?? null;
   const joins = base ?? (baseId ? (history.find((s) => s.id === baseId) ?? null) : null);
 
+  // GPS is offered for a run outside that someone logs for themselves, on a phone that can measure one.
+  const canGps = machine === 'outdoor' && forUser === store.userId && gpsAvailable();
+  const [gpsOn, setGpsOn] = useState(() => canGps && loadRunGpsChoice());
+  const [gpsAsking, setGpsAsking] = useState(false);
+  /** Why GPS is not measuring, when it was meant to be. */
+  const [gpsWhy, setGpsWhy] = useState<GpsAnswer | null>(null);
+  /** The run as GPS has measured it so far. Null when GPS is not being used. Where the runner is stays in memory only. */
+  const [gps, setGps] = useState<GpsState | null>(null);
+  /** The distance GPS put in the form, to tell whether it was changed by hand. */
+  const [measured, setMeasured] = useState<string | null>(null);
+  // What a location fix is measured against. Fixes arrive outside any render, so they read these.
+  const clockRef = useRef<RunClock | null>(clock);
+  const runRef = useRef<PlanRun | null>(run);
+  useEffect(() => {
+    clockRef.current = clock;
+    runRef.current = run;
+  }, [clock, run]);
+
   const done = () => (first ? router.back() : router.replace('/progress'));
   const leave = () => (base ? done() : router.back());
 
-  /** Every change to the clock is written down at once, so the run survives the app being closed. */
-  function commit(next: RunClock) {
-    setClock(next);
-    setNow(Date.now());
+  function writeDraft(next: RunClock, measuredSoFar: GpsState | null) {
     if (!day || !run) return;
     saveRunDraft(forUser, store.userId, {
-      v: 1,
+      v: measuredSoFar ? 2 : 1,
       planDayId: day.id,
       run,
       clock: next,
       machine,
       baseSessionId: baseId,
       savedAt: new Date().toISOString(),
+      // Totals only: toDraft leaves out everything about where the runner is.
+      ...(measuredSoFar ? { gps: toDraft(measuredSoFar) } : {}),
     });
   }
+
+  /** Every change to the clock is written down at once, so the run survives the app being closed. */
+  function commit(next: RunClock, measuredSoFar: GpsState | null = gps) {
+    clockRef.current = next;
+    setClock(next);
+    setNow(Date.now());
+    writeDraft(next, measuredSoFar);
+  }
+
+  /** Location fixes from the phone. Each is measured against the run clock at the fix's own time. */
+  function onFixes(fixes: Fix[]) {
+    const c = clockRef.current;
+    const r = runRef.current;
+    if (!c || !r) return;
+    const lengthSec = totalSeconds(r);
+    // Once the planned run is over the timer stops counting, so GPS does too, and location is switched off.
+    if (elapsedSec(c, Date.now()) >= lengthSec) void stopTracking();
+    setGps((prev) =>
+      prev
+        ? addFixes(prev, fixes, (t) => ({
+            clockMs: movingSec(c, t) * 1000,
+            paused: (c.pausedAt !== null && t >= c.pausedAt) || elapsedSec(c, t) >= lengthSec,
+          }))
+        : prev,
+    );
+  }
+
+  /** Start measuring, from nothing or from the totals of a run picked back up. The timer never waits for this. */
+  async function beginGps(from: GpsState) {
+    setGps(from);
+    setGpsWhy(null);
+    let res = await checkGps();
+    if (res === 'ask') res = await requestGps();
+    if (res === 'ok') res = await startTracking(onFixes);
+    if (res === 'ok') return;
+    setGpsWhy(res);
+    // Nothing measured yet: the run is simply on the timer. Totals from before are kept.
+    if (!isUseful(from)) setGps(null);
+  }
+
+  async function toggleGps(on: boolean) {
+    setGpsWhy(null);
+    if (!on) {
+      setGpsOn(false);
+      saveRunGpsChoice(false);
+      return;
+    }
+    setGpsAsking(true);
+    const res = await requestGps();
+    setGpsAsking(false);
+    setGpsOn(res === 'ok');
+    saveRunGpsChoice(res === 'ok');
+    if (res !== 'ok') setGpsWhy(res);
+  }
+
+  // Leaving the screen ends the measuring: location is never left on behind a screen that is gone.
+  useEffect(
+    () => () => {
+      void stopTracking();
+    },
+    [],
+  );
+
+  // The totals are written down every so often, so a run picked back up after the app closed keeps what was measured.
+  const measuring = gps !== null && (mode === 'guided' || mode === 'early');
+  const gpsMark = gps ? `${Math.floor(gps.distM / 50)}.${gps.splits.length}.${gps.gaps}.${gps.partial}` : '';
+  useEffect(() => {
+    if (measuring && clockRef.current && gps) writeDraft(clockRef.current, gps);
+    // Only when the totals have moved on a step, not on every fix.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gpsMark, measuring]);
+
+  // Location switched off for Valere while the app was out of sight: say so when it comes back.
+  useEffect(() => {
+    if (!measuring) return;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') return;
+      checkGps().then((res) => {
+        if (res === 'ok' || res === 'ask' || res === 'unavailable' || res === 'failed') return;
+        void stopTracking();
+        setGpsWhy(res);
+      });
+    });
+    return () => sub.remove();
+  }, [measuring]);
+
+  // The screen stays on during a guided run. Nothing depends on it: the timer and GPS carry on with the phone locked.
+  const guided = mode === 'guided';
+  useEffect(() => {
+    if (!guided) return;
+    activateKeepAwakeAsync(KEEP_AWAKE).catch(() => {});
+    return () => {
+      deactivateKeepAwake(KEEP_AWAKE).catch(() => {});
+    };
+  }, [guided]);
 
   // Redraw from the clock a few times a second, and straight away when the app comes back to the front.
   const ticking = mode === 'guided' || mode === 'resume';
@@ -194,8 +354,13 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   function startGuided() {
     if (!run) return;
     setError(null);
-    commit(start(Date.now()));
+    const measure = canGps && gpsOn ? initialGps() : null;
+    // The clock starts first, so the timer never waits on GPS.
+    commit(start(Date.now()), measure);
     setMode('guided');
+    if (measure) void beginGps(measure);
+    // Not measuring: whatever was said about location on the way in has been said. The timer screen is as it always was.
+    else setGpsWhy(null);
   }
 
   function logManual() {
@@ -209,12 +374,22 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
 
   function resumeDraft() {
     if (!clock) return;
-    if (isPaused(clock)) commit(resume(clock, Date.now()));
-    else setNow(Date.now());
+    // A run that was being measured: the totals come back, marked as short, because GPS was not running meanwhile.
+    const measure = canGps && boot.draft?.gps ? fromDraft(boot.draft.gps) : null;
+    if (isPaused(clock)) commit(resume(clock, Date.now()), measure);
+    else {
+      setNow(Date.now());
+      if (measure) writeDraft(clock, measure);
+    }
     setMode('guided');
+    if (measure) void beginGps(measure);
   }
 
   function discard() {
+    void stopTracking();
+    setGps(null);
+    setGpsWhy(null);
+    setMeasured(null);
     clearRunDraft(forUser, store.userId);
     setClock(null);
     setSummary(null);
@@ -228,8 +403,11 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
 
   function toSummary(s: RunSummary) {
     if (!run) return;
+    // The run is over: location goes off now, not when the run is saved.
+    void stopTracking();
     setSummary(s);
-    setForm(timerRunForm(run, machine, s));
+    setForm(gpsRunForm(run, machine, s, gps));
+    setMeasured(isUseful(gps) && gps ? miles(gps).toFixed(2) : null);
     setError(null);
     setMode('summary');
   }
@@ -273,9 +451,12 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
     setError(null);
     try {
       const at = new Date();
-      // A guided run is dated by when its timer started. A run typed in afterwards is dated by the day picked.
-      const startedAt = res.entry.run?.source === 'timer' && clock ? new Date(clock.startedAt) : manualRunStart(at, daysAgo);
-      await saveRun(store, { entry: res.entry, day, base: joins, forUser, sessionId: newSessionId(), now: at, startedAt });
+      // A distance changed by hand is no longer the one GPS measured, so its mile splits go.
+      const entry = gpsRunEntry(res.entry, measured);
+      // A guided run, measured with GPS or not, is dated by when its timer started. A run typed in afterwards is dated by the day picked.
+      const onTimer = entry.run?.source === 'timer' || entry.run?.source === 'gps';
+      const startedAt = onTimer && clock ? new Date(clock.startedAt) : manualRunStart(at, daysAgo);
+      await saveRun(store, { entry, day, base: joins, forUser, sessionId: newSessionId(), now: at, startedAt });
       clearRunDraft(forUser, store.userId);
       done();
     } catch (e) {
@@ -317,6 +498,12 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
                 ? 'The timer kept going while you were away, so it’s still in step with you.'
                 : 'Resume to finish up and log it.'}
           </Text>
+          {canGps && boot.draft?.gps ? (
+            <Text style={type.small}>
+              GPS had measured {miles(boot.draft.gps).toFixed(2)} mi. It wasn’t running while you were away, so that stretch isn’t counted
+              and the distance will be short.
+            </Text>
+          ) : null}
         </Card>
       </Screen>
     );
@@ -352,6 +539,33 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
           {planned ? <HowToLink machine={machine} name={planned.name} cue={planned.cue} /> : null}
         </Card>
         {planned?.cue ? <Tip>{planned.cue}</Tip> : null}
+        {canGps ? (
+          <Card>
+            <View style={styles.gpsHead}>
+              <Text style={[type.heading, { flex: 1 }]}>Measure distance with GPS</Text>
+              <Switch
+                value={gpsOn}
+                onValueChange={toggleGps}
+                disabled={gpsAsking}
+                trackColor={{ true: colors.blue }}
+                accessibilityLabel="Measure distance with GPS"
+              />
+            </View>
+            <Text style={type.small}>
+              Valere can use your phone’s location during this run to work out your distance, pace and mile splits. Your route isn’t saved:
+              only the numbers are kept, and your location never leaves your phone.
+            </Text>
+            {gpsOn ? (
+              <Text style={type.small}>GPS is on for this run. It stops when you finish.</Text>
+            ) : (
+              <Text style={type.small}>
+                You’ll be asked to allow location. Choose “While Using the App”. Valere never asks for “Always”.
+              </Text>
+            )}
+            {gpsWhy ? <Tip>{gpsProblem(gpsWhy)}</Tip> : null}
+            {gpsWhy === 'blocked' || gpsWhy === 'approximate' ? <Button label="Open Settings" variant="outline" onPress={openSettings} /> : null}
+          </Card>
+        ) : null}
         <Text style={type.small}>
           The guided run counts down each step and tells you what’s next. Already been out? Log it instead.
         </Text>
@@ -438,6 +652,9 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
           </View>
         )}
 
+        {gps ? <GpsCard gps={gps} now={now} movingSec={clock ? movingSec(clock, now) : 0} paused={paused} live={!!step && !gpsWhy} /> : null}
+        {gpsWhy ? <Tip>{gps ? 'GPS has stopped, so the distance will be short. The timer is still going.' : gpsProblem(gpsWhy)}</Tip> : null}
+
         {step ? (
           <Card>
             <Text style={type.label}>NEXT</Text>
@@ -458,7 +675,10 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
 
   // ---------- How it went ----------
   const pace = formPace(form);
-  const timed = summary !== null && form.run?.source === 'timer';
+  const timed = summary !== null && (form.run?.source === 'timer' || form.run?.source === 'gps');
+  const byGps = timed && form.run?.source === 'gps' && measured !== null;
+  const distanceKept = byGps && (form.values.distance ?? '').trim() !== '' && Number(form.values.distance) === Number(measured);
+  const splits = byGps ? (form.run?.splits ?? []) : [];
   const title = run && form.run?.kind !== 'free' ? runLabel(run) : 'Run';
   // A run added to a workout saved a moment ago belongs to that workout's day.
   const askWhen = !timed && !joins;
@@ -491,6 +711,21 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
         <Text style={type.small}>No run on your plan for this one, so it’s logged as a free run.</Text>
       )}
       {timed && summary.abandoned ? <Tip>This run was left open for a long time. Check the time before you save.</Tip> : null}
+      {byGps && gps ? (
+        <Tip>
+          {gps.restarts > 0
+            ? `GPS measured ${measured} mi, but it wasn’t running while the app was closed, so that is short. Change the distance if you know how far you went.`
+            : isShort(gps)
+              ? `GPS measured ${measured} mi, but it lost the signal for part of this run, so that is short. Change the distance if you know how far you went.`
+              : gps.gaps > 0
+                ? `GPS measured ${measured} mi. The signal dropped briefly, so it may be a little short. Change the distance if it looks wrong.`
+                : `GPS measured ${measured} mi. Change the distance if it looks wrong.`}
+        </Tip>
+      ) : timed && gps ? (
+        <Tip>GPS didn’t pick up enough to measure this run. Add the distance if you know it.</Tip>
+      ) : timed && gpsWhy ? (
+        <Tip>{gpsProblem(gpsWhy)}</Tip>
+      ) : null}
 
       {askWhen ? (
         <Card>
@@ -544,6 +779,22 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
         )}
       </Card>
 
+      {splits.length ? (
+        <Card>
+          <Text style={type.label}>MILE SPLITS</Text>
+          {distanceKept ? (
+            splits.map((s) => (
+              <View key={s.mi} style={styles.splitRow}>
+                <Text style={[type.body, { flex: 1 }]}>Mile {s.mi}</Text>
+                <Text style={[type.body, styles.number]}>{splitText(s.sec)}</Text>
+              </View>
+            ))
+          ) : (
+            <Text style={type.small}>You changed the distance, so the mile splits GPS timed no longer match and won’t be saved.</Text>
+          )}
+        </Card>
+      ) : null}
+
       <RunFeel
         effort={form.run?.effort ?? null}
         notes={form.run?.notes ?? ''}
@@ -551,6 +802,63 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
         onNotes={(notes) => setForm((f) => withRunFeel(f, { notes }))}
       />
     </Screen>
+  );
+}
+
+/** What GPS has measured so far, under the countdown. Numbers only: there is no map and no route. */
+function GpsCard({ gps, now, movingSec: clockSec, paused, live }: { gps: GpsState; now: number; movingSec: number; paused: boolean; live: boolean }) {
+  const mi = gps.distM / 1609.344;
+  const signal = signalQuality(gps, now);
+  const started = gps.distM > 0 || signal !== 'searching';
+  const paceNow = live && !paused ? currentPaceSecPerMile(gps, now) : null;
+  const average = mi >= 0.05 && clockSec > 0 ? clockSec / mi : null;
+  const last = gps.splits[gps.splits.length - 1];
+  const line = !live
+    ? null
+    : signal === 'searching'
+      ? 'Finding GPS…'
+      : signal === 'lost'
+        ? 'GPS lost. Distance may come out short.'
+        : signal === 'weak'
+          ? 'GPS signal is weak.'
+          : null;
+  return (
+    <Card>
+      <View style={styles.gpsRow}>
+        <View style={styles.gpsStat}>
+          <Text style={type.label}>DISTANCE</Text>
+          <Text style={[type.title, styles.number]} accessibilityLabel={started ? `${mi.toFixed(2)} miles` : 'No distance yet'}>
+            {started ? mi.toFixed(2) : '--'}
+            <Text style={type.small}> mi</Text>
+          </Text>
+        </View>
+        <View style={styles.gpsStat}>
+          <Text style={type.label}>PACE NOW</Text>
+          <Text style={[type.title, styles.number]}>
+            {paceNow !== null ? splitText(paceNow) : '--'}
+            <Text style={type.small}> /mi</Text>
+          </Text>
+        </View>
+        <View style={styles.gpsStat}>
+          <Text style={type.label}>AVERAGE</Text>
+          <Text style={[type.title, styles.number]}>
+            {average !== null ? splitText(average) : '--'}
+            <Text style={type.small}> /mi</Text>
+          </Text>
+        </View>
+      </View>
+      {last ? (
+        <Text style={type.small}>
+          Mile {last.mi} · {splitText(last.sec)}
+        </Text>
+      ) : null}
+      {line ? <Text style={type.small}>{line}</Text> : null}
+      {gps.restarts > 0 ? (
+        <Text style={type.small}>GPS wasn’t running while the app was closed, so the distance will be short.</Text>
+      ) : gps.partial ? (
+        <Text style={type.small}>Part of this run wasn’t measured, so the distance will be short.</Text>
+      ) : null}
+    </Card>
   );
 }
 
@@ -574,4 +882,9 @@ const styles = StyleSheet.create({
   stepName: { fontSize: 28, fontWeight: '700', color: colors.ink, textAlign: 'center' },
   countdown: { fontSize: 72, lineHeight: 80, fontWeight: '700', color: colors.ink, fontVariant: ['tabular-nums'], letterSpacing: -1 },
   cue: { textAlign: 'center' },
+  gpsHead: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  gpsRow: { flexDirection: 'row', gap: space.md },
+  gpsStat: { flex: 1, minWidth: 0, gap: 2 },
+  number: { fontVariant: ['tabular-nums'] },
+  splitRow: { flexDirection: 'row', paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.line },
 });

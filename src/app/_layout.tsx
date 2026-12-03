@@ -6,6 +6,8 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { colors } from '@/constants/theme';
 import { AuthProvider, useAuth } from '@/lib/auth';
+// Defines the task that receives location during a run. It has to exist before any screen does.
+import '@/lib/run-location-task';
 
 SplashScreen.preventAutoHideAsync();
 
