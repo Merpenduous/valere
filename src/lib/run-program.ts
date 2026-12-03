@@ -980,7 +980,8 @@ export function advanceRunner(profile: RunnerProfile, last: LastWeekRuns, now: D
   const raceDay = parseDay(profile.raceDate);
 
   // Everything that lasts is kept. What holds for one week only is set again below where it applies.
-  const { lighter: _lighter, easyWeek: _easyWeek, afterRace: _afterRace, off: _off, ...kept } = profile;
+  // Where an earlier program ended is only kept while the runner is still past the end of it.
+  const { lighter: _lighter, easyWeek: _easyWeek, afterRace: _afterRace, off: _off, peakStep: _peakStep, ...kept } = profile;
   const base: RunnerProfile = { ...kept, slow, quality, stepWeek };
   const to = (s: number, extra: Partial<RunnerProfile> = {}): RunnerProfile => ({ ...base, step: Math.min(MAX_RUN_STEP, Math.max(0, s)), ...extra });
 

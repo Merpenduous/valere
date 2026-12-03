@@ -373,6 +373,19 @@ describe('S5: race week with no race date', () => {
   });
 });
 
+describe('after the program', () => {
+  it('forgets where an earlier program ended once a new race date puts the runner back in training', () => {
+    // Finished the 10K plan (steady at step 8), then set a race 20 weeks off and trained on.
+    const p = runner({ goal: '10k', ability: 'run_30min', step: 8, peakStep: 8, raceDate: iso(day(START, 7 * 20 + 5)) });
+    const next = advanceRunner(p, good(3), day(START, 7), adult);
+    expect(next.step).toBe(9);
+    expect(next.peakStep).toBeUndefined();
+    // When that race is behind them, the level they reached this time is the one that is kept.
+    const raced = advanceRunner({ ...next, step: 15, stepWeek: iso(day(START, 7 * 20)) }, good(3), day(START, 7 * 21), adult);
+    expect([raced.step, raced.peakStep]).toEqual([15, 15]);
+  });
+});
+
 // ---------- S6 ----------
 
 describe('S6: placing runs', () => {
