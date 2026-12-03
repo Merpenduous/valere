@@ -5,7 +5,15 @@
 // not only by exact name. Anything still unmatched gets plain general steps for
 // its kind of equipment, plus Val's own cue for that move.
 
-import type { CardioMachine } from './types';
+import type { ImageSource } from 'expo-image';
+
+import type { CardioMachine, Equipment, WeeklyPlan } from './types';
+
+/**
+ * A picture bundled with the app: `require('@/assets/guides/goblet-squat.png')`.
+ * See docs/exercise-images.md for the format every guide picture follows.
+ */
+export type GuideImage = number | ImageSource;
 
 export type ExerciseGuide = {
   /** Heading for the guide, e.g. "Goblet squat". */
@@ -20,15 +28,30 @@ export type ExerciseGuide = {
   safety: string[];
   /** True when no guide matched the name and these are general steps for its equipment. */
   general?: boolean;
+  /** A start-and-finish picture of the move, when one ships with the app. Most guides have none yet. */
+  image?: GuideImage;
+  /** What the picture shows, for screen readers. Used only with `image`. */
+  imageAlt?: string;
 };
 
 type Entry = Omit<ExerciseGuide, 'general'> & {
   /**
    * Word groups that identify the move. A name matches a group when it has
    * every word in it; the group with the most words wins, so "leg curl" beats
-   * "curl".
+   * "curl". A word written "!word" rules the group out when the name has it:
+   * "ohp !dumbbell" matches "OHP" but not "Dumbbell OHP".
    */
   match: string[];
+  /** Names that match only when they are the whole name, e.g. "bicycle": "Bicycles" but not "Stationary bicycle". */
+  only?: string[];
+  /** Words that rule this guide out whichever group matched, e.g. "cable" for a floor move. */
+  not?: string[];
+  /**
+   * The least equipment the move needs, on the same scale as the onboarding
+   * answer: nothing, home dumbbells, or a gym. Val is only offered the titles
+   * the person's equipment covers (see `guideTitlesFor`).
+   */
+  needs: Equipment;
 };
 
 // ---------- Strength library ----------
@@ -37,6 +60,7 @@ const LIBRARY: Entry[] = [
   // Squats
   {
     title: 'Goblet squat',
+    needs: 'dumbbells',
     gear: 'One dumbbell or kettlebell',
     match: ['goblet squat', 'goblet', 'dumbbell squat', 'kettlebell squat'],
     steps: [
@@ -52,8 +76,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Box or chair squat',
+    needs: 'bodyweight',
     gear: 'A sturdy box, bench or chair (a dumbbell if your plan lists a weight)',
-    match: ['box squat', 'chair squat', 'box goblet squat', 'chair goblet squat', 'bench squat', 'sit to stand'],
+    match: ['box squat', 'chair squat', 'box goblet squat', 'chair goblet squat', 'bench squat', 'sit to stand', 'dumbbell box squat'],
     steps: [
       'Stand in front of the box or chair, feet hip width apart, a step away from it.',
       'If your plan lists a weight, hold a dumbbell against your chest.',
@@ -66,6 +91,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Bodyweight squat',
+    needs: 'bodyweight',
     gear: 'Nothing',
     match: ['squat', 'bodyweight squat', 'air squat'],
     steps: [
@@ -80,6 +106,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Barbell back squat',
+    needs: 'gym',
     gear: 'Barbell and squat rack',
     match: ['back squat', 'barbell squat'],
     steps: [
@@ -95,8 +122,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Front squat',
+    needs: 'gym',
     gear: 'Barbell and squat rack',
-    match: ['front squat'],
+    match: ['front squat', 'barbell front squat'],
     steps: [
       'Set the bar in the rack at shoulder height, with safety arms set.',
       'Step in so the bar rests on the front of your shoulders, close to your throat.',
@@ -110,6 +138,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Leg press',
+    needs: 'gym',
     gear: 'Leg press machine',
     match: ['leg press', 'single leg press'],
     steps: [
@@ -125,6 +154,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Hack squat',
+    needs: 'gym',
     gear: 'Hack squat machine',
     match: ['hack squat'],
     steps: [
@@ -140,6 +170,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Smith machine squat',
+    needs: 'gym',
     gear: 'Smith machine',
     match: ['smith squat', 'smith machine squat'],
     steps: [
@@ -155,6 +186,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Wall sit',
+    needs: 'bodyweight',
     gear: 'A wall',
     match: ['wall sit', 'wall squat'],
     steps: [
@@ -171,8 +203,9 @@ const LIBRARY: Entry[] = [
   // Hinges and glutes
   {
     title: 'Romanian deadlift',
+    needs: 'dumbbells',
     gear: 'Dumbbells or a barbell',
-    match: ['romanian deadlift', 'romanian', 'rdl', 'stiff leg deadlift'],
+    match: ['romanian deadlift', 'romanian', 'rdl', 'stiff leg deadlift', 'stiff legged deadlift', 'straight leg deadlift'],
     steps: [
       'Stand tall holding the weights in front of your thighs, feet hip width apart.',
       'Unlock your knees with a slight bend, and keep them there.',
@@ -185,6 +218,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Deadlift',
+    needs: 'gym',
     gear: 'Barbell (or dumbbells)',
     match: ['deadlift', 'conventional deadlift', 'barbell deadlift'],
     steps: [
@@ -200,6 +234,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Trap bar deadlift',
+    needs: 'gym',
     gear: 'Trap (hex) bar',
     match: ['trap bar', 'hex bar'],
     steps: [
@@ -214,6 +249,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Glute bridge',
+    needs: 'bodyweight',
     gear: 'Nothing (a mat helps)',
     match: ['glute bridge', 'bridge', 'hip bridge'],
     steps: [
@@ -229,6 +265,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Single-leg glute bridge',
+    needs: 'bodyweight',
     gear: 'Nothing (a mat helps)',
     match: ['single leg glute bridge', 'single leg bridge', 'one leg bridge', 'one leg glute bridge'],
     steps: [
@@ -243,6 +280,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Hip thrust',
+    needs: 'gym',
     gear: 'A bench (and a barbell or dumbbell if your plan lists a weight)',
     match: ['hip thrust', 'barbell hip thrust'],
     steps: [
@@ -258,6 +296,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Kettlebell swing',
+    needs: 'gym',
     gear: 'One kettlebell',
     match: ['swing', 'kettlebell swing'],
     steps: [
@@ -272,6 +311,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Back extension',
+    needs: 'gym',
     gear: 'Back extension (45 degree) bench',
     match: ['back extension', 'hyperextension', '45 degree', 'roman chair'],
     steps: [
@@ -286,6 +326,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Leg curl',
+    needs: 'gym',
     gear: 'Leg curl machine',
     match: ['leg curl', 'hamstring curl', 'lying leg curl', 'seated leg curl'],
     steps: [
@@ -300,6 +341,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Cable pull-through',
+    needs: 'gym',
     gear: 'Cable machine with a rope',
     match: ['pull through', 'cable pull through'],
     steps: [
@@ -316,6 +358,7 @@ const LIBRARY: Entry[] = [
   // Single leg
   {
     title: 'Step-up',
+    needs: 'bodyweight',
     gear: 'A sturdy box, bench or step (dumbbells optional)',
     match: ['stepup', 'box stepup', 'dumbbell stepup'],
     steps: [
@@ -331,8 +374,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Split squat',
+    needs: 'bodyweight',
     gear: 'Nothing (dumbbells optional)',
-    match: ['split squat', 'static lunge'],
+    match: ['split squat', 'static lunge', 'dumbbell split squat'],
     steps: [
       'Take a long step forward with one foot, back heel lifted.',
       'Keep your feet hip width apart, like standing on train tracks.',
@@ -345,8 +389,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Bulgarian split squat',
+    needs: 'bodyweight',
     gear: 'A bench (dumbbells optional)',
-    match: ['bulgarian', 'rear foot elevated', 'rear foot elevated split squat'],
+    match: ['bulgarian', 'rear foot elevated', 'rear foot elevated split squat', 'dumbbell bulgarian split squat'],
     steps: [
       'Stand about two feet in front of a bench, facing away.',
       'Rest the top of one foot on the bench behind you.',
@@ -359,6 +404,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Reverse lunge',
+    needs: 'bodyweight',
     gear: 'Nothing (dumbbells optional)',
     match: ['reverse lunge', 'lunge', 'back lunge'],
     steps: [
@@ -374,6 +420,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Walking lunge',
+    needs: 'bodyweight',
     gear: 'Open floor space (dumbbells optional)',
     match: ['walking lunge', 'forward lunge'],
     steps: [
@@ -388,6 +435,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Leg extension',
+    needs: 'gym',
     gear: 'Leg extension machine',
     match: ['leg extension', 'quad extension'],
     steps: [
@@ -402,6 +450,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Hip abduction',
+    needs: 'gym',
     gear: 'Hip abduction machine (or a band)',
     match: ['abduction', 'abductor', 'hip abduction'],
     steps: [
@@ -416,6 +465,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Hip adduction',
+    needs: 'gym',
     gear: 'Hip adduction machine',
     match: ['adduction', 'adductor', 'hip adduction', 'inner thigh'],
     steps: [
@@ -429,6 +479,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Calf raise',
+    needs: 'bodyweight',
     gear: 'A step or a calf raise machine (dumbbells optional)',
     match: ['calf', 'calve', 'calf raise', 'standing calf raise', 'seated calf raise'],
     steps: [
@@ -445,6 +496,7 @@ const LIBRARY: Entry[] = [
   // Push (chest and arms)
   {
     title: 'Dumbbell bench press',
+    needs: 'gym',
     gear: 'Two dumbbells and a flat bench',
     match: ['dumbbell bench press', 'dumbbell bench', 'dumbbell chest press', 'dumbbell press flat'],
     steps: [
@@ -460,6 +512,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Barbell bench press',
+    needs: 'gym',
     gear: 'Barbell, bench and rack',
     match: ['bench press', 'barbell bench press', 'barbell bench'],
     steps: [
@@ -475,8 +528,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Incline dumbbell press',
+    needs: 'gym',
     gear: 'Two dumbbells and an adjustable bench',
-    match: ['incline press', 'incline bench', 'incline dumbbell press', 'incline bench press'],
+    match: ['incline press', 'incline bench', 'incline dumbbell press', 'incline bench press', 'incline dumbbell bench press'],
     steps: [
       'Set the bench back to a low incline, about 30 degrees.',
       'Sit with dumbbells on your thighs and lie back, bringing them to your shoulders.',
@@ -489,6 +543,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Floor press',
+    needs: 'dumbbells',
     gear: 'Two dumbbells',
     match: ['floor press', 'dumbbell floor press'],
     steps: [
@@ -503,8 +558,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Push-up',
+    needs: 'bodyweight',
     gear: 'Nothing',
-    match: ['pushup', 'push up'],
+    match: ['pushup', 'push up', 'pressup !leg'],
     steps: [
       'Start on hands and toes, hands a little wider than your shoulders.',
       'Make a straight line from head to heels; squeeze your glutes.',
@@ -517,8 +573,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Incline push-up',
+    needs: 'bodyweight',
     gear: 'A bench, counter or wall',
-    match: ['incline pushup', 'wall pushup', 'bench pushup', 'counter pushup'],
+    match: ['incline pushup', 'wall pushup', 'bench pushup', 'counter pushup', 'hand elevated pushup'],
     steps: [
       'Place your hands on the edge of a bench or counter, a little wider than your shoulders.',
       'Walk your feet back until your body is a straight line.',
@@ -530,6 +587,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Knee push-up',
+    needs: 'bodyweight',
     gear: 'A mat',
     match: ['knee pushup', 'kneeling pushup'],
     steps: [
@@ -543,6 +601,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Machine chest press',
+    needs: 'gym',
     gear: 'Chest press machine',
     match: ['chest press', 'machine chest press', 'seated chest press'],
     steps: [
@@ -556,6 +615,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Chest fly',
+    needs: 'gym',
     gear: 'Pec deck machine or dumbbells',
     match: ['fly', 'flye', 'pec deck', 'chest fly', 'pec fly'],
     steps: [
@@ -569,6 +629,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Cable crossover',
+    needs: 'gym',
     gear: 'Cable machine with two handles',
     match: ['cable fly', 'crossover', 'cable crossover', 'cable chest fly'],
     steps: [
@@ -582,6 +643,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Dip',
+    needs: 'gym',
     gear: 'Dip bars or an assisted dip machine',
     match: ['dip', 'assisted dip', 'bench dip', 'tricep dip'],
     steps: [
@@ -595,6 +657,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Triceps pushdown',
+    needs: 'gym',
     gear: 'Cable machine with a rope or bar',
     match: ['pushdown', 'tricep', 'triceps', 'tricep pushdown', 'triceps pushdown'],
     steps: [
@@ -608,6 +671,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Overhead triceps extension',
+    needs: 'dumbbells',
     gear: 'One dumbbell or a cable',
     match: ['overhead extension', 'triceps extension', 'tricep extension', 'overhead triceps extension', 'skull crusher'],
     steps: [
@@ -623,6 +687,7 @@ const LIBRARY: Entry[] = [
   // Pull (back and arms)
   {
     title: 'Seated cable row',
+    needs: 'gym',
     gear: 'Cable row machine',
     match: ['seated row', 'cable row', 'seated cable row', 'low row'],
     steps: [
@@ -637,6 +702,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Lat pulldown',
+    needs: 'gym',
     gear: 'Lat pulldown machine',
     match: ['pulldown', 'lat pulldown', 'lat', 'pull down'],
     steps: [
@@ -651,6 +717,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'One-arm dumbbell row',
+    needs: 'dumbbells',
     gear: 'One dumbbell and a bench or chair',
     match: ['one arm row', 'single arm row', 'dumbbell row', 'one arm dumbbell row', 'single arm dumbbell row'],
     steps: [
@@ -665,6 +732,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Bent-over row',
+    needs: 'dumbbells',
     gear: 'Barbell or two dumbbells',
     match: ['bent over row', 'barbell row', 'bentover row'],
     steps: [
@@ -679,6 +747,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Machine row',
+    needs: 'gym',
     gear: 'Row machine with a chest pad, or a T-bar',
     match: ['chest supported row', 'machine row', 'tbar row', 't bar row', 'tbar', 'seated machine row'],
     steps: [
@@ -692,6 +761,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Inverted row',
+    needs: 'gym',
     gear: 'A low bar, rings or suspension straps',
     match: ['inverted row', 'australian row', 'ring row', 'trx row', 'suspension row'],
     steps: [
@@ -706,6 +776,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Towel row',
+    needs: 'bodyweight',
     gear: 'A towel and a sturdy post or closed door',
     match: ['towel row', 'door row', 'doorway row'],
     steps: [
@@ -720,6 +791,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Pull-up',
+    needs: 'gym',
     gear: 'A pull-up bar',
     match: ['pullup', 'chinup', 'pull up', 'chin up'],
     steps: [
@@ -733,6 +805,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Assisted pull-up',
+    needs: 'gym',
     gear: 'Assisted pull-up machine or a band',
     match: ['assisted pullup', 'assisted chinup', 'band pullup', 'assisted pull up'],
     steps: [
@@ -746,8 +819,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Band row',
+    needs: 'gym',
     gear: 'A resistance band',
-    match: ['band row', 'resistance band row'],
+    match: ['band row', 'resistance band row', 'seated band row'],
     steps: [
       'Anchor the band at chest height, or loop it around your feet while sitting.',
       'Hold an end in each hand, arms straight.',
@@ -759,6 +833,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Prone Y raise',
+    needs: 'bodyweight',
     gear: 'A mat (very light dumbbells optional)',
     match: ['y raise', 'prone y', 'prone y raise', 'prone'],
     steps: [
@@ -772,6 +847,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Face pull',
+    needs: 'gym',
     gear: 'Cable machine with a rope (or a band)',
     match: ['face pull', 'cable face pull'],
     steps: [
@@ -786,6 +862,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Reverse fly',
+    needs: 'dumbbells',
     gear: 'Light dumbbells or a reverse fly machine',
     match: ['reverse fly', 'rear delt', 'rear delt fly', 'reverse pec deck'],
     steps: [
@@ -799,6 +876,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Biceps curl',
+    needs: 'dumbbells',
     gear: 'Dumbbells, a barbell or a cable',
     match: ['curl', 'bicep curl', 'biceps curl', 'dumbbell curl', 'barbell curl', 'cable curl'],
     steps: [
@@ -812,8 +890,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Hammer curl',
+    needs: 'dumbbells',
     gear: 'Two dumbbells',
-    match: ['hammer curl'],
+    match: ['hammer curl', 'dumbbell hammer curl'],
     steps: [
       'Stand tall with dumbbells at your sides, palms facing in.',
       'Curl the weights up, keeping palms facing each other.',
@@ -825,6 +904,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Shrug',
+    needs: 'dumbbells',
     gear: 'Dumbbells or a barbell',
     match: ['shrug'],
     steps: [
@@ -840,8 +920,9 @@ const LIBRARY: Entry[] = [
   // Press (shoulders)
   {
     title: 'Seated dumbbell shoulder press',
+    needs: 'dumbbells',
     gear: 'Two dumbbells and a bench with back support',
-    match: ['shoulder press', 'dumbbell shoulder press', 'seated shoulder press', 'seated dumbbell shoulder press', 'overhead press', 'dumbbell press'],
+    match: ['shoulder press', 'dumbbell shoulder press', 'seated shoulder press', 'seated dumbbell shoulder press', 'overhead press', 'dumbbell press', 'dumbbell ohp', 'kettlebell ohp'],
     steps: [
       'Set the bench upright and sit with your back against it.',
       'Lift the dumbbells to shoulder height, palms facing forward.',
@@ -854,8 +935,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Barbell overhead press',
+    needs: 'gym',
     gear: 'Barbell and rack',
-    match: ['military press', 'barbell overhead press', 'standing press', 'barbell press overhead'],
+    match: ['military press', 'barbell overhead press', 'standing press', 'barbell press overhead', 'ohp !dumbbell !kettlebell !machine', 'smith ohp'],
     steps: [
       'Set the bar at shoulder height in the rack.',
       'Grip just outside your shoulders and lift it onto the front of your shoulders.',
@@ -868,8 +950,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Machine shoulder press',
+    needs: 'gym',
     gear: 'Shoulder press machine',
-    match: ['machine shoulder press', 'shoulder press machine'],
+    match: ['machine shoulder press', 'shoulder press machine', 'seated machine shoulder press', 'machine ohp !smith'],
     steps: [
       'Set the seat so the handles are at about shoulder height.',
       'Sit with your back against the pad.',
@@ -881,8 +964,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Lateral raise',
+    needs: 'dumbbells',
     gear: 'Light dumbbells (or a cable)',
-    match: ['lateral raise', 'side raise', 'dumbbell lateral raise', 'side lateral raise'],
+    match: ['lateral raise', 'side raise', 'dumbbell lateral raise', 'side lateral raise', 'lat raise'],
     steps: [
       'Stand tall holding light dumbbells at your sides.',
       'Keep a slight bend in your elbows.',
@@ -894,6 +978,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Front raise',
+    needs: 'dumbbells',
     gear: 'Light dumbbells or a plate',
     match: ['front raise'],
     steps: [
@@ -906,6 +991,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Pike push-up',
+    needs: 'bodyweight',
     gear: 'Nothing',
     match: ['pike', 'pike pushup'],
     steps: [
@@ -919,6 +1005,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Wall slide',
+    needs: 'bodyweight',
     gear: 'A wall',
     match: ['wall slide', 'wall angel'],
     steps: [
@@ -932,6 +1019,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Landmine press',
+    needs: 'gym',
     gear: 'A barbell in a landmine or corner',
     match: ['landmine', 'landmine press'],
     steps: [
@@ -948,6 +1036,7 @@ const LIBRARY: Entry[] = [
   // Core
   {
     title: 'Plank',
+    needs: 'bodyweight',
     gear: 'A mat',
     match: ['plank', 'front plank', 'forearm plank'],
     steps: [
@@ -962,6 +1051,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Side plank',
+    needs: 'bodyweight',
     gear: 'A mat',
     match: ['side plank'],
     steps: [
@@ -975,6 +1065,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Dead bug',
+    needs: 'bodyweight',
     gear: 'A mat',
     match: ['dead bug', 'deadbug'],
     steps: [
@@ -989,6 +1080,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Bird dog',
+    needs: 'bodyweight',
     gear: 'A mat',
     match: ['bird dog', 'birddog'],
     steps: [
@@ -1003,8 +1095,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Crunch',
+    needs: 'bodyweight',
     gear: 'A mat',
-    match: ['crunch', 'sit up', 'situp', 'ab crunch'],
+    match: ['crunch', 'sit up', 'situp', 'ab crunch', 'curl up'],
     steps: [
       'Lie on your back, knees bent, feet flat.',
       'Cross your arms over your chest or lightly touch your ears.',
@@ -1016,6 +1109,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Pallof press',
+    needs: 'gym',
     gear: 'Cable machine or a band',
     match: ['pallof', 'pallof press', 'anti rotation'],
     steps: [
@@ -1030,6 +1124,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Knee raise',
+    needs: 'bodyweight',
     gear: 'A mat, bench or a hanging bar',
     match: ['knee raise', 'leg raise', 'hanging knee raise', 'hanging leg raise', 'lying leg raise', 'captain chair'],
     steps: [
@@ -1043,6 +1138,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Mountain climber',
+    needs: 'bodyweight',
     gear: 'Nothing',
     match: ['mountain climber'],
     steps: [
@@ -1056,6 +1152,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Farmer carry',
+    needs: 'dumbbells',
     gear: 'Two dumbbells or kettlebells',
     match: ['carry', 'farmer', 'farmer carry', 'farmers walk', 'suitcase carry'],
     steps: [
@@ -1069,6 +1166,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Superman',
+    needs: 'bodyweight',
     gear: 'A mat',
     match: ['superman'],
     steps: [
@@ -1082,6 +1180,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Burpee',
+    needs: 'bodyweight',
     gear: 'Nothing',
     match: ['burpee'],
     steps: [
@@ -1095,6 +1194,7 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Jumping jack',
+    needs: 'bodyweight',
     gear: 'Nothing',
     match: ['jumping jack', 'star jump'],
     steps: [
@@ -1105,6 +1205,285 @@ const LIBRARY: Entry[] = [
     ],
     tips: ['Land softly on the balls of your feet.'],
     safety: ['Step side to side instead of jumping if you need low impact.'],
+  },
+  // Added with the coverage test: common beginner moves that had no guide of their own.
+  {
+    title: 'Sumo deadlift',
+    needs: 'dumbbells',
+    gear: 'One kettlebell or dumbbell, or a barbell',
+    match: ['sumo deadlift', 'kettlebell sumo deadlift', 'dumbbell sumo deadlift', 'barbell sumo deadlift'],
+    steps: [
+      'Stand with your feet wider than your shoulders, toes turned out a little. A barbell sits over the middle of your feet; a kettlebell or dumbbell sits on the floor between them.',
+      'Push your hips back and bend your knees until you can grip the weight with straight arms, hands inside your knees.',
+      'Back flat, chest up. Take a breath and brace your stomach.',
+      'Push the floor away and stand tall, keeping the weight close to your body.',
+      'Lower it the same way: hips back first, then bend your knees.',
+    ],
+    tips: ['Knees follow the line of your toes.', 'Arms stay straight; your legs do the lifting.'],
+    safety: [
+      'Never round your lower back to reach the weight.',
+      'If you can’t reach a low dumbbell or kettlebell with a flat back, raise it on a step or a weight plate.',
+      'Start light; form first, weight later.',
+    ],
+  },
+  {
+    title: 'Good morning',
+    needs: 'bodyweight',
+    gear: 'Nothing (a light bar if your plan lists a weight)',
+    match: ['good morning', 'bodyweight good morning', 'barbell good morning'],
+    not: ['smith', 'machine', 'cable'],
+    steps: [
+      'Stand with feet hip width apart, hands across your chest or lightly behind your head.',
+      'If your plan lists a weight, rest the bar across your upper back, not on your neck, and hold it with both hands. Start with no weight or a light bar.',
+      'Unlock your knees with a slight bend, and keep them there.',
+      'Brace your stomach and push your hips straight back, letting your chest tip forward.',
+      'Stop when you feel a stretch in the backs of your legs, or when your back wants to round.',
+      'Squeeze your glutes and bring your hips forward to stand tall.',
+    ],
+    tips: ['The movement comes from your hips, not your waist.', 'Keep your back flat and your neck in line with it.'],
+    safety: ['Learn it with no weight first.', 'Skip it or stay with no weight if your lower back hurts.'],
+  },
+  {
+    title: 'Lateral lunge',
+    needs: 'bodyweight',
+    gear: 'Nothing (a dumbbell optional)',
+    match: ['lateral lunge', 'side lunge', 'dumbbell lateral lunge'],
+    steps: [
+      'Stand tall with your feet together and toes pointing forward.',
+      'Take a big step out to one side.',
+      'Sit your hips back and bend that knee, keeping the other leg straight.',
+      'Keep both feet flat and your chest up.',
+      'Push off the bent leg to come back to the start. Switch sides after your reps, or alternate.',
+    ],
+    tips: ['The bent knee follows the line of your toes.', 'Sit back as if reaching for a chair behind you.'],
+    safety: ['Only go as low as is comfortable for your knees and inner thighs.', 'Take a smaller step if you feel a pull in your groin.'],
+  },
+  {
+    title: 'Squat jump',
+    needs: 'bodyweight',
+    gear: 'Nothing (these steps are for the no-weight version)',
+    match: ['squat jump', 'jump squat', 'jumping squat', 'dumbbell jump squat'],
+    steps: [
+      'Stand with feet shoulder width apart.',
+      'Sit your hips back and down into a shallow squat, arms back.',
+      'Push through your whole foot and jump a few inches off the floor.',
+      'Land softly on the balls of your feet, then let your heels come down and your knees bend.',
+      'Reset your feet before the next rep.',
+    ],
+    tips: ['A small, quiet jump is plenty.', 'Knees follow your toes when you land.'],
+    safety: ['Do bodyweight squats instead if your knees, hips or ankles are sore.', 'Stop when your landings get heavy or sloppy.'],
+  },
+  {
+    title: 'Donkey kick',
+    needs: 'bodyweight',
+    gear: 'A mat',
+    match: ['donkey kick', 'donkey kickback', 'quadruped kickback', 'quadruped hip extension'],
+    not: ['cable', 'smith', 'machine'],
+    steps: [
+      'Get on all fours, hands under your shoulders and knees under your hips.',
+      'Tighten your stomach so your back stays flat.',
+      'Keeping the knee bent, lift one leg until your thigh is about level with your back.',
+      'Squeeze your glute at the top for a second.',
+      'Lower the knee slowly. Switch sides after your reps.',
+    ],
+    tips: ['Hips stay square to the floor.', 'Move slowly; don’t swing the leg.'],
+    safety: ['Stop lifting before your lower back arches.', 'Pad your knees.'],
+  },
+  {
+    title: 'Clamshell',
+    needs: 'bodyweight',
+    gear: 'A mat (a small band above your knees optional)',
+    match: ['clamshell', 'clam shell', 'clam', 'band clamshell'],
+    steps: [
+      'Lie on your side with your hips and knees bent and your feet together.',
+      'Rest your head on your lower arm and stack your hips one above the other.',
+      'Keeping your feet touching, lift your top knee as far as you can without your hips rolling back.',
+      'Pause, then lower the knee slowly.',
+      'Finish your reps, then switch sides.',
+    ],
+    tips: ['Hips stay stacked; only the top leg moves.', 'A small range done slowly is right.'],
+    safety: ['Stop if you feel pinching in your hip.'],
+  },
+  {
+    title: 'Side-lying leg raise',
+    needs: 'bodyweight',
+    gear: 'A mat',
+    match: ['side lying leg raise', 'side leg raise', 'side lying hip abduction', 'side lying leg lift', 'side leg lift'],
+    steps: [
+      'Lie on your side with your legs straight and stacked, head resting on your lower arm.',
+      'Bend your bottom knee a little for balance if you need to.',
+      'Keeping your top leg straight and toes pointing forward, lift it to about hip height.',
+      'Pause, then lower it slowly.',
+      'Finish your reps, then switch sides.',
+    ],
+    tips: ['Lead with your heel, not your toes.', 'Don’t let your hips roll backward.'],
+    safety: ['Stay in a range that is comfortable for your hip.'],
+  },
+  {
+    title: 'Lateral band walk',
+    needs: 'gym',
+    gear: 'A small loop band',
+    match: ['lateral band walk', 'band walk', 'monster walk', 'band side step', 'lateral walk !treadmill !bear !plank', 'band lateral walk'],
+    steps: [
+      'Check the band for nicks or tears, then put it around your legs just above your knees.',
+      'Stand with feet hip width apart, knees slightly bent, hips pushed back a little.',
+      'Step one foot out to the side against the band.',
+      'Bring the other foot in slowly, keeping some tension on the band.',
+      'Take the steps your plan asks for one way, then come back the other way.',
+    ],
+    tips: ['Toes point forward the whole time.', 'Stay low and keep your steps small.'],
+    safety: ['Don’t let your knees cave inward.', 'Use a lighter band if you can’t control the step back in.'],
+  },
+  {
+    title: 'Band pull-apart',
+    needs: 'gym',
+    gear: 'A light resistance band',
+    match: ['pull apart', 'band pull apart', 'resistance band pull apart'],
+    steps: [
+      'Check the band for nicks or tears.',
+      'Stand tall and hold the band in front of your chest with straight arms, hands shoulder width apart.',
+      'Pull your hands apart, squeezing your shoulder blades together, until the band reaches your chest.',
+      'Pause for a second.',
+      'Bring your hands back together slowly.',
+    ],
+    tips: ['Keep your shoulders down, away from your ears.', 'Ribs stay down; don’t lean back.'],
+    safety: ['Never let go of a stretched band.', 'Keep the band away from your face.'],
+  },
+  {
+    title: 'Chest-supported dumbbell row',
+    needs: 'gym',
+    gear: 'Two dumbbells and an adjustable bench',
+    match: ['chest supported dumbbell row', 'incline dumbbell row', 'incline bench dumbbell row', 'incline bench row', 'incline row'],
+    steps: [
+      'Set the bench to a low incline, about a third of the way up.',
+      'Lie face down on it with your chest on the pad and your feet on the floor.',
+      'Let the dumbbells hang straight down, palms facing each other.',
+      'Pull your elbows back toward your hips, squeezing your shoulder blades together.',
+      'Lower the dumbbells slowly until your arms are straight.',
+    ],
+    tips: ['Chest stays on the pad the whole time.', 'Keep your neck long; look at the floor.'],
+    safety: ['Make sure the bench is locked in place before you lie on it.', 'Set the dumbbells down before you get up.'],
+  },
+  {
+    title: 'Straight-arm pulldown',
+    needs: 'gym',
+    gear: 'Cable machine with a bar or rope',
+    match: ['straight arm pulldown', 'straight arm lat pulldown', 'straight arm pushdown', 'straight arm cable pulldown'],
+    steps: [
+      'Set the pulley at the top and pick a light weight.',
+      'Hold the bar with straight arms at about eye height, and take a step back.',
+      'Lean forward a little from your hips, knees soft, stomach braced.',
+      'Keeping your arms straight, sweep the bar down in an arc to your thighs.',
+      'Let it rise slowly back to eye height.',
+    ],
+    tips: ['Elbows stay almost straight; your shoulders do the moving.', 'Keep your ribs down; don’t arch your back.'],
+    safety: ['Use much less weight than a lat pulldown.', 'Stop if your shoulder pinches.'],
+  },
+  {
+    title: 'Arnold press',
+    needs: 'dumbbells',
+    gear: 'Two light dumbbells and a seat with back support',
+    match: ['arnold press', 'arnold', 'dumbbell arnold press', 'seated arnold press'],
+    steps: [
+      'Sit tall with your back supported and feet flat.',
+      'Hold the dumbbells in front of your shoulders, palms facing you.',
+      'Brace your stomach.',
+      'Press the dumbbells up, turning your palms to face forward as they rise.',
+      'Lower slowly, turning your palms back toward you.',
+    ],
+    tips: ['Turn and press in one smooth motion.', 'Don’t arch your lower back.'],
+    safety: ['Start lighter than your normal shoulder press.', 'Stop if your shoulder pinches.'],
+  },
+  {
+    title: 'Triceps kickback',
+    needs: 'dumbbells',
+    gear: 'One light dumbbell and a bench or chair',
+    match: ['tricep kickback', 'triceps kickback', 'dumbbell kickback !glute !donkey', 'dumbbell tricep kickback', 'dumbbell triceps kickback'],
+    steps: [
+      'Put one hand on a bench or chair and lean forward with a flat back.',
+      'Hold the dumbbell in the other hand, upper arm tucked against your side, elbow bent.',
+      'Straighten your arm behind you until it is in line with your body.',
+      'Pause for a second.',
+      'Bend the elbow slowly back to the start. Switch sides after your reps.',
+    ],
+    tips: ['Your upper arm stays still; only your forearm moves.', 'Don’t swing the weight.'],
+    safety: ['Use a light weight.', 'Stop if your elbow hurts.'],
+  },
+  {
+    title: 'Russian twist',
+    needs: 'bodyweight',
+    gear: 'A mat (a light weight optional)',
+    match: ['russian twist', 'seated twist !machine !cable !torso !spinal !stretch'],
+    steps: [
+      'Sit on the floor with your knees bent and heels on the floor.',
+      'Lean back a little with a straight back until you feel your stomach working.',
+      'Clasp your hands, or hold a light weight, in front of your chest.',
+      'Turn your shoulders slowly to one side, then to the other.',
+      'One turn to each side is one rep unless your plan says otherwise.',
+    ],
+    tips: ['Turn from your ribs, not just your arms.', 'Keep your chest lifted.'],
+    safety: ['Keep your heels down to make it easier on your back.', 'Skip it if twisting hurts your lower back.'],
+  },
+  {
+    title: 'Bicycle crunch',
+    needs: 'bodyweight',
+    gear: 'A mat',
+    match: ['bicycle crunch', 'bicycle kick', 'air bicycle', 'lying bicycle'],
+    only: ['bicycle'],
+    steps: [
+      'Lie on your back with your fingertips lightly behind your ears.',
+      'Lift your knees over your hips and curl your shoulders off the floor.',
+      'Straighten one leg as you turn your opposite shoulder toward the bent knee.',
+      'Switch sides in a slow pedaling motion.',
+    ],
+    tips: ['Slow is harder and better.', 'Elbows stay wide; don’t pull on your head.'],
+    safety: ['Keep your lower back on the floor; hold your legs higher if it lifts.', 'Stop if your neck strains.'],
+  },
+  {
+    title: 'Reverse crunch',
+    needs: 'bodyweight',
+    gear: 'A mat',
+    match: ['reverse crunch'],
+    steps: [
+      'Lie on your back with your arms by your sides, palms down.',
+      'Lift your knees over your hips, knees bent.',
+      'Tighten your stomach and curl your hips a little off the floor, bringing your knees toward your chest.',
+      'Lower your hips slowly.',
+    ],
+    tips: ['Use your stomach, not a swing of your legs.', 'A small lift is plenty.'],
+    safety: ['Stop if your lower back arches or hurts.'],
+  },
+  {
+    title: 'Hollow hold',
+    needs: 'bodyweight',
+    gear: 'A mat',
+    match: ['hollow hold', 'hollow body hold', 'hollow body', 'hollow'],
+    not: ['rock'],
+    steps: [
+      'Lie on your back with your knees pulled in over your hips.',
+      'Press your lower back into the floor and lift your head and shoulders a little.',
+      'Reach your arms toward your feet.',
+      'If your back stays down, slowly straighten your legs toward the ceiling, then lower them only as far as your back stays flat.',
+      'Hold for the time in your plan, breathing steadily.',
+    ],
+    tips: ['Lower back stays pressed into the floor the whole time.', 'Knees bent is a fine place to stay.'],
+    safety: ['Bring your knees back in as soon as your back lifts off the floor.', 'Stop if your neck strains.'],
+  },
+  {
+    title: 'Cable woodchop',
+    needs: 'gym',
+    gear: 'Cable machine with one handle (or a band)',
+    match: ['woodchop', 'wood chop', 'woodchopper', 'cable chop', 'cable woodchop', 'band woodchop'],
+    not: ['dumbbell', 'kettlebell', 'medicine', 'plate'],
+    steps: [
+      'Set the pulley at about shoulder height and pick a light weight.',
+      'Stand sideways to the machine, feet shoulder width apart, and hold the handle with both hands.',
+      'Step away until there’s tension on the cable. Brace your stomach.',
+      'With arms nearly straight, pull the handle across your body to the far side, turning your shoulders and letting the foot nearer the machine pivot.',
+      'Return slowly. Switch sides after your reps.',
+    ],
+    tips: ['Hips and shoulders turn together.', 'Control the way back.'],
+    safety: ['Start light; it’s harder than it looks.', 'Skip it if twisting hurts your lower back.'],
   },
 ];
 
@@ -1203,24 +1582,36 @@ export function normalizeWords(text: string): string[] {
   const t = text
     .toLowerCase()
     .replace(/[’']/g, '')
-    .replace(/\b(push|pull|step|sit|chin)[\s-]?ups?\b/g, '$1up')
+    .replace(/\b(push|pull|step|sit|chin|press)[\s-]?ups?\b/g, '$1up')
     .replace(/\bpull[\s-]?downs?\b/g, 'pulldown')
     .replace(/\bpush[\s-]?downs?\b/g, 'pushdown')
     .replace(/\bdb\b/g, 'dumbbell')
     .replace(/\bkb\b/g, 'kettlebell')
     .replace(/\bbb\b/g, 'barbell')
+    .replace(/\b(?:flyes?|flies)\b/g, 'fly')
+    .replace(/\bbanded\b/g, 'band')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
   if (!t) return [];
-  // Fold simple plurals so "raises" matches "raise" and "lunges" matches "lunge".
-  return t.split(' ').map((w) => (w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w));
+  // Fold simple plurals so "raises" matches "raise", "lunges" matches "lunge" and "presses" matches "press".
+  return t.split(' ').map((w) => {
+    if (w.length > 4 && /(?:ss|ch|sh|x)es$/.test(w)) return w.slice(0, -2);
+    return w.length > 3 && w.endsWith('s') && !w.endsWith('ss') ? w.slice(0, -1) : w;
+  });
 }
 
-type Pattern = { entry: Entry; words: string[] };
+type Pattern = { entry: Entry; words: string[]; not: string[]; whole: boolean };
 
-const PATTERNS: Pattern[] = LIBRARY.flatMap((entry) =>
-  [entry.title, ...entry.match].map((m) => ({ entry, words: normalizeWords(m) })),
-);
+function toPattern(entry: Entry, group: string, whole: boolean): Pattern {
+  const parts = group.split(/\s+/);
+  const not = [...(entry.not ?? []), ...parts.filter((w) => w.startsWith('!')).map((w) => w.slice(1))];
+  return { entry, words: normalizeWords(parts.filter((w) => !w.startsWith('!')).join(' ')), not: not.flatMap(normalizeWords), whole };
+}
+
+const PATTERNS: Pattern[] = LIBRARY.flatMap((entry) => [
+  ...[entry.title, ...entry.match].map((m) => toPattern(entry, m, false)),
+  ...(entry.only ?? []).map((m) => toPattern(entry, m, true)),
+]);
 
 function bestEntry(name: string): Entry | null {
   const words = normalizeWords(name);
@@ -1229,8 +1620,11 @@ function bestEntry(name: string): Entry | null {
   let best: { entry: Entry; score: number } | null = null;
   for (const p of PATTERNS) {
     if (!p.words.length || !p.words.every((w) => set.has(w))) continue;
+    if (p.not.some((w) => set.has(w))) continue;
+    const exact = p.words.join(' ') === joined;
+    if (p.whole && !exact) continue;
     // Exact names win outright; otherwise more words is more specific.
-    const score = p.words.join(' ') === joined ? 1000 : p.words.length;
+    const score = exact ? 1000 : p.words.length;
     if (!best || score > best.score) best = { entry: p.entry, score };
   }
   return best?.entry ?? null;
@@ -1246,7 +1640,15 @@ export function guideFor(name: string, cue?: string | null): ExerciseGuide {
   const cueTip = cue?.trim();
   const entry = bestEntry(title);
   if (entry) {
-    return { title, gear: entry.gear, steps: entry.steps, tips: withCue(entry.tips, cueTip), safety: entry.safety };
+    return {
+      title,
+      gear: entry.gear,
+      steps: entry.steps,
+      tips: withCue(entry.tips, cueTip),
+      safety: entry.safety,
+      // The picture and its description only ever travel together.
+      ...(entry.image ? { image: entry.image, ...(entry.imageAlt ? { imageAlt: entry.imageAlt } : {}) } : {}),
+    };
   }
   const general = GENERAL[kindOf(new Set(normalizeWords(title)))];
   return { ...general, title, tips: withCue(general.tips, cueTip), general: true };
@@ -1263,8 +1665,48 @@ export function hasWrittenGuide(name: string): boolean {
   return bestEntry(name) !== null;
 }
 
+/** The title of the written guide a name resolves to, or null when it only gets general steps. */
+export function guideTitleFor(name: string): string | null {
+  return bestEntry(name)?.title ?? null;
+}
+
 /** Every written guide's title, for tests and a future browse screen. */
 export const GUIDE_TITLES: string[] = LIBRARY.map((e) => e.title);
+
+/**
+ * Written guides grouped by the least equipment they need, in library order.
+ * This is the one source for the names Val is asked to use: the server keeps
+ * a checked-in copy (functions/src/guide-names.ts) and a test fails when the
+ * two differ.
+ */
+export const GUIDE_TITLES_BY_NEED: Record<Equipment, string[]> = {
+  bodyweight: LIBRARY.filter((e) => e.needs === 'bodyweight').map((e) => e.title),
+  dumbbells: LIBRARY.filter((e) => e.needs === 'dumbbells').map((e) => e.title),
+  gym: LIBRARY.filter((e) => e.needs === 'gym').map((e) => e.title),
+};
+
+/** How well a plan's strength exercises are covered by written guides. */
+export type GuideCoverage = {
+  /** Strength exercises in the plan, counting each name once. */
+  total: number;
+  /** How many of those names resolve to a written guide. */
+  specific: number;
+  /** The names that only get general steps, in plan order. */
+  general: string[];
+};
+
+/**
+ * Which of a plan's strength exercises have a written guide and which fall
+ * back to general steps. Cardio is left out: every cardio machine has a guide.
+ * Names are compared as written, so two spellings of one move count twice.
+ * Nothing here changes the plan: the coach's choice of exercise stands.
+ */
+export function planGuideCoverage(plan: Pick<WeeklyPlan, 'days'> | null | undefined): GuideCoverage {
+  const names = new Set<string>();
+  for (const day of plan?.days ?? []) for (const e of day.exercises ?? []) if (e?.name?.trim()) names.add(e.name.trim());
+  const general = [...names].filter((n) => !hasWrittenGuide(n));
+  return { total: names.size, specific: names.size - general.length, general };
+}
 
 // ---------- Cardio ----------
 

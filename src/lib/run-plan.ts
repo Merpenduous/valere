@@ -2,6 +2,7 @@
 // rolling the running program on to a new week, and telling which part of a
 // day (the lifts, the run) has been done. Everything here is rule-based and
 // works with no network, so it behaves the same in demo mode.
+import { liftKind } from './coach';
 import { blackoutsOf, DAY_NAMES, mondayOf, moveDays, scheduleDays } from './plan';
 import { lastWeekRuns, matchWeekRuns, plannedRuns, runDone, type RunTick, weekRuns } from './run';
 import {
@@ -370,17 +371,50 @@ export function leftOffNote(unplaced: PlanRun[], why: LeftOffReason | null | und
   return `Left off this week: ${listWords(names)}. ${reason} ${one ? 'It does' : 'They do'} not count as missed.`;
 }
 
+/** Core work. It rides along on any kind of day, so it does not make a leg day a full-body day. */
+const CORE_MOVE = /plank|dead ?bug|bird ?dog|carry|crunch|sit-?up|hollow|pallof|twist|woodchop|knee raise|leg raise|mountain climber|superman|core/i;
+
+/**
+ * True when the plan has lifting days and every one of them is a full-body
+ * day: leg work and upper-body work in the same session. Days with no lifts
+ * (rest, or a run alone) are not lifting days. A plan with a leg day and an
+ * upper-body day, or with a day of leg work only, is not all full-body.
+ */
+export function allFullBodyDays(days: { exercises?: { name: string }[] }[] | null | undefined): boolean {
+  const lifting = (days ?? []).filter((d) => (d.exercises ?? []).length > 0);
+  return (
+    lifting.length > 0 &&
+    lifting.every((d) => {
+      const names = (d.exercises ?? []).map((e) => e.name);
+      return names.some((n) => liftKind(n) === 'lower') && names.some((n) => liftKind(n) === 'upper' && !CORE_MOVE.test(n));
+    })
+  );
+}
+
+const LEG_DAY_LINES: PlacementCompromise[] = ['after_leg_day', 'on_leg_day'];
+
 /**
  * What the week's runs had to give up, in plain words, or null when
  * everything fit. Runs that were left off come first (which ones and why),
- * then every rule that gave way, the most important first. Nothing is left
- * out: a week with no rest day always says so.
+ * then every rule that gave way, the most important first. A week with no
+ * rest day always says so.
+ *
+ * `liftDays` are the plan's days. When every lifting day is a full-body day,
+ * the two leg-day lines are left out: every lift is then leg work, so a hard
+ * run beside a lifting day is how the week is built, not something this week
+ * gave up, and the line would show most weeks. A plan with leg days of its
+ * own keeps them, and so does a call that passes no days. Only the sentence
+ * changes: the runs are placed, and the compromises reported, as before.
  */
-export function placementNote(result: Pick<RunPlan, 'unplaced' | 'compromises' | 'leftOff'>): string | null {
+export function placementNote(
+  result: Pick<RunPlan, 'unplaced' | 'compromises' | 'leftOff'>,
+  liftDays?: { exercises?: { name: string }[] }[] | null,
+): string | null {
   const parts: string[] = [];
   const left = leftOffNote(result.unplaced, result.leftOff);
   if (left) parts.push(left);
-  for (const c of COMPROMISE_ORDER) if (result.compromises.includes(c)) parts.push(COMPROMISE_TEXT[c]);
+  const quiet = liftDays && allFullBodyDays(liftDays) ? LEG_DAY_LINES : [];
+  for (const c of COMPROMISE_ORDER) if (result.compromises.includes(c) && !quiet.includes(c)) parts.push(COMPROMISE_TEXT[c]);
   return parts.length ? parts.join(' ') : null;
 }
 
@@ -458,14 +492,14 @@ const HOLD_NOTE_FROM_MIN = 3;
 function weekPlacementNote(plan: WeeklyPlan, answers: OnboardingAnswers | null | undefined, today: Date, sessions: WorkoutSession[]): string | null {
   if (!answers?.runner) return null;
   const ruled = replaceRuns(plan, answers, today, sessions);
-  if (JSON.stringify(placedRuns(plan)) === JSON.stringify(placedRuns(ruled.plan))) return placementNote(ruled);
+  if (JSON.stringify(placedRuns(plan)) === JSON.stringify(placedRuns(ruled.plan))) return placementNote(ruled, plan.days);
   const actual = planPlacement(plan, answers, today);
   // A run of the week that is not on the plan but was done all the same (under an earlier version of the week, say) is done, not missing.
   // The runs on the plan are matched with the logged runs first, so one logged run never covers for two.
   const onPlan = plannedRuns(plan);
   const matched = matchWeekRuns([...onPlan, ...actual.unplaced.map((run) => ({ run }))], weekRuns(sessions, mondayOf(today)));
   const open = matched.slice(onPlan.length).filter((m) => m.status !== 'done').map((m) => m.run);
-  return placementNote({ ...actual, unplaced: open });
+  return placementNote({ ...actual, unplaced: open }, plan.days);
 }
 
 // ---------- What has been done ----------

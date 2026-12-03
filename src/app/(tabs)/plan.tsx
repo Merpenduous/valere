@@ -41,7 +41,8 @@ export default function PlanScreen() {
   });
   const [rebuilding, setRebuilding] = useState(false);
   const [swapping, setSwapping] = useState<string | null>(null);
-  const [swapNote, setSwapNote] = useState<{ dayId: string; text: string } | null>(null);
+  // What the last swap did, shown under its day. `swapped` is the move that came in, so its guide is one tap away.
+  const [swapNote, setSwapNote] = useState<{ dayId: string; text: string; swapped?: { name: string; cue: string } } | null>(null);
   // Editing which weekdays the plan uses.
   const [picks, setPicks] = useState<number[] | null>(null);
   const [savingDays, setSavingDays] = useState(false);
@@ -170,6 +171,7 @@ export default function PlanScreen() {
     try {
       await store.savePlan(replaceExercise(plan, day.id, index, next));
       await reload();
+      setSwapNote({ dayId: day.id, text: `Swapped ${current.name} for ${next.name}.`, swapped: { name: next.name, cue: next.cue } });
     } catch {
       setSwapNote({ dayId: day.id, text: 'Could not swap that one. Try again.' });
     } finally {
@@ -354,7 +356,12 @@ export default function PlanScreen() {
                 </View>
               );
             })}
-            {swapNote?.dayId === day.id ? <Text style={type.small}>{swapNote.text}</Text> : null}
+            {swapNote?.dayId === day.id ? (
+              <View style={styles.swapNote} accessibilityLiveRegion="polite">
+                <Text style={[type.small, { flexShrink: 1 }]}>{swapNote.text}</Text>
+                {swapNote.swapped ? <HowToLink name={swapNote.swapped.name} cue={swapNote.swapped.cue} /> : null}
+              </View>
+            ) : null}
             {isNext || paused ? (
               <Button
                 label={
@@ -455,6 +462,7 @@ const styles = StyleSheet.create({
     borderColor: colors.line,
   },
   swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft },
+  swapNote: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: 4 },
   dots: { flexDirection: 'row', gap: 3 },
   dot: { width: 6, height: 6, borderRadius: 3 },
   dayOff: { backgroundColor: colors.ink, borderColor: colors.ink },

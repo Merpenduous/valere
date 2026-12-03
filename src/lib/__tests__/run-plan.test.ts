@@ -5,6 +5,7 @@ import { groupCardioFromPlan } from '../group-log';
 import { buildRulePlan, isValidPlan, moveDays, ruleCardio, scheduleDays, todaysDay, withRuleCardio, withSchedule } from '../plan';
 import { generatePlan } from '../plan-service';
 import {
+  allFullBodyDays,
   dayParts,
   ensureRunWeek,
   placementNote,
@@ -172,7 +173,13 @@ describe('withRuns', () => {
     const note = placementNote(res);
     expect(note).toMatch(/Left off this week: 2 easy runs\. There was no open day for them this week\./);
     expect(note).toMatch(/is an easy run this week/);
-    expect(runWeekNote(res.plan, tight, WEEK1, [])).toBe(note);
+    // The starter plan lifts full body every time, so the screen leaves the leg-day line out and keeps the rest.
+    expect(note).toMatch(/shares a day with leg work/);
+    const shown = runWeekNote(res.plan, tight, WEEK1, []);
+    expect(shown).toBe(placementNote(res, res.plan.days));
+    expect(shown).toMatch(/Left off this week: 2 easy runs\./);
+    expect(shown).toMatch(/is an easy run this week/);
+    expect(shown).not.toMatch(/leg/);
   });
 
   it('says nothing when the week fits, and nothing for someone who does not run', () => {
@@ -183,6 +190,83 @@ describe('withRuns', () => {
     expect(runWeekNote(lifts(lifter), null, WEEK1, [])).toBeNull();
     expect(placementNote({ unplaced: [], compromises: ['on_leg_day', 'no_rest_day'] })).toMatch(/no day without a run or a lift/);
     expect(placementNote({ unplaced: [], compromises: ['on_leg_day'] })).toMatch(/shares a day with leg work/);
+  });
+
+  describe('the leg-day line', () => {
+    const ex = (...names: string[]) => ({ exercises: names.map((name) => ({ name })) });
+    const full = ex('Goblet squat', 'Dumbbell bench press', 'Seated cable row', 'Plank');
+    const legs = ex('Barbell back squat', 'Romanian deadlift', 'Leg curl', 'Calf raise', 'Plank');
+    const upper = ex('Dumbbell bench press', 'Lat pulldown', 'Biceps curl');
+    const LEG_LINES = ['after_leg_day', 'on_leg_day'] as const;
+
+    it('knows a plan of full-body days from one with leg days of its own', () => {
+      expect(allFullBodyDays([full, full, full])).toBe(true);
+      // Days with no lifts (rest, or a run alone) do not count either way.
+      expect(allFullBodyDays([full, ex(), full, {}])).toBe(true);
+      expect(allFullBodyDays([legs, upper, legs, upper])).toBe(false);
+      expect(allFullBodyDays([full, full, upper])).toBe(false);
+      expect(allFullBodyDays([full, legs])).toBe(false);
+      // Core and calf work on a leg day do not make it full body.
+      expect(allFullBodyDays([legs])).toBe(false);
+      expect(allFullBodyDays([ex('Bodyweight squat', 'Dead bug', 'Side plank')])).toBe(false);
+      expect(allFullBodyDays([upper, upper])).toBe(false);
+      // No lifting at all is not "all full body".
+      expect(allFullBodyDays([])).toBe(false);
+      expect(allFullBodyDays([ex(), {}])).toBe(false);
+      expect(allFullBodyDays(null)).toBe(false);
+      expect(allFullBodyDays(undefined)).toBe(false);
+    });
+
+    it('counts every starter plan as all full body', () => {
+      for (const equipment of ['gym', 'dumbbells', 'bodyweight'] as const) {
+        for (const daysPerWeek of [2, 3, 4, 5] as const) {
+          for (const minutes of [30, 45, 60] as const) {
+            const plan = lifts({ ...lifter, equipment, daysPerWeek, minutes });
+            expect([equipment, daysPerWeek, minutes, allFullBodyDays(plan.days)]).toEqual([equipment, daysPerWeek, minutes, true]);
+          }
+        }
+      }
+    });
+
+    it('is left out when every lifting day is full body, and only then', () => {
+      for (const c of LEG_LINES) {
+        expect(placementNote({ unplaced: [], compromises: [c] }, [full, full, full])).toBeNull();
+        expect(placementNote({ unplaced: [], compromises: [c] }, [legs, upper, legs])).toMatch(/leg/);
+        expect(placementNote({ unplaced: [], compromises: [c] }, [full, upper])).toMatch(/leg/);
+        // Asked without the plan's days, it says everything, as it always did.
+        expect(placementNote({ unplaced: [], compromises: [c] })).toMatch(/leg/);
+        expect(placementNote({ unplaced: [], compromises: [c] }, null)).toMatch(/leg/);
+        expect(placementNote({ unplaced: [], compromises: [c] }, [])).toMatch(/leg/);
+      }
+      expect(placementNote({ unplaced: [], compromises: [...LEG_LINES] }, [legs, upper])).toBe(placementNote({ unplaced: [], compromises: [...LEG_LINES] }));
+    });
+
+    it('takes nothing else out of the note', () => {
+      const all = ['hard_runs_close', 'long_run_eased', 'quality_made_easy', 'long_run_day', 'long_run_day_gone', 'long_run_before_race', 'no_rest_day'] as const;
+      const easy = planRunWeek(racer, answers, WEEK1).runs.filter((r) => r.kind === 'easy').slice(0, 1);
+      const rest = { unplaced: easy, leftOff: 'no_open_day' as const, compromises: [...all] };
+      expect(easy).toHaveLength(1);
+      expect(placementNote({ ...rest, compromises: [...all, ...LEG_LINES] }, [full, full])).toBe(placementNote(rest));
+      expect(placementNote(rest, [full, full])).toBe(placementNote(rest));
+      expect(placementNote(rest)).toMatch(/^Left off this week: one easy run\./);
+      expect(placementNote(rest)).toMatch(/no day without a run or a lift/);
+    });
+
+    it('does not show on the screen for a starter plan, whose runs still sit where they did', () => {
+      const a: OnboardingAnswers = { ...lifter, runner: racer };
+      const res = replaceRuns(lifts(a), a, WEEK1, []);
+      // The rules gave something up beside a lifting day, and still say so in what they return.
+      expect(res.compromises.some((c) => c === 'after_leg_day' || c === 'on_leg_day')).toBe(true);
+      expect(placementNote(res)).toMatch(/leg/);
+      expect(allFullBodyDays(res.plan.days)).toBe(true);
+      expect(runWeekNote(res.plan, a, WEEK1, []) ?? '').not.toMatch(/leg/);
+      // The same week with one lifting day turned into an upper-body day has a leg day of its own again.
+      const first = liftDays(res.plan)[0].id;
+      const split: WeeklyPlan = { ...res.plan, days: res.plan.days.map((d) => (d.id === first ? { ...d, exercises: d.exercises.filter((e) => !/squat|deadlift|bridge|lunge|step|thrust|leg/i.test(e.name)) } : d)) };
+      expect(allFullBodyDays(split.days)).toBe(false);
+      const again = replaceRuns(split, a, WEEK1, []);
+      expect(runWeekNote(again.plan, a, WEEK1, [])).toBe(placementNote(again));
+    });
   });
 
   it('leaves the cardio finisher off every day while someone follows the running program', () => {

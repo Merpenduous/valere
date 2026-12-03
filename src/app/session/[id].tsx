@@ -3,6 +3,7 @@ import { Fragment, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { CardioFields } from '@/components/cardio-fields';
+import { HowToLink } from '@/components/how-to-link';
 import { RunFeel } from '@/components/run-feel';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
@@ -142,6 +143,7 @@ function Editor({ session }: { session: WorkoutSession }) {
       {exercises.map((name) => (
         <Card key={name}>
           <Text style={type.heading}>{name}</Text>
+          <HowToLink name={name} />
           <View style={styles.headRow}>
             <Text style={[type.label, { width: 44 }]}>SET</Text>
             <Text style={[type.label, styles.cell]}>LB</Text>
