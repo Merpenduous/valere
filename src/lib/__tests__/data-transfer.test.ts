@@ -220,11 +220,13 @@ describe('runs in exports and imports', () => {
   });
 
   it('backup carries the running program, rebuilt from the fields Valere knows', () => {
-    expect(parseImport(backup(profile(runner)), me).runner).toEqual(runner);
+    // Restored in the week the program had reached. Without a fixed day the dates are tidied against the real clock (a start more than five years back is moved).
+    const then = { ...me, now: new Date(`${runner.stepWeek}T12:00:00`) };
+    expect(parseImport(backup(profile(runner)), then).runner).toEqual(runner);
     const extra = { ...runner, admin: true, userId: 'someone-else', notes: 'x'.repeat(5000) };
-    expect(parseImport(backup(profile(extra)), me).runner).toEqual(runner);
+    expect(parseImport(backup(profile(extra)), then).runner).toEqual(runner);
     const loose = { ...runner, runDays: [5, 9, 'x', 1, 1, -1], longRunDay: 12, raceDate: 'soon', lighter: 'yes' };
-    expect(parseImport(backup(profile(loose)), me).runner).toEqual({
+    expect(parseImport(backup(profile(loose)), then).runner).toEqual({
       goal: '10k',
       ability: 'run_15min',
       runsPerWeek: 3,

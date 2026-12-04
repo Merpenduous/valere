@@ -1,4 +1,4 @@
-// Running progress: what the running page and the Running card on Progress
+// Running progress: what the running page and the Running entry on Progress
 // show about the runs someone has logged. Pure functions only. Every one that
 // depends on today takes `now`, and weeks run Monday to Sunday in local time,
 // like everywhere else in the app.
