@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import { buildRulePlan, ruleCardio, withRuleCardio } from '../plan';
 import { generatePlan } from '../plan-service';
@@ -90,7 +90,7 @@ describe('newRunnerProfile', () => {
         if (validateRunnerForm(f, lifter, TODAY).length) continue;
         allowed++;
         const runner = newRunnerProfile(f, TODAY);
-        expect(cleanRunnerProfile(runner)).toEqual(runner);
+        expect(cleanRunnerProfile(runner, TODAY)).toEqual(runner);
         expect(runner).toMatchObject({ goal, ability, runsPerWeek: 4, runDays: [1, 3, 5], raceDate: '2027-03-14', surface: 'treadmill', step: 0, startedOn: MONDAY, stepWeek: MONDAY });
         // The program can plan its first week from it.
         const week = planRunWeek(runner, lifter, TODAY);
@@ -390,13 +390,37 @@ describe('stopRunnerPlan', () => {
     expect(out.plan.days.every((d) => d.cardio?.length === 1 && d.cardio[0].name === ruleCardio(lifter)!.name)).toBe(true);
   });
 
-  it('gives a plan built for a runner the finisher a non-runner would have', async () => {
-    const answers = { ...lifter, runner };
-    const built = await generatePlan(answers, false);
-    expect(runsOf(built)).toHaveLength(3);
-    const out = stopRunnerPlan(answers, built);
-    expect(out.plan.days).toEqual((await generatePlan(lifter, false)).days);
-    expect(out.plan.rationale).toMatch(/Each day ends with 12 minutes of incline walk/);
+  describe('on a plan from generatePlan', () => {
+    // generatePlan reads the clock, and a week set out from Friday on leaves runs off on purpose. So the day is fixed here.
+    beforeEach(() => {
+      jest.useFakeTimers({ now: TODAY });
+    });
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('gives a plan built for a runner the finisher a non-runner would have', async () => {
+      const answers = { ...lifter, runner };
+      const built = await generatePlan(answers, false);
+      expect(built.weekStart).toBe(MONDAY);
+      expect(runsOf(built)).toHaveLength(3);
+      const out = stopRunnerPlan(answers, built);
+      expect(out.plan.days).toEqual((await generatePlan(lifter, false)).days);
+      expect(out.plan.rationale).toMatch(/Each day ends with 12 minutes of incline walk/);
+    });
+
+    it('does so whatever day of the week the plan was built on', async () => {
+      const answers = { ...lifter, runner };
+      for (let day = 0; day < 7; day++) {
+        jest.setSystemTime(new Date(2026, 10, 16 + day, 9, 0));
+        const built = await generatePlan(answers, false);
+        expect(built.days.some(hasRun)).toBe(true);
+        const out = stopRunnerPlan(answers, built);
+        expect(out.plan.days.some(hasRun)).toBe(false);
+        expect(out.plan.days).toEqual((await generatePlan(lifter, false)).days);
+        expect(out.plan.rationale).toMatch(/Each day ends with 12 minutes of incline walk/);
+      }
+    });
   });
 
   it('adds no finisher when the goals don’t call for one', () => {

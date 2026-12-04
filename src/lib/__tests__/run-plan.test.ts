@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import { formFromPlan } from '../cardio';
 import { groupCardioFromPlan } from '../group-log';
@@ -353,13 +353,45 @@ describe('moving the lifting days of a plan with runs', () => {
 });
 
 describe('generatePlan on the built-in rules', () => {
+  // generatePlan reads the clock, and a week set out from Friday on leaves runs off on purpose. So the day is fixed here.
+  beforeEach(() => {
+    jest.useFakeTimers({ now: WEEK1 });
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
   it('gives a runner this week’s runs and no finisher', async () => {
     const plan = await generatePlan(answers, false);
     expect(plan.source).toBe('rules');
+    expect(plan.weekStart).toBe('2026-11-16');
     expect(liftDays(plan)).toHaveLength(3);
     expect(runsOf(plan)).toHaveLength(3);
     expect(plainCardio(plan)).toEqual([]);
     expect(isValidPlan(plan)).toBe(true);
+  });
+
+  it('gives a runner a plan on every day of the week, at any hour, with the runs the days left have room for', async () => {
+    // Lifts on Monday, Wednesday and Friday. From Friday on there is no room for all three runs without squeezing them in.
+    const wanted = [3, 3, 3, 3, 2, 2, 1];
+    for (let day = 0; day < 7; day++) {
+      for (const [h, m] of [[0, 1], [9, 0], [23, 59]]) {
+        const now = new Date(2026, 10, 16 + day, h, m);
+        jest.setSystemTime(now);
+        const plan = await generatePlan(answers, false);
+        expect(isValidPlan(plan)).toBe(true);
+        expect(plan.weekStart).toBe('2026-11-16');
+        expect(liftDays(plan).map((d) => d.dayOfWeek)).toEqual([0, 2, 4]);
+        expect(plainCardio(plan)).toEqual([]);
+        expect(runsOf(plan)).toHaveLength(wanted[day]);
+        // No run goes on a day that has passed,
+        expect(runDays(plan).every((d) => d.dayOfWeek >= day)).toBe(true);
+        // and a run that is left off is never dropped silently: the plan screen says which and why.
+        const note = runWeekNote(plan, withSchedule(answers), now, []);
+        if (wanted[day] === 3) expect(note).toBeNull();
+        else expect(note).toMatch(/^Left off this week: (one run\/walk session|2 run\/walk sessions)\. The week was already part-way through/);
+      }
+    }
   });
 
   it('gives everyone else exactly the plan they got before', async () => {
