@@ -51,6 +51,17 @@ export default function PlanScreen() {
   const [pendingBlackouts, setPendingBlackouts] = useState<number[] | null>(null);
 
   if (loading && !data) return <Loading />;
+  // Cardio that isn't on the plan (a walk on a rest day, a bike ride) is logged from here, plan or no plan.
+  const logCardio = (style?: { flex: number }) => (
+    <Button
+      label="Log cardio"
+      variant="outline"
+      icon={<Icon name="plus" color={colors.blue} size={18} />}
+      accessibilityHint="Add a treadmill, bike, rower or other cardio session you did, on any day."
+      onPress={() => router.push('/cardio')}
+      style={style}
+    />
+  );
   const plan = data?.plan;
   if (!plan) {
     return (
@@ -58,6 +69,7 @@ export default function PlanScreen() {
         <Text style={type.display}>Your plan</Text>
         <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
         <Button label="Set up my plan" onPress={() => router.push('/onboarding')} />
+        {logCardio()}
       </Screen>
     );
   }
@@ -277,17 +289,24 @@ export default function PlanScreen() {
             style={{ flex: 1 }}
           />
         </View>
-      ) : answers ? (
-        <Button
-          label="Edit days"
-          variant="ghost"
-          accessibilityHint={running ? 'Choose which days of the week you lift. Your runs are placed around them.' : 'Choose which days of the week you train.'}
-          onPress={() => {
-            setDayNote(null);
-            setPicks(liftDays.map((day) => day.dayOfWeek).filter((day) => !blocked.has(day)).sort((a, b) => a - b));
-          }}
-        />
-      ) : null}
+      ) : (
+        // The week's own actions sit right under the week: move the days, or add cardio that isn't on the plan.
+        <View style={styles.editRow}>
+          {answers ? (
+            <Button
+              label="Edit days"
+              variant="ghost"
+              accessibilityHint={running ? 'Choose which days of the week you lift. Your runs are placed around them.' : 'Choose which days of the week you train.'}
+              onPress={() => {
+                setDayNote(null);
+                setPicks(liftDays.map((day) => day.dayOfWeek).filter((day) => !blocked.has(day)).sort((a, b) => a - b));
+              }}
+              style={{ flex: 1 }}
+            />
+          ) : null}
+          {logCardio({ flex: 1 })}
+        </View>
+      )}
 
       {runNote ? <Tip>{runNote}</Tip> : null}
 
@@ -432,12 +451,6 @@ export default function PlanScreen() {
         onPress={() => router.push('/runner')}
       />
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
-      <Button
-        label="Log cardio"
-        variant="outline"
-        accessibilityHint="Add a treadmill, bike, rower or other cardio session."
-        onPress={() => router.push('/cardio')}
-      />
       <Button
         label="Import or export workouts"
         variant="outline"

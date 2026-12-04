@@ -8,6 +8,8 @@ import { newSessionId } from '@/components/workout-logger';
 import { space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type CardioForm, cardioTitle, emptyForm, formFromPlan, fromForm, lastCardioOn } from '@/lib/cardio';
+import { RUNNING_ID } from '@/lib/exercise-progress';
+import { saveProgressPick } from '@/lib/progress-pick';
 import type { Store } from '@/lib/store';
 import type { CardioEntry, PlanDay, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -96,6 +98,8 @@ function Logger({ store, forUser, name, day, base, history }: LoggerProps) {
           cardio: entries,
         });
       }
+      // Progress opens on what was just logged, so it is there to see.
+      if (!base && forUser === store.userId) saveProgressPick(store.userId, entries[0].run ? RUNNING_ID : `cardio:${entries[0].machine}`);
       done();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
