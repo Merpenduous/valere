@@ -369,6 +369,8 @@ export class FirestoreStore implements Store {
       finishedAt: x.finishedAt ?? null,
       sets: (x.sets ?? []) as LoggedSet[],
       cardio: (x.cardio ?? []) as CardioEntry[],
+      ...(x.feel === 'good' || x.feel === 'ok' || x.feel === 'bad' ? { feel: x.feel } : {}),
+      ...(x.short === true ? { short: true } : {}),
     };
   }
 
@@ -426,6 +428,8 @@ export class FirestoreStore implements Store {
       finishedAt: s.finishedAt,
       sets,
       cardio: (s.cardio ?? []).map(cleanEntry),
+      ...(s.feel ? { feel: s.feel } : {}),
+      ...(s.short ? { short: true } : {}),
     });
     batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
       loggedBy,

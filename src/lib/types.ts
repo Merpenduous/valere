@@ -197,6 +197,8 @@ export type PlanDay = {
 
 export type WeeklyPlan = {
   weekStart: string; // ISO date (Monday)
+  /** When this set of workouts was first put on the calendar (ISO time), so a day before it is never called missed. Older plans don't have it. */
+  startedOn?: string;
   rationale: string;
   days: PlanDay[];
   source: 'ai' | 'rules';
@@ -244,7 +246,13 @@ export type WorkoutSession = {
   sets: LoggedSet[];
   /** Cardio done in this workout. Older workouts don't have it. */
   cardio?: CardioEntry[];
+  /** How the workout felt while doing it, asked now and then on the finish screen. Left out when it was not asked or answered. */
+  feel?: WorkoutFeel | null;
+  /** The short version of the day was done. It counts the same as the full one. */
+  short?: boolean;
 };
+
+export type WorkoutFeel = 'good' | 'ok' | 'bad';
 
 export type Profile = {
   id: string;
