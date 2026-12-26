@@ -777,6 +777,9 @@ function readBackup(text: string, userId: string, now: Date): ImportResult {
           effort: x.effort ?? null,
         })),
       cardio: (s.cardio ?? []).filter((c) => c && typeof c.durationSec === 'number').map(cleanEntry),
+      // Left out when missing, as in older backups.
+      ...(s.feel === 'good' || s.feel === 'ok' || s.feel === 'bad' ? { feel: s.feel } : {}),
+      ...(s.short === true ? { short: true } : {}),
     });
   }
   const plan = data.plan == null ? null : cleanBackupPlan(data.plan);
