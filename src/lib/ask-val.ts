@@ -95,25 +95,35 @@ const STOP: Warning = {
 const CRISIS_WORDS = [
   /\b(kill|killing) (myself|my self)\b/,
   /\b(hurt|hurting|harm|harming|cut|cutting) myself on purpose\b/,
-  /\bsuicid/,
+  // A thumbless grip and a running drill go by this word too.
+  /\bsuicid(?!es\b|e (?:grip|sprint|drill))/,
   /\bself[ -]?harm/,
-  /\bend my life\b/,
+  /\b(end|take|ending|taking) my (own )?life\b/,
+  /\bend it all\b/,
+  /\bbetter off (dead|without me)\b/,
+  /\b(been|keep|started) cutting myself\b(?! some slack)/,
   /\b(want|wanna|wish|ready) (to )?(die|be dead|i was dead|i were dead)\b/,
-  /\b(don['’]?t|do not|no longer) want to (live|be alive|be here anymore)\b/,
+  /\b(don['’]?t|do not|no longer) (want to|wanna) (live|be alive|be here anymore)\b/,
   /\bno reason to live\b/,
 ];
 /** "I want to hurt myself", but not "I don’t want to hurt myself" or "how do I not hurt myself", which is what a careful beginner asks. */
-const HURT_SELF = /(.{0,25})\b(want to|wanna|urge to|feel like|thinking (?:about|of)) (?:hurt|harm|cut)(?:ting|ing)? myself\b/;
-const NOT_THAT = /\b(don['’]?t|do not|didn['’]?t|not|never|without)\b[^.?!]*$/;
+const HURT_SELF = /(.{0,25})\b(want to|wanna|urge to|feel like|thinking (?:about|of)) (?:hurt|harm|cut)(?:ting|ing)? myself\b(?! some slack)/;
+/** Right before it, with a word or two between at most: "I don’t know why, but I want to" is no such no. */
+const NOT_THAT = /\b(don['’]?t|do not|didn['’]?t|not|never|without)(?: \w+){0,2} $/;
 
 const EMERGENCY_WORDS = [
-  /\bchest\b(?![ -]?(?:press|fly|flye|flies|day|workout|exercise|supported|muscle)).{0,20}\b(pains?|painful|tight|tightness|pressure|hurts?|hurting|crushing)\b/,
-  /\b(pains?|tightness|pressure)\b.{0,20}\bchest\b/,
+  // Not the exercises named after it, and not "chest up", which is a cue.
+  /\bchest\b(?![ -]?(?:press|fly|flye|flies|day|workout|exercise|supported|muscle))(?! (?:up|out|high|tall)\b).{0,20}\b(pains?|painful|tight|tightness|pressure|hurts?|hurting|crushing)\b/,
+  /\b(pains?|tightness|pressure)\b.{0,20}\bchest\b(?![ -]?(?:press|fly|flye|flies|day|workout|exercise|supported))/,
+  /\btight chest\b(?! (?:stretch|muscle))/,
+  /\bheart\b.{0,12}\b(hurts?|hurting|pains?)\b/,
   /\bheart attack\b/,
   /\bfaint(ed|ing|s)?\b/,
   /\bpass(ed|ing)? out\b/,
-  /\bblack(ed|ing)? out\b/,
-  /\bcollaps(e|ed|ing)\b/,
+  // People black out days on their plan, and knees collapse in on a squat. Neither is an emergency.
+  /(\b(i|and|then|just|nearly|almost|about to|going to|gonna|might) black(ed)?|\bblacking) out\b(?! (?:(?:a|my|the|some|every|this|next) )?(?:mon|tues|wednes|thurs|fri|satur|sun|day|weekend))/,
+  /\b(i|just|nearly|almost|suddenly) collapsed\b/,
+  /\bi['’]?(m| am|ll| will| might) (about to |going to |gonna )?collapse\b/,
   /\b(can['’]?t|cannot|can not|couldn['’]?t|unable to|trouble|hard to|struggling to) (breathe?|breathing|catch my breath|get (any )?air)\b/,
   /\b(slurred|slurring)\b/,
   /\b(face|arm|leg|side)\b.{0,15}\b(went|gone|is|feels?) (suddenly )?(numb|weak|drooping)\b.{0,20}\b(suddenly|one side)\b/,
@@ -124,7 +134,8 @@ const STOP_WORDS = [
   /\bpain\b.{0,12}\b(sharp|stabbing|shooting|severe)\b/,
   /\b(dizzy|dizziness|light[ -]?headed|vertigo)\b/,
   /\b(numb|numbness|pins and needles)\b/,
-  /\b(heard|felt) (a|something) (pop|snap|tear)\b/,
+  /\b(heard|felt|feel) (a|something) (pop|snap|tear)\b/,
+  /\bpalpitations?\b/,
   /\b(swollen|swelling)\b/,
   /\b(dark|brown|cola)[ -]?(colou?red )?(pee|urine)\b/,
 ];
@@ -142,5 +153,9 @@ export function warningIn(question: string): Warning | null {
   return STOP_WORDS.some((w) => w.test(text)) ? STOP : null;
 }
 
-/** The title over an answer from Val that says to see someone. */
-export const SEE_DOCTOR_TITLE = STOP.title;
+/**
+ * The title over an answer from Val that says to see someone. The answer may be
+ * about an injury, a pregnancy, food or a very low day, so it has to be kind to
+ * all of them. What to stop, or whom to call, is in the answer.
+ */
+export const SEE_DOCTOR_TITLE = 'Please talk to someone about this';

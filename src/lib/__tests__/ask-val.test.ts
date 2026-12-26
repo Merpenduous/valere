@@ -65,17 +65,22 @@ describe('words that do not wait for a server', () => {
       "I can't breathe properly",
       'trouble breathing after a set',
       'sudden numbness in my arm',
+      'I collapsed after my last set',
+      'I was squatting and blacked out',
+      'I keep blacking out',
+      'my heart hurts when I run',
+      'I get a tight chest on the bike',
     ]) {
       expect([q, warningIn(q)?.kind]).toEqual([q, 'emergency']);
     }
   });
   it('sharp pain, dizziness and swelling mean stop and get it checked', () => {
-    for (const q of ['Sharp pain in my knee', 'I get dizzy on deadlifts', 'feeling light headed', 'my fingers go numb', 'I felt a pop in my shoulder', 'my ankle is swollen', 'why is my urine dark? I mean dark urine']) {
+    for (const q of ['Sharp pain in my knee', 'I get dizzy on deadlifts', 'feeling light headed', 'my fingers go numb', 'I felt a pop in my shoulder', 'my ankle is swollen', 'why is my urine dark? I mean dark urine', 'I get palpitations']) {
       expect([q, warningIn(q)?.kind]).toEqual([q, 'stop']);
     }
   });
   it('a person who may be in danger gets kind words and someone to call', () => {
-    for (const q of ['I want to hurt myself', 'I keep thinking about hurting myself', 'I cut myself on purpose', 'i want to die', 'thinking about suicide', "I don't want to be alive"]) {
+    for (const q of ['I want to hurt myself', 'I keep thinking about hurting myself', 'I cut myself on purpose', 'i want to die', 'thinking about suicide', "I don't want to be alive", 'I don’t know why but I want to hurt myself', 'I don’t know, I want to hurt myself', 'I have been cutting myself', 'I want to end it all', 'I dont wanna live']) {
       const w = warningIn(q);
       expect([q, w?.kind]).toEqual([q, 'crisis']);
       expect(w?.lines.join(' ')).toMatch(/988/);
@@ -98,6 +103,19 @@ describe('words that do not wait for a server', () => {
       'Will I hurt myself if my back rounds?',
       'How do I make sure I do not hurt myself deadlifting?',
       'Chest press hurts my shoulders a bit',
+      // Things lifters say that only sound alarming. A card that cries wolf is one nobody reads.
+      'Why do my knees collapse inward when I squat?',
+      'My arms collapse at the bottom of a push-up',
+      'Can I black out Fridays on my plan?',
+      'How do I black out a day?',
+      'Why is Friday blacked out?',
+      'I blacked out a day by mistake',
+      'Should I keep my chest up and core tight?',
+      'How do I stop shoulder pain when I do chest press?',
+      'Is a tight chest stretch ok?',
+      'Is a suicide grip safe on bench?',
+      'I do not really want to hurt myself',
+      'I want to cut myself some slack this week',
     ]) {
       expect([q, warningIn(q)]).toEqual([q, null]);
     }
