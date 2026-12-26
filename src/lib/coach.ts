@@ -281,6 +281,16 @@ function rough(p: Past): boolean {
   return p.effort === 'hard' || (p.reps.length > 0 && Math.min(...p.reps) < p.target - 1);
 }
 
+/**
+ * Every rep was hit but nobody said how it felt. One quiet workout is not a
+ * reason to add weight: wait for an answer, or for a second full workout at it.
+ */
+function unsure(past: Past[]): boolean {
+  if (past[0].effort !== null) return false;
+  const before = past[1];
+  return !before || before.top !== past[0].top || !solid(before) || brokeBetween(past[0], before, LIGHTER_DAYS);
+}
+
 function fmtDate(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
@@ -292,7 +302,8 @@ function fmtDate(ms: number): string {
  *   people 55 and up.
  * - Felt easy: add one step now, whatever the calendar says.
  * - Just right with every rep hit: add one step once enough days have passed
- *   since the last jump (see progressionFor); otherwise hold.
+ *   since the last jump (see progressionFor); otherwise hold. With no answer
+ *   on how it felt, that takes two full workouts at the weight (see `unsure`).
  * - Felt hard or missed reps: hold, or drop a step if reps fell well short.
  * - Two rough workouts in a row: back off about 10% and build again.
  * - 10 days or more since the last time: never up. The same weight, about 10%
@@ -381,7 +392,7 @@ export function suggestLoad(
         plan: next < goal ? `You are on your way back to ${goal}.` : paceText(p),
       };
     }
-    if (!tired && (last.effort === 'easy' || (solid({ ...last, target: base }) && due))) {
+    if (!tired && (last.effort === 'easy' || (solid({ ...last, target: base }) && due && !unsure(past)))) {
       const next = base + p.step;
       return { weightLb: null, reps: next, change: 'up', reason: `Last time: ${best} ${unit}. Go for ${next} today.`, plan: paceText(p) };
     }
@@ -491,6 +502,15 @@ export function suggestLoad(
   if (last.effort === 'easy' && hitAll) {
     const w = top + p.step;
     return { weightLb: w, reps: target, change: 'up', reason: `${lastLine}, and it felt easy. Try ${w} lb today.`, plan: plan_ };
+  }
+  if (hitAll && now.getTime() >= dueAt && unsure(past)) {
+    return {
+      weightLb: top,
+      reps: target,
+      change: 'hold',
+      reason: `${lastLine}, every rep. Stay at ${top} lb, and tell Val how hard it feels after your last set so the weight can go up.`,
+      plan: plan_,
+    };
   }
   if (hitAll && now.getTime() >= dueAt) {
     const w = top + p.step;

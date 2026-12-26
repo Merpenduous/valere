@@ -105,7 +105,7 @@ function Finish({ store, session, sessions, plan, now }: Props) {
           </View>
           {twice ? (
             <Text style={type.body} accessibilityLiveRegion="polite">
-              Thanks for being honest. The next one will be kept easier. And if there’s a move you don’t like, it’s fine to swap it
+              Thanks for being honest. Val won’t add weight next time. And if there’s a move you don’t like, it’s fine to swap it
               for another while you’re doing it.
             </Text>
           ) : feel ? (
