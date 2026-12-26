@@ -1,6 +1,15 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { computeStats, lastSetsFor, personalRecords, streakWeeks, suggestWeight, weeklyTopWeight } from '../progress';
+import {
+  computeStats,
+  lastSetsFor,
+  nextMilestone,
+  personalRecords,
+  recentWeeks,
+  recentWeeksLabel,
+  suggestWeight,
+  weeklyTopWeight,
+} from '../progress';
 import type { LoggedSet, WorkoutSession } from '../types';
 
 function session(date: string, sets: Partial<LoggedSet>[], finished = true): WorkoutSession {
@@ -18,17 +27,75 @@ function session(date: string, sets: Partial<LoggedSet>[], finished = true): Wor
 
 const now = new Date('2026-11-27T12:00:00'); // Friday
 
-describe('streakWeeks', () => {
-  it('counts consecutive weeks and tolerates no workout yet this week', () => {
-    const s = [session('2026-11-09T10:00:00', [{}]), session('2026-11-16T10:00:00', [{}])];
-    expect(streakWeeks(s, now)).toBe(2);
-    expect(streakWeeks([...s, session('2026-11-24T10:00:00', [{}])], now)).toBe(3);
+describe('recentWeeks', () => {
+  const on = (...dates: string[]) => dates.map((d) => session(`${d}T10:00:00`, [{}]));
+  const label = (dates: string[], at: Date) => recentWeeksLabel(recentWeeks(on(...dates), at)!);
+  const monday = new Date(2026, 10, 23, 7, 0); // Monday morning, nothing done yet this week
+
+  it('keeps the other weeks when one is missed', () => {
+    // Oct 26, Nov 2, (Nov 9 missed), Nov 16, Nov 24
+    const s = ['2026-10-26', '2026-11-02', '2026-11-16', '2026-11-24'];
+    expect(recentWeeks(on(...s), now)).toMatchObject({ trained: 3, of: 4, first: false, thisWeek: true });
+    expect(label(s, now)).toBe('3 of your last 4 weeks');
   });
 
-  it('breaks on a missed week and ignores unfinished sessions', () => {
-    const s = [session('2026-11-02T10:00:00', [{}]), session('2026-11-16T10:00:00', [{}])];
-    expect(streakWeeks(s, now)).toBe(1);
-    expect(streakWeeks([session('2026-11-24T10:00:00', [{}], false)], now)).toBe(0);
+  it('never counts a week that has only just started against you', () => {
+    const s = ['2026-10-26', '2026-11-02', '2026-11-09', '2026-11-16'];
+    expect(recentWeeks(on(...s), monday)).toMatchObject({ trained: 4, of: 4, thisWeek: false });
+    // Sunday night of a week with nothing in it still says the same.
+    expect(label(s, new Date(2026, 10, 29, 23, 0))).toBe('4 of your last 4 weeks');
+    // Once the week is over and was missed, one drops off and three stay.
+    expect(label(s, new Date(2026, 10, 30, 7, 0))).toBe('3 of your last 4 weeks');
+  });
+
+  it('counts from the first workout for someone in their first weeks', () => {
+    expect(label(['2026-11-24'], now)).toBe('Your first week');
+    expect(label(['2026-11-18'], monday)).toBe('Your first week');
+    expect(label(['2026-11-18', '2026-11-24'], now)).toBe('2 of your first 2 weeks');
+    expect(label(['2026-11-11', '2026-11-24'], now)).toBe('2 of your first 3 weeks');
+    // The fourth week on, it is simply the last four.
+    expect(label(['2026-11-04', '2026-11-24'], now)).toBe('2 of your last 4 weeks');
+  });
+
+  it('counts a week once however many workouts it has, and a short one like any other', () => {
+    const s = on('2026-11-16', '2026-11-17', '2026-11-18');
+    expect(recentWeeks(s, now)).toMatchObject({ trained: 1, of: 1 });
+    const short = [{ ...on('2026-11-24')[0], short: true }];
+    expect(recentWeeks([...s, ...short], now)).toMatchObject({ trained: 2, of: 2, thisWeek: true });
+  });
+
+  it('looks ahead after a long time away', () => {
+    const r = recentWeeks(on('2026-03-02', '2026-03-09'), now)!;
+    expect(r).toMatchObject({ trained: 0, of: 4 });
+    expect(recentWeeksLabel(r)).toBe('Ready when you are');
+  });
+
+  it('ignores unfinished, undated and future workouts', () => {
+    expect(recentWeeks([], now)).toBeNull();
+    expect(recentWeeks([session('2026-11-24T10:00:00', [{}], false)], now)).toBeNull();
+    expect(recentWeeks([{ ...on('2026-11-24')[0], startedAt: 'nonsense' }], now)).toBeNull();
+    expect(recentWeeks(on('2026-12-09'), now)).toBeNull();
+  });
+
+  it('lists the window oldest first, across the new year and the clocks changing', () => {
+    expect(recentWeeks(on('2026-12-14', '2026-12-28'), new Date(2027, 0, 6, 9, 0))!.weeks).toEqual([
+      { weekStart: '2026-12-14', trained: true },
+      { weekStart: '2026-12-21', trained: false },
+      { weekStart: '2026-12-28', trained: true },
+    ]);
+    expect(recentWeeks(on('2026-10-19'), new Date(2026, 10, 11, 0, 30))!.weeks.map((w) => w.weekStart)).toEqual(['2026-10-19', '2026-10-26', '2026-11-02']);
+  });
+});
+
+describe('nextMilestone', () => {
+  it('goes up the list, then every 50', () => {
+    expect(nextMilestone(0)).toEqual({ next: 1, previous: 0 });
+    expect(nextMilestone(1)).toEqual({ next: 5, previous: 1 });
+    expect(nextMilestone(24)).toEqual({ next: 25, previous: 12 });
+    expect(nextMilestone(100)).toEqual({ next: 150, previous: 100 });
+    // It stays put while you work toward it.
+    expect(nextMilestone(101)).toEqual({ next: 150, previous: 100 });
+    expect(nextMilestone(150)).toEqual({ next: 200, previous: 150 });
   });
 });
 
@@ -55,9 +122,7 @@ describe('records and charts', () => {
   it('summarizes stats', () => {
     const stats = computeStats(s, now);
     expect(stats.workouts).toBe(3);
-    expect(stats.streakWeeks).toBe(3);
-    // This week only has a bodyweight plank, so volume is down 100% from last week.
-    expect(stats.volumeChangePct).toBe(-100);
+    expect(stats.recent).toMatchObject({ trained: 3, of: 3, first: true });
   });
 });
 

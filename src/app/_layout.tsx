@@ -37,6 +37,7 @@ function RootNavigator() {
         <Stack.Screen name="group/join" options={{ presentation: 'modal' }} />
         <Stack.Screen name="group/log/[userId]" />
         <Stack.Screen name="equipment" />
+        <Stack.Screen name="you" />
         <Stack.Screen name="about-you" />
         <Stack.Screen name="runner" />
         <Stack.Screen name="runs" />

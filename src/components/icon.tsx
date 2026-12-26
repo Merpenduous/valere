@@ -9,6 +9,7 @@ const ICONS = {
   workout: { ios: 'dumbbell.fill', android: 'fitness_center', web: 'fitness_center' },
   progress: { ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' },
   partners: { ios: 'person.2.fill', android: 'group', web: 'group' },
+  you: { ios: 'person.crop.circle.fill', android: 'account_circle', web: 'account_circle' },
   home: { ios: 'house.fill', android: 'home', web: 'home' },
   check: { ios: 'checkmark', android: 'check', web: 'check' },
   play: { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' },

@@ -87,9 +87,6 @@ export default function PartnersScreen() {
           }}
         />
       )}
-      <Button label="Send feedback or vote on ideas" variant="outline" onPress={() => router.push('/feedback')} />
-      <Button label="Your data: export or delete account" variant="ghost" onPress={() => router.push('/data')} />
-      <Button label="Sign out" variant="ghost" onPress={signOut} />
     </Screen>
   );
 }
