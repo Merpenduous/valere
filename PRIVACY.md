@@ -26,7 +26,7 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 
 **Reminders and alerts.** Both are off until you turn them on.
 - *Workout reminders* are set on your phone. The times and days you pick, and which reminders were shown, stay on your phone and are never sent to us.
-- *Partner nudges*: if you turn on alerts for these, we store a push address for your phone (a code that lets a notification reach it), whether it is an iPhone or an Android phone, and how far its clock is from UTC, so you get at most one alert a day from each person. We also keep the last day each person's nudge was sent to your phone. Only you and our server can read the address. It is deleted when you turn the alerts off, sign out, or delete your account.
+- *Partner nudges*: if you turn on alerts for these, we store a push address for your phone (a code that lets a notification reach it), whether it is an iPhone or an Android phone, and how far its clock is from UTC, so you get at most one alert a day from each person. We also keep the last day each person's nudge was sent to your phone. Only you and our server can read the address. It is deleted when you turn the alerts off, sign out, or delete your account. If you sign out with no signal it can’t be deleted right then, so your phone stops accepting these alerts instead.
 
 ## How health data is protected
 

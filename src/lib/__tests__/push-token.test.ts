@@ -7,7 +7,7 @@ jest.mock('../local-storage', () => ({}));
 jest.mock('expo-constants', () => ({ __esModule: true, default: { expoConfig: { extra: { eas: { projectId: 'project' } } } } }));
 jest.mock('../firebase', () => ({ firebase: { db: {} } }));
 
-const mockWorld = { docs: new Map<string, Record<string, unknown>>(), token: 'ExponentPushToken[here]', permission: 'granted', offline: false, writes: 0, gaveUp: 0, asked: [] as unknown[] };
+const mockWorld = { docs: new Map<string, Record<string, unknown>>(), token: 'ExponentPushToken[here]', permission: 'granted', offline: false, lateWrite: false, writes: 0, gaveUp: 0, asked: [] as unknown[] };
 const mockNet = async () => {
   if (mockWorld.offline) throw new Error('offline');
 };
@@ -22,6 +22,7 @@ jest.mock('firebase/firestore', () => ({
     await mockNet();
     mockWorld.writes++;
     mockWorld.docs.set(path, x);
+    if (mockWorld.lateWrite) throw new Error('Took too long.');
   },
   deleteDoc: async (path: string) => {
     await mockNet();
@@ -49,7 +50,7 @@ beforeEach(() => {
     setItem: (k: string, v: string) => void kept.set(k, v),
     removeItem: (k: string) => void kept.delete(k),
   };
-  Object.assign(mockWorld, { docs: new Map(), token: 'ExponentPushToken[here]', permission: 'granted', offline: false, writes: 0, gaveUp: 0, asked: [] });
+  Object.assign(mockWorld, { docs: new Map(), token: 'ExponentPushToken[here]', permission: 'granted', offline: false, lateWrite: false, writes: 0, gaveUp: 0, asked: [] });
 });
 
 describe('this phone’s push address', () => {
@@ -106,6 +107,33 @@ describe('this phone’s push address', () => {
     await expect(forgetPushToken('u')).resolves.toBeUndefined();
     expect(mockWorld.gaveUp).toBe(1);
     expect(kept.has(pushTokenKey('u'))).toBe(false);
+  });
+
+  it('is taken back by a sign-out in the middle of saving it', async () => {
+    const save = savePushToken('u');
+    await forgetPushToken('u');
+    await save;
+    expect(mockWorld.docs.has(PATH)).toBe(false);
+    expect(kept.has(pushTokenKey('u'))).toBe(false);
+  });
+
+  it('is taken back at the next start when it arrived although turning the alerts on seemed to fail', async () => {
+    mockWorld.lateWrite = true;
+    await expect(savePushToken('u')).rejects.toThrow();
+    expect(mockWorld.docs.has(PATH)).toBe(true);
+    // The switch is still off, so nothing may come to this phone.
+    await refreshPushToken('u');
+    expect(mockWorld.docs.has(PATH)).toBe(false);
+  });
+
+  it('goes under its old name too, when the new one never reached the server', async () => {
+    await savePushToken('u');
+    mockWorld.token = 'ExponentPushToken[new]';
+    mockWorld.offline = true;
+    await expect(savePushToken('u')).rejects.toThrow();
+    mockWorld.offline = false;
+    await removePushToken('u');
+    expect(mockWorld.docs.has(PATH)).toBe(false);
   });
 
   it('is not looked for when it was never saved', async () => {
