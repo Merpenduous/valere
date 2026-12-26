@@ -145,16 +145,16 @@ function Editor({ session }: { session: WorkoutSession }) {
           <Text style={type.heading}>{name}</Text>
           <HowToLink name={name} />
           <View style={styles.headRow}>
-            <Text style={[type.label, { width: 44 }]}>SET</Text>
+            <Text style={[type.label, styles.setCol]}>SET</Text>
             <Text style={[type.label, styles.cell]}>LB</Text>
             <Text style={[type.label, styles.cell]}>REPS</Text>
-            <View style={{ width: 60 }} />
+            <View style={styles.removeCol} />
           </View>
           {list
             .filter((r) => r.exercise === name)
             .map((r, i) => (
               <View key={r.key} style={styles.row}>
-                <Text style={[type.body, { width: 44, fontWeight: '700' }]}>{i + 1}</Text>
+                <Text style={[type.body, styles.setCol, { fontWeight: '700' }]}>{i + 1}</Text>
                 <TextInput
                   style={[styles.input, styles.cell]}
                   value={r.weight}
@@ -176,7 +176,7 @@ function Editor({ session }: { session: WorkoutSession }) {
                   accessibilityRole="button"
                   accessibilityLabel={`Remove ${name} set ${i + 1}`}
                   hitSlop={8}
-                  style={{ width: 60, alignItems: 'flex-end' }}>
+                  style={styles.removeCol}>
                   <Text style={[type.small, { color: colors.blue, fontWeight: '700' }]}>Remove</Text>
                 </Pressable>
               </View>
@@ -219,13 +219,18 @@ function Editor({ session }: { session: WorkoutSession }) {
 const styles = StyleSheet.create({
   headRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm, paddingVertical: 4 },
-  cell: { flex: 1 },
+  // The set number and Remove keep a fixed width; the two number boxes share
+  // what is left. minWidth 0 lets a box go narrower than a text field's built-in
+  // width, which otherwise pushed the reps box off the edge of the card.
+  setCol: { width: 28 },
+  removeCol: { width: 60, alignItems: 'flex-end' },
+  cell: { flex: 1, minWidth: 0 },
   input: {
     backgroundColor: colors.bg,
     borderWidth: 1,
     borderColor: colors.line,
     borderRadius: radius.sm,
-    paddingHorizontal: space.md,
+    paddingHorizontal: space.sm,
     paddingVertical: 10,
     fontSize: 16,
     color: colors.ink,
