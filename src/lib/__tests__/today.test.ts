@@ -157,10 +157,12 @@ describe('back after a break', () => {
 
   it('never counts the days away or scolds', () => {
     for (const fresh of [true, false]) {
-      const { title, lines } = comebackWords(fresh, { goals: ['fat_loss'] });
+      const { title, lines } = comebackWords(fresh, { goals: ['fat_loss'] }, true);
       expect(`${title} ${lines.join(' ')}`).not.toMatch(/\d|missed|behind|lost your|should|streak|—|!/);
     }
-    expect(comebackWords(true, null).title).toBe('A fresh week');
+    expect(comebackWords(true, null, true).title).toBe('A fresh week');
+    // A day that is only a run has no weights to talk about.
+    expect(comebackWords(true, null, false).lines.join(' ')).not.toMatch(/weight|strength/i);
   });
 });
 

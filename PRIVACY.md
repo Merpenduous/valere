@@ -8,7 +8,7 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 
 **Account.** When you sign in with Apple or Google we receive a user ID, and the name you choose to show your training partners. Apple's "Hide my email" is fully supported. You can use the app without an account, in which case everything stays on your phone.
 
-**Workouts.** Plans, exercises, sets, reps, weights, cardio (time, distance, incline, heart rate you enter), and how each set felt.
+**Workouts.** Plans, exercises, sets, reps, weights, cardio (time, distance, incline, heart rate you enter), how each set felt, and whether you enjoyed a workout when the app asks.
 
 **Coaching basics.** Birth year, experience level, goals, and sore spots or limitations you choose to tell Val, so plans and weight suggestions fit you.
 
@@ -37,7 +37,7 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 - **Members of a group you join** always see your name and how many days a week you plan to train. Everything else is your choice, made separately for each group, and you can change it at any time on the Partners tab:
   - **Weekly progress** (when you trained and how many workouts this week, no sets): on when you join, and you can turn it off.
   - **Let them log for me**: members can add workouts to your history from their phone when you train together. It does not let them read your past workouts. Off by default.
-  - **Full workouts and plan** (your plan, every set, and your coaching basics so a shared phone suggests the right weights): off by default, and you confirm before it turns on.
+  - **Full workouts and plan** (your plan, every set, how your workouts felt, and your coaching basics so a shared phone suggests the right weights): off by default, and you confirm before it turns on.
   - **Health data** (sleep and body measurements): off by default, and you confirm before it turns on.
 - Leaving a group stops all sharing with it at once. Workouts someone logged for you stay yours.
 - **Service providers** that run the app for us, under contract and only for that purpose: Google Firebase (sign-in, database, server functions, hosted in the United States) and Anthropic (the AI behind Val). Anthropic receives only what Val needs for each job:

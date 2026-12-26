@@ -114,7 +114,8 @@ export function pickWin(session: WorkoutSession, sessions: WorkoutSession[], pla
   const lift = liftWin(session, before, plan, now);
   if (lift) return lift;
   const day = plan?.days.find((d) => d.id === session.planDayId) ?? null;
-  if (didAllSets(session, day)) return { kind: 'all_sets', text: `You did the whole workout: ${plural(session.sets.length, 'set')}, start to finish.` };
+  // Sets, not "the whole workout": the cardio after them may have been skipped.
+  if (didAllSets(session, day)) return { kind: 'all_sets', text: `You did every set on the plan: ${session.sets.length} in all.` };
   if (session.short) return { kind: 'short', text: 'You got a workout in on a day with little time. Short ones count.' };
 
   const all = [session, ...before];
@@ -187,13 +188,4 @@ const COUNT_STOPS_AT = 200;
 export function asksFeel(workoutNo: number, sessionId: string): boolean {
   if (workoutNo < COUNT_STOPS_AT) return workoutNo % 3 === 1;
   return [...sessionId].reduce((n, c) => n + c.charCodeAt(0), 0) % 3 === 0;
-}
-
-/** The last two workouts that were answered for were both "Not really". */
-export function dislikedTwice(sessions: WorkoutSession[]): boolean {
-  const answered = sessions
-    .filter((s) => s.finishedAt !== null && s.feel)
-    .sort((a, b) => at(b) - at(a))
-    .slice(0, 2);
-  return answered.length === 2 && answered.every((s) => s.feel === 'bad');
 }

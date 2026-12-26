@@ -488,7 +488,7 @@ export function swapAnswersFrom(
   answers: SwapAnswers | null | undefined,
   coach: { limitations?: Limitation[] } | null | undefined,
 ): SwapAnswers | null {
-  if (answers) return { equipment: answers.equipment, limitations: answers.limitations ?? [], scannedEquipment: answers.scannedEquipment };
+  if (answers) return { equipment: answers.equipment ?? 'gym', limitations: answers.limitations ?? [], scannedEquipment: answers.scannedEquipment };
   return coach?.limitations ? { equipment: 'gym', limitations: coach.limitations } : null;
 }
 

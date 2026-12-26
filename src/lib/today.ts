@@ -149,8 +149,12 @@ export function whyLine(answers: Pick<OnboardingAnswers, 'goals' | 'goalNote'> |
   return goals.length ? `You started this to ${goals.slice(0, 2).join(' and ')}. That is still a good reason.` : null;
 }
 
-/** The comeback card. Nothing in it counts the days away. */
-export function comebackWords(freshWeek: boolean, answers: Pick<OnboardingAnswers, 'goals' | 'goalNote'> | null | undefined): { title: string; lines: string[] } {
+/** The comeback card. Nothing in it counts the days away, and weights only come up when the day has lifts. */
+export function comebackWords(
+  freshWeek: boolean,
+  answers: Pick<OnboardingAnswers, 'goals' | 'goalNote'> | null | undefined,
+  lifts: boolean,
+): { title: string; lines: string[] } {
   const why = whyLine(answers);
   return {
     title: freshWeek ? 'A fresh week' : 'Good to see you',
@@ -158,7 +162,9 @@ export function comebackWords(freshWeek: boolean, answers: Pick<OnboardingAnswer
       freshWeek ? 'It’s Monday, a good day to pick this back up.' : 'Your plan is right here, and today is a good day to pick it back up.',
       ...(why ? [why] : []),
       // Modest on purpose: one study had people regain in about five weeks what a ten-week break cost them.
-      'Strength usually comes back faster than it was first built. Val picks today’s weights with your time away in mind.',
+      lifts
+        ? 'Strength usually comes back faster than it was first built. Val picks today’s weights with your time away in mind.'
+        : 'Start easy and see how it feels.',
     ],
   };
 }

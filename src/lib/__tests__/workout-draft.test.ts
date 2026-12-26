@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 
 import type { PlanDay, PlanExercise } from '../types';
-import { DRAFT_MAX_AGE_MS, draftDayId, draftKey, isUsableDraft, loadDraft, saveDraft, type WorkoutDraftV1, type WorkoutDraftV2 } from '../workout-draft';
+import { clearDraft, DRAFT_MAX_AGE_MS, draftKey, isUsableDraft, loadDraft, pausedDays, saveDraft, type WorkoutDraftV1, type WorkoutDraftV2 } from '../workout-draft';
 import { doLater, setsDone, startFlow, swapMove, toggleSet, toShort } from '../workout-flow';
 
 // The phone's storage, kept in memory for the test (as in run-draft.test.ts).
@@ -72,7 +72,7 @@ describe('resuming', () => {
     const got = loadDraft('u', 'u', day, now);
     expect(got).toMatchObject({ sessionId: 's1', elapsedSeconds: 600, flow: { index: 1, short: false, planNames: ['Goblet squat', 'Plank'] } });
     expect(got?.flow.items[0]).toEqual({ exercise: day.exercises[0], slot: 0, effort: 'right', rows: draft.state[0].rows });
-    expect(draftDayId('u', 'u', now)).toBe('day-a');
+    expect(pausedDays('u', 'u', [day], now)).toEqual(['day-a']);
   });
   it('brings back swaps, moves put off and the short version just as they were', () => {
     const swapped = swapMove(toggleSet(startFlow(day, load), 0), move('Leg press'), load);
@@ -81,7 +81,7 @@ describe('resuming', () => {
       const got = loadDraft('u', 'u', day, now);
       expect(got?.flow).toEqual(flow);
       expect(setsDone(got!.flow)).toBe(1);
-      expect(draftDayId('u', 'u', now)).toBe('day-a');
+      expect(pausedDays('u', 'u', [day], now)).toEqual(['day-a']);
     }
   });
   it('drops a new draft that is for another plan, too old or damaged', () => {
@@ -93,6 +93,26 @@ describe('resuming', () => {
     expect(isUsableDraft(v2({ ...startFlow(day, load), items: [] }), 'day-a', names, now)).toBe(false);
     expect(isUsableDraft({ ...v2(), flow: { ...startFlow(day, load), items: [{ rows: [] }] } }, 'day-a', names, now)).toBe(false);
     saveDraft('u', 'u', v2());
-    expect(draftDayId('u', 'u', Date.parse(draft.savedAt) + DRAFT_MAX_AGE_MS + 1)).toBeNull();
+    expect(pausedDays('u', 'u', [day], Date.parse(draft.savedAt) + DRAFT_MAX_AGE_MS + 1)).toEqual([]);
+  });
+  it('keeps a paused workout when another day is started', () => {
+    // Monday's missed workout, left part-way, and then Wednesday's own.
+    const wednesday: PlanDay = { ...day, id: 'day-w' };
+    saveDraft('u', 'u', v2(toggleSet(startFlow(day, load), 0)));
+    saveDraft('u', 'u', { ...v2(startFlow(wednesday, load)), planDayId: 'day-w', sessionId: 's2' });
+    expect(pausedDays('u', 'u', [day, wednesday], now)).toEqual(['day-a', 'day-w']);
+    clearDraft('u', 'u', 'day-w');
+    expect(pausedDays('u', 'u', [day, wednesday], now)).toEqual(['day-a']);
+    expect(setsDone(loadDraft('u', 'u', day, now)!.flow)).toBe(1);
+  });
+  it('does not bring an old-style draft back once its day is saved or cleared', () => {
+    localStorage.setItem(draftKey('u', 'u'), JSON.stringify(draft));
+    clearDraft('u', 'u', 'day-b');
+    expect(loadDraft('u', 'u', day, now)).not.toBeNull();
+    saveDraft('u', 'u', v2());
+    expect(kept.has(draftKey('u', 'u'))).toBe(false);
+    localStorage.setItem(draftKey('u', 'u'), JSON.stringify(draft));
+    clearDraft('u', 'u', 'day-a');
+    expect(loadDraft('u', 'u', day, now)).toBeNull();
   });
 });

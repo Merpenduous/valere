@@ -224,12 +224,13 @@ function comebackFor(sessions: WorkoutSession[], past: Past[], now: Date): Comeb
   if (!(days >= COMEBACK_DAYS)) return null;
   // Running or cycling keeps someone fit, but it does not hold on to a lift, so only workouts with sets count here.
   const keptTraining = longestBreak(sessions.filter((s) => s.sets.length > 0), past[0].at, now) < COMEBACK_DAYS;
-  const wasAway = longestBreak(sessions, past[0].at, now) >= COMEBACK_DAYS;
+  const away = longestBreak(sessions, past[0].at, now);
   if (keptTraining && days < LIGHTER_DAYS && past[1] && daysBetween(new Date(past[1].at), new Date(past[0].at)) >= COMEBACK_DAYS) return null;
   const level = (days >= LIGHTEST_DAYS ? 2 : days >= LIGHTER_DAYS ? 1 : 0) - (keptTraining ? 1 : 0);
   return {
     factor: level >= 2 ? 0.8 : level === 1 ? 0.9 : 1,
-    line: wasAway ? `Welcome back. It has been ${breakWords(days)}` : `You last did this one ${breakWords(days)} ago`,
+    // "It has been 6 weeks" is about them, not this exercise. Someone who trained in the middle of those weeks was not away for them.
+    line: away >= COMEBACK_DAYS && days - away < 7 ? `Welcome back. It has been ${breakWords(away)}` : `You last did this one ${breakWords(days)} ago`,
   };
 }
 
@@ -264,13 +265,16 @@ function climbingBackTo(past: Past[], level: (p: Past) => number | null, roundBy
   return null;
 }
 
-/** The last two workouts of any kind both felt bad, so nothing gets heavier today. */
-function lastTwoFeltBad(sessions: WorkoutSession[]): boolean {
-  const latest = sessions
-    .filter((s) => s.finishedAt !== null)
-    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
-    .slice(0, 2);
-  return latest.length === 2 && latest.every((s) => s.feel === 'bad');
+/**
+ * The latest lifting workout felt bad, and so did the one before it that was
+ * asked about, so nothing gets heavier today. The question only comes up every
+ * third workout, so the ones in between have no answer and are looked past. A
+ * walk or a run logged since says nothing about the lifts.
+ */
+export function lastTwoFeltBad(sessions: WorkoutSession[]): boolean {
+  const lifts = sessions.filter((s) => s.finishedAt !== null && s.sets.length > 0).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  if (lifts[0]?.feel !== 'bad') return false;
+  return lifts.slice(1).find((s) => s.feel)?.feel === 'bad';
 }
 
 /** Hit every rep at the working weight, and it wasn't a grind. */
@@ -309,8 +313,9 @@ function fmtDate(ms: number): string {
  * - 10 days or more since the last time: never up. The same weight, about 10%
  *   lighter from three weeks, about 20% from six (see `comebackFor`). Each
  *   good workout after that takes a bigger step back toward the old weight,
- *   without waiting for the calendar, so it takes two or three.
- * - The last two workouts both felt bad: nothing goes up today.
+ *   without waiting for the calendar, so it takes two or three. One with no
+ *   answer on how it felt holds, as above.
+ * - The last workout felt bad, and so did the one asked about before it: nothing goes up today.
  */
 export function suggestLoad(
   sessions: WorkoutSession[],
@@ -382,7 +387,7 @@ export function suggestLoad(
     }
     // Back from a long break: up toward the old count each time it goes well.
     const goal = climbingBackTo(past, (x) => (x.top === null ? Math.max(...x.reps, 0) : null), floor);
-    if (goal !== null && !tired && Math.min(...last.reps) >= best) {
+    if (goal !== null && !tired && Math.min(...last.reps) >= best && !unsure(past)) {
       const next = Math.min(goal, best + Math.max(p.step, Math.ceil((goal * 0.1) / floor) * floor));
       return {
         weightLb: null,
@@ -402,7 +407,7 @@ export function suggestLoad(
       change: 'hold',
       reason:
         tired && best >= target
-          ? `Your last two workouts felt rough, so stay at ${best} ${unit} today. More can wait.`
+          ? `You haven’t enjoyed your workouts much lately, so stay at ${best} ${unit} today. More can wait.`
           : `Last time: ${best} ${unit}. Match it with clean form today.`,
       plan: paceText(p),
     };
@@ -471,15 +476,17 @@ export function suggestLoad(
       weightLb: top,
       reps: target,
       change: 'hold',
-      reason: `${lastLine}. Your last two workouts felt rough, so stay at ${top} lb today. More weight can wait.`,
+      reason: `${lastLine}. You haven’t enjoyed your workouts much lately, so stay at ${top} lb today. More weight can wait.`,
       plan: plan_,
     };
   }
 
   // Back from a long break: up toward the old weight each time it goes well, without waiting for the calendar.
   const goal = hitAll ? climbingBackTo(past, (x) => x.top, 2.5) : null;
-  if (goal !== null) {
-    const w = Math.min(goal, top + Math.max(p.step, Math.ceil((goal * 0.1) / 2.5) * 2.5));
+  if (goal !== null && !unsure(past)) {
+    // A tenth of the old weight, but never a big jump from what they lifted last time: someone may have come back far lighter than Val asked.
+    const tenth = (n: number) => Math.ceil((n * 0.1) / 2.5) * 2.5;
+    const w = Math.min(goal, top + Math.max(p.step, Math.min(tenth(goal), tenth(top * 1.25))));
     return {
       weightLb: w,
       reps: target,
@@ -503,7 +510,7 @@ export function suggestLoad(
     const w = top + p.step;
     return { weightLb: w, reps: target, change: 'up', reason: `${lastLine}, and it felt easy. Try ${w} lb today.`, plan: plan_ };
   }
-  if (hitAll && now.getTime() >= dueAt && unsure(past)) {
+  if (hitAll && (goal !== null || now.getTime() >= dueAt) && unsure(past)) {
     return {
       weightLb: top,
       reps: target,
