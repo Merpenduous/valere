@@ -162,6 +162,12 @@ export default function TodayScreen() {
       {runNote ? <Tip>{runNote}</Tip> : null}
 
       <Button
+        label="Ask Val a question"
+        variant="outline"
+        accessibilityHint="Short answers about soreness, weights, missed days and more."
+        onPress={() => router.push('/ask')}
+      />
+      <Button
         label="Log cardio"
         variant="outline"
         accessibilityHint="Add a treadmill, bike, rower or other cardio session."

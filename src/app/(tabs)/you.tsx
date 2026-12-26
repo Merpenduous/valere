@@ -97,6 +97,11 @@ export default function YouScreen() {
       </Card>
 
       <Card>
+        <Text style={type.heading}>Help</Text>
+        <Row label="Ask Val" sub="Short answers about soreness, weights, missed days and more" hint="Opens Ask Val." href="/ask" />
+      </Card>
+
+      <Card>
         <Text style={type.heading}>Your health</Text>
         <Row label="Sleep" sub="How much you sleep, night by night" hint="Opens your sleep log." href="/sleep" />
         <Row label="Body" sub="Weight, resting heart rate, blood pressure and more" hint="Opens your body measurements." href="/biometrics" />
