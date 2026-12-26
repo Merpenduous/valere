@@ -5,7 +5,7 @@ import { Avatar, Button, CoachCard, Loading, Screen } from '@/components/ui';
 import { WorkoutLogger } from '@/components/workout-logger';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { todaysDay } from '@/lib/plan';
+import { swapAnswersFrom, todaysDay } from '@/lib/plan';
 import { useFocusData } from '@/lib/use-async';
 
 /** Log a workout for a group mate who shares their plan and lets you log for them, using their weights. */
@@ -54,6 +54,7 @@ export default function LogForMember() {
       day={day}
       history={data.history}
       coach={data.coach}
+      answers={swapAnswersFrom(null, data.coach)}
       forName={first}
       userId={userId}
       loggedBy={store.userId}
@@ -79,7 +80,8 @@ export default function LogForMember() {
       onCancel={() => router.back()}
       onSave={async (session) => {
         await store.saveSession(session);
-        if (day.cardio?.length) {
+        // The short version is the lifts and nothing more.
+        if (day.cardio?.length && !session.short) {
           router.replace({ pathname: '/cardio', params: { day: day.id, session: session.id, userId, name: name ?? '' } });
         } else router.back();
       }}

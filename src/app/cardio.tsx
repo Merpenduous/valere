@@ -68,7 +68,12 @@ function Logger({ store, forUser, name, day, base, history }: LoggerProps) {
   const [error, setError] = useState<string | null>(null);
   const first = name ? name.split(' ')[0] : null;
 
-  const done = () => (first ? router.back() : router.replace('/progress'));
+  // Your own workout ends on the finish screen, whether the cardio was logged or skipped.
+  const done = () => {
+    if (first) router.back();
+    else if (base) router.replace({ pathname: '/finish', params: { session: base.id } });
+    else router.replace('/progress');
+  };
 
   async function save() {
     const entries: CardioEntry[] = [];

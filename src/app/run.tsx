@@ -147,7 +147,12 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   const baseId = base?.id ?? boot.draft?.baseSessionId ?? null;
   const joins = base ?? (baseId ? (history.find((s) => s.id === baseId) ?? null) : null);
 
-  const done = () => (first ? router.back() : router.replace('/progress'));
+  // A run done after the lifts ends their workout, so it goes on to the finish screen.
+  const done = () => {
+    if (first) router.back();
+    else if (joins) router.replace({ pathname: '/finish', params: { session: joins.id } });
+    else router.replace('/progress');
+  };
   const leave = () => (base ? done() : router.back());
 
   /** Every change to the clock is written down at once, so the run survives the app being closed. */
