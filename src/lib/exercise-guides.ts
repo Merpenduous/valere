@@ -10,7 +10,7 @@ import type { ImageSource } from 'expo-image';
 import type { CardioMachine, Equipment, WeeklyPlan } from './types';
 
 /**
- * A picture bundled with the app: `require('@/assets/guides/goblet-squat.png')`.
+ * A picture bundled with the app: `require('../../assets/guides/goblet-squat.png')`.
  * See docs/exercise-images.md for the format every guide picture follows.
  */
 export type GuideImage = number | ImageSource;
@@ -28,7 +28,7 @@ export type ExerciseGuide = {
   safety: string[];
   /** True when no guide matched the name and these are general steps for its equipment. */
   general?: boolean;
-  /** A start-and-finish picture of the move, when one ships with the app. Most guides have none yet. */
+  /** A start-and-finish picture of the move, when one ships with the app and shows exactly the move that was asked for. */
   image?: GuideImage;
   /** What the picture shows, for screen readers. Used only with `image`. */
   imageAlt?: string;
@@ -52,6 +52,15 @@ type Entry = Omit<ExerciseGuide, 'general'> & {
    * the person's equipment covers (see `guideTitlesFor`).
    */
   needs: Equipment;
+  /**
+   * Other names for exactly the move drawn in `image`. Many names share a
+   * guide's steps without being the same move ("Barbell hip thrust",
+   * "Dumbbell reverse lunge"), so the picture shows only for the guide's own
+   * title and these names, compared whole.
+   */
+  imageAlsoFor?: string[];
+  /** Pictures for versions of the move that look different, e.g. the same squat holding a dumbbell. */
+  versions?: { names: string[]; image: GuideImage; imageAlt: string }[];
 };
 
 // ---------- Strength library ----------
@@ -60,6 +69,10 @@ const LIBRARY: Entry[] = [
   // Squats
   {
     title: 'Goblet squat',
+    image: require('../../assets/guides/goblet-squat.png'),
+    imageAlt:
+      'Start: standing tall, holding one dumbbell upright against the chest with both hands. Finish: hips sat down until the thighs are about level, chest up, heels flat, dumbbell still at the chest.',
+    imageAlsoFor: ['dumbbell goblet squat'],
     needs: 'dumbbells',
     gear: 'One dumbbell or kettlebell',
     match: ['goblet squat', 'goblet', 'dumbbell squat', 'kettlebell squat'],
@@ -76,6 +89,24 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Box or chair squat',
+    image: require('../../assets/guides/box-or-chair-squat.png'),
+    imageAlt:
+      'Start: standing just in front of a chair, arms reaching forward. Finish: hips back and down, lightly touching the seat, chest leaning forward a little, feet flat.',
+    imageAlsoFor: ['chair squat', 'bodyweight chair squat', 'sit to stand'],
+    versions: [
+      {
+        names: ['box goblet squat', 'dumbbell box squat'],
+        image: require('../../assets/guides/box-goblet-squat.png'),
+        imageAlt:
+          'Start: standing just in front of a box, holding one dumbbell upright against the chest. Finish: hips back and down, lightly touching the box, chest leaning forward a little, feet flat.',
+      },
+      {
+        names: ['chair goblet squat'],
+        image: require('../../assets/guides/chair-goblet-squat.png'),
+        imageAlt:
+          'Start: standing just in front of a chair, holding one dumbbell upright against the chest. Finish: hips back and down, lightly touching the seat, chest leaning forward a little, feet flat.',
+      },
+    ],
     needs: 'bodyweight',
     gear: 'A sturdy box, bench or chair (a dumbbell if your plan lists a weight)',
     match: ['box squat', 'chair squat', 'box goblet squat', 'chair goblet squat', 'bench squat', 'sit to stand', 'dumbbell box squat'],
@@ -91,6 +122,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Bodyweight squat',
+    image: require('../../assets/guides/bodyweight-squat.png'),
+    imageAlt:
+      'Start: standing tall, feet shoulder width apart, arms reaching forward. Finish: hips back and down until the thighs are about level with the floor, heels flat, arms still forward.',
+    imageAlsoFor: ['air squat'],
     needs: 'bodyweight',
     gear: 'Nothing',
     match: ['squat', 'bodyweight squat', 'air squat'],
@@ -203,6 +238,10 @@ const LIBRARY: Entry[] = [
   // Hinges and glutes
   {
     title: 'Romanian deadlift',
+    image: require('../../assets/guides/romanian-deadlift.png'),
+    imageAlt:
+      'Start: standing tall with two dumbbells in front of the thighs. Finish: hips pushed back, back flat and leaning forward, knees slightly bent, dumbbells just below the knees and close to the legs.',
+    imageAlsoFor: ['dumbbell romanian deadlift', 'rdl', 'dumbbell rdl'],
     needs: 'dumbbells',
     gear: 'Dumbbells or a barbell',
     match: ['romanian deadlift', 'romanian', 'rdl', 'stiff leg deadlift', 'stiff legged deadlift', 'straight leg deadlift'],
@@ -249,6 +288,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Glute bridge',
+    image: require('../../assets/guides/glute-bridge.png'),
+    imageAlt:
+      'Start: lying on the back, knees bent, feet flat, arms by the sides. Finish: hips lifted so the body is straight from knees to shoulders.',
+    imageAlsoFor: ['hip bridge', 'bodyweight glute bridge'],
     needs: 'bodyweight',
     gear: 'Nothing (a mat helps)',
     match: ['glute bridge', 'bridge', 'hip bridge'],
@@ -265,6 +308,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Single-leg glute bridge',
+    image: require('../../assets/guides/single-leg-glute-bridge.png'),
+    imageAlt:
+      'Start: lying on the back with one foot flat on the floor and the other leg held up straight. Finish: hips lifted until the body and the raised leg make one straight line.',
+    imageAlsoFor: ['single leg bridge', 'one leg glute bridge', 'one leg bridge'],
     needs: 'bodyweight',
     gear: 'Nothing (a mat helps)',
     match: ['single leg glute bridge', 'single leg bridge', 'one leg bridge', 'one leg glute bridge'],
@@ -280,6 +327,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Hip thrust',
+    image: require('../../assets/guides/hip-thrust.png'),
+    imageAlt:
+      'Start: sitting on the floor with the upper back against a bench, knees bent, a dumbbell across the hips. Finish: hips lifted so the body is flat from knees to shoulders, shins straight up and down, chin tucked.',
+    imageAlsoFor: ['dumbbell hip thrust'],
     needs: 'gym',
     gear: 'A bench (and a barbell or dumbbell if your plan lists a weight)',
     match: ['hip thrust', 'barbell hip thrust'],
@@ -358,6 +409,10 @@ const LIBRARY: Entry[] = [
   // Single leg
   {
     title: 'Step-up',
+    image: require('../../assets/guides/step-up.png'),
+    imageAlt:
+      'Start: one whole foot on a box and the other on the floor, a dumbbell in each hand at the sides. Finish: standing tall on the box with both feet.',
+    imageAlsoFor: ['dumbbell stepup', 'box stepup', 'dumbbell box stepup'],
     needs: 'bodyweight',
     gear: 'A sturdy box, bench or step (dumbbells optional)',
     match: ['stepup', 'box stepup', 'dumbbell stepup'],
@@ -374,6 +429,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Split squat',
+    image: require('../../assets/guides/split-squat.png'),
+    imageAlt:
+      'Start: a long stance with one foot forward and the back heel lifted, hands on hips. Finish: the back knee straight down, just above the floor, chest tall and front shin upright.',
+    imageAlsoFor: ['bodyweight split squat'],
     needs: 'bodyweight',
     gear: 'Nothing (dumbbells optional)',
     match: ['split squat', 'static lunge', 'dumbbell split squat'],
@@ -404,6 +463,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Reverse lunge',
+    image: require('../../assets/guides/reverse-lunge.png'),
+    imageAlt:
+      'Start: standing tall with feet together under the hips, hands on hips. Finish: one foot stepped back, both knees bent, the back knee just above the floor and the front knee over the ankle.',
+    imageAlsoFor: ['bodyweight reverse lunge'],
     needs: 'bodyweight',
     gear: 'Nothing (dumbbells optional)',
     match: ['reverse lunge', 'lunge', 'back lunge'],
@@ -496,6 +559,10 @@ const LIBRARY: Entry[] = [
   // Push (chest and arms)
   {
     title: 'Dumbbell bench press',
+    image: require('../../assets/guides/dumbbell-bench-press.png'),
+    imageAlt:
+      'Start: lying on a flat bench, feet on the floor, a dumbbell beside each side of the chest, forearms straight up. Finish: both dumbbells pressed straight up over the chest.',
+    imageAlsoFor: ['flat dumbbell bench press'],
     needs: 'gym',
     gear: 'Two dumbbells and a flat bench',
     match: ['dumbbell bench press', 'dumbbell bench', 'dumbbell chest press', 'dumbbell press flat'],
@@ -543,6 +610,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Floor press',
+    image: require('../../assets/guides/floor-press.png'),
+    imageAlt:
+      'Start: lying on the floor with knees bent, upper arms resting on the floor, a dumbbell in each hand above the elbow. Finish: both dumbbells pressed straight up over the chest.',
+    imageAlsoFor: ['dumbbell floor press'],
     needs: 'dumbbells',
     gear: 'Two dumbbells',
     match: ['floor press', 'dumbbell floor press'],
@@ -573,6 +644,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Incline push-up',
+    image: require('../../assets/guides/incline-push-up.png'),
+    imageAlt:
+      'Start: hands on the edge of a bench, arms straight, body in one straight line from head to heels. Finish: elbows bent and chest lowered to the edge of the bench, body still straight.',
+    imageAlsoFor: ['bench pushup'],
     needs: 'bodyweight',
     gear: 'A bench, counter or wall',
     match: ['incline pushup', 'wall pushup', 'bench pushup', 'counter pushup', 'hand elevated pushup'],
@@ -687,6 +762,10 @@ const LIBRARY: Entry[] = [
   // Pull (back and arms)
   {
     title: 'Seated cable row',
+    image: require('../../assets/guides/seated-cable-row.png'),
+    imageAlt:
+      'Start: sitting tall with knees slightly bent and feet on the platform, arms straight, holding the cable handle. Finish: the handle pulled to the stomach, elbows back, back still tall.',
+    imageAlsoFor: ['cable row', 'cable seated row'],
     needs: 'gym',
     gear: 'Cable row machine',
     match: ['seated row', 'cable row', 'seated cable row', 'low row'],
@@ -702,6 +781,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Lat pulldown',
+    image: require('../../assets/guides/lat-pulldown.png'),
+    imageAlt:
+      'Start: sitting with thighs under the pad, arms reaching up to a wide bar. Finish: the bar pulled down to the upper chest, elbows down by the ribs.',
+    imageAlsoFor: ['cable lat pulldown'],
     needs: 'gym',
     gear: 'Lat pulldown machine',
     match: ['pulldown', 'lat pulldown', 'lat', 'pull down'],
@@ -717,6 +800,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'One-arm dumbbell row',
+    image: require('../../assets/guides/one-arm-dumbbell-row.png'),
+    imageAlt:
+      'Start: one hand and the same knee on a bench, back flat, the other arm hanging straight with a dumbbell. Finish: the dumbbell pulled up toward the hip, elbow close to the side, back still flat.',
+    imageAlsoFor: ['single arm dumbbell row'],
     needs: 'dumbbells',
     gear: 'One dumbbell and a bench or chair',
     match: ['one arm row', 'single arm row', 'dumbbell row', 'one arm dumbbell row', 'single arm dumbbell row'],
@@ -776,6 +863,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Towel row',
+    image: require('../../assets/guides/towel-row.png'),
+    imageAlt:
+      'Start: leaning back with a straight body and straight arms, holding a towel looped around a post, feet near its base. Finish: chest pulled in toward the hands, elbows back, body still straight.',
     needs: 'bodyweight',
     gear: 'A towel and a sturdy post or closed door',
     match: ['towel row', 'door row', 'doorway row'],
@@ -833,6 +923,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Prone Y raise',
+    image: require('../../assets/guides/prone-y-raise.png'),
+    imageAlt:
+      'Seen from above. Start: lying face down with the forehead on a towel, arms stretched overhead in a Y, thumbs up. Finish: both arms lifted a little off the floor, the rest of the body still.',
     needs: 'bodyweight',
     gear: 'A mat (very light dumbbells optional)',
     match: ['y raise', 'prone y', 'prone y raise', 'prone'],
@@ -847,6 +940,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Face pull',
+    image: require('../../assets/guides/face-pull.png'),
+    imageAlt:
+      'Start: standing with arms straight out in front, holding a rope on a cable at head height. Finish: the rope pulled to the forehead and split apart, hands beside the ears, elbows high and wide.',
+    imageAlsoFor: ['cable face pull', 'cable rope face pull', 'rope face pull'],
     needs: 'gym',
     gear: 'Cable machine with a rope (or a band)',
     match: ['face pull', 'cable face pull'],
@@ -920,6 +1017,10 @@ const LIBRARY: Entry[] = [
   // Press (shoulders)
   {
     title: 'Seated dumbbell shoulder press',
+    image: require('../../assets/guides/seated-dumbbell-shoulder-press.png'),
+    imageAlt:
+      'Start: sitting against an upright bench, a dumbbell in each hand at shoulder height, palms facing forward. Finish: both dumbbells pressed straight up, arms nearly straight.',
+    imageAlsoFor: ['seated dumbbell overhead press'],
     needs: 'dumbbells',
     gear: 'Two dumbbells and a bench with back support',
     match: ['shoulder press', 'dumbbell shoulder press', 'seated shoulder press', 'seated dumbbell shoulder press', 'overhead press', 'dumbbell press', 'dumbbell ohp', 'kettlebell ohp'],
@@ -964,6 +1065,10 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Lateral raise',
+    image: require('../../assets/guides/lateral-raise.png'),
+    imageAlt:
+      'Start: standing tall with a dumbbell at each side. Finish: both arms raised out to the sides, level with the shoulders.',
+    imageAlsoFor: ['dumbbell lateral raise', 'dumbbell side raise', 'standing dumbbell lateral raise'],
     needs: 'dumbbells',
     gear: 'Light dumbbells (or a cable)',
     match: ['lateral raise', 'side raise', 'dumbbell lateral raise', 'side lateral raise', 'lat raise'],
@@ -991,6 +1096,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Pike push-up',
+    image: require('../../assets/guides/pike-push-up.png'),
+    imageAlt:
+      'Start: hands and feet on the floor, hips high, like an upside-down V, arms straight. Finish: elbows bent, the top of the head lowered toward the floor, hips still high.',
     needs: 'bodyweight',
     gear: 'Nothing',
     match: ['pike', 'pike pushup'],
@@ -1005,6 +1113,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Wall slide',
+    image: require('../../assets/guides/wall-slide.png'),
+    imageAlt:
+      'Start: standing with the back against a wall, arms in a goalpost shape with the backs of the hands on the wall. Finish: both arms slid up the wall, nearly straight.',
     needs: 'bodyweight',
     gear: 'A wall',
     match: ['wall slide', 'wall angel'],
@@ -1036,6 +1147,10 @@ const LIBRARY: Entry[] = [
   // Core
   {
     title: 'Plank',
+    image: require('../../assets/guides/plank.png'),
+    imageAlt:
+      'Start: forearms on the floor with elbows under the shoulders, knees resting on the mat. Finish: up on the toes, body in one straight line from head to heels.',
+    imageAlsoFor: ['forearm plank', 'front plank'],
     needs: 'bodyweight',
     gear: 'A mat',
     match: ['plank', 'front plank', 'forearm plank'],
@@ -1065,6 +1180,9 @@ const LIBRARY: Entry[] = [
   },
   {
     title: 'Dead bug',
+    image: require('../../assets/guides/dead-bug.png'),
+    imageAlt:
+      'Start: lying on the back, both arms reaching up, knees above the hips and bent at a right angle. Finish: one arm lowered overhead and the opposite leg stretched out low, the other arm and leg still up.',
     needs: 'bodyweight',
     gear: 'A mat',
     match: ['dead bug', 'deadbug'],
@@ -1630,6 +1748,21 @@ function bestEntry(name: string): Entry | null {
   return best?.entry ?? null;
 }
 
+const sameMove = (a: string, b: string) => normalizeWords(a).join(' ') === normalizeWords(b).join(' ');
+
+/**
+ * The picture for a name, only when it shows that exact move. A name that was
+ * matched to the guide by some of its words still gets the steps, but no
+ * picture: a picture of a different move is worse than none.
+ */
+function pictureFor(entry: Entry, name: string): Pick<ExerciseGuide, 'image' | 'imageAlt'> {
+  const version = entry.versions?.find((v) => v.names.some((n) => sameMove(n, name)));
+  if (version) return { image: version.image, imageAlt: version.imageAlt };
+  if (!entry.image || ![entry.title, ...(entry.imageAlsoFor ?? [])].some((n) => sameMove(n, name))) return {};
+  // The picture and its description only ever travel together.
+  return { image: entry.image, ...(entry.imageAlt ? { imageAlt: entry.imageAlt } : {}) };
+}
+
 /**
  * The how-to guide for a strength move. Always returns something: a written
  * guide when the name matches one, otherwise general steps for its equipment.
@@ -1646,8 +1779,7 @@ export function guideFor(name: string, cue?: string | null): ExerciseGuide {
       steps: entry.steps,
       tips: withCue(entry.tips, cueTip),
       safety: entry.safety,
-      // The picture and its description only ever travel together.
-      ...(entry.image ? { image: entry.image, ...(entry.imageAlt ? { imageAlt: entry.imageAlt } : {}) } : {}),
+      ...pictureFor(entry, title),
     };
   }
   const general = GENERAL[kindOf(new Set(normalizeWords(title)))];
