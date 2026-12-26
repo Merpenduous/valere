@@ -249,10 +249,10 @@ describe('progress', () => {
     expect(lastCardioOn(sessions, 'bike')).toBeNull();
   });
 
-  it('counts a cardio-only workout as a workout and toward the streak', () => {
+  it('counts a cardio-only workout as a workout and toward the weeks trained', () => {
     const stats = computeStats(sessions, now);
     expect(stats.workouts).toBe(3);
-    expect(stats.streakWeeks).toBe(2);
+    expect(stats.recent).toMatchObject({ trained: 2, of: 2 });
     expect(stats.records).toEqual([]);
   });
 });

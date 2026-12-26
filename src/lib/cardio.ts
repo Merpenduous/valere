@@ -235,7 +235,7 @@ export function entrySummary(e: CardioEntry, withMachine = true): string {
 /** A workout's one-line summary for history: "12 sets · Treadmill 20 min". */
 export function sessionSummary(s: WorkoutSession): string {
   const parts: string[] = [];
-  if (s.sets.length) parts.push(`${s.sets.length} sets`);
+  if (s.sets.length) parts.push(`${s.sets.length} set${s.sets.length === 1 ? '' : 's'}`);
   for (const c of s.cardio ?? []) parts.push(`${machineSpec(c.machine).label} ${minutesLabel(c.durationSec)}`);
   return parts.join(' · ') || 'No sets';
 }

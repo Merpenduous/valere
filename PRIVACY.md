@@ -41,9 +41,9 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 
 ## Keeping and deleting your data
 
-We keep your data while you have an account. You can delete any single workout or reading in the app. **Delete my account and data** (on the Data screen) permanently erases your account and everything stored under it, including all workouts, plans, coaching basics, sleep and body readings, and removes you from all your groups. Feedback you posted stays visible without your name unless you delete it first.
+We keep your data while you have an account. You can delete any single workout or reading in the app. **Delete my account and data** (on the You page, under Your data) permanently erases your account and everything stored under it, including all workouts, plans, coaching basics, sleep and body readings, and removes you from all your groups. Feedback you posted stays visible without your name unless you delete it first.
 
-You can also export a copy of your workouts from the Data screen at any time.
+You can also export a copy of your workouts from the same place at any time.
 
 ## Your rights
 
