@@ -15,7 +15,7 @@ import { runLabel } from '@/lib/run-program';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 import { runDraftDayId } from '@/lib/run-draft';
-import { draftDayId } from '@/lib/workout-draft';
+import { pausedDays } from '@/lib/workout-draft';
 import { weekCount } from '@/lib/you';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -93,7 +93,7 @@ export default function PlanScreen() {
   const count = weekCount(plan, sessions, now);
   // Re-read on every focus (data changes then), so it's fresh after a paused workout.
   const scannedCount = data?.profile?.answers?.scannedEquipment?.length ?? 0;
-  const pausedDayId = data ? draftDayId(store.userId, store.userId) : null;
+  const pausedDayIds = data ? pausedDays(store.userId, store.userId, plan.days) : [];
   const pausedRunDayId = data ? runDraftDayId(store.userId, store.userId) : null;
   const answers = data?.profile?.answers ?? null;
   const blackouts = pendingBlackouts ?? blackoutsOf(answers);
@@ -323,7 +323,7 @@ export default function PlanScreen() {
         const done = dp ? dp.run === true && dp.lifts !== false : doneDayIds.has(day.id);
         const liftsDone = dp ? dp.lifts === true : done;
         const partDone = !dp || done ? '' : dp.lifts ? ' · LIFTS DONE' : dp.run ? ' · RUN DONE' : runStarted ? ' · RUN STARTED' : '';
-        const paused = pausedDayId === day.id;
+        const paused = pausedDayIds.includes(day.id);
         const runPaused = pausedRunDayId === day.id;
         // A day that is only a run starts the run; every other day starts the workout.
         const open = () => router.push(lifts || !withRun ? { pathname: '/workout', params: { day: day.id } } : runRoute(day.id));

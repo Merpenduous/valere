@@ -185,7 +185,7 @@ export function WorkoutLogger(props: Props) {
         sets,
         ...(flow.short ? { short: true } : {}),
       });
-      clearDraft(userId, loggedBy);
+      clearDraft(userId, loggedBy, day.id);
     } catch (e) {
       finished.current = false;
       persist();
@@ -200,7 +200,7 @@ export function WorkoutLogger(props: Props) {
       if (!(await confirmDestructive('Discard this workout?', `${sets} will not be saved.`, 'Discard'))) return;
     }
     finished.current = true;
-    clearDraft(userId, loggedBy);
+    clearDraft(userId, loggedBy, day.id);
     onCancel();
   }
 

@@ -14,7 +14,7 @@ import { runDraftDayId } from '@/lib/run-draft';
 import { dayParts, type DayParts, ensureRunWeek, hasRun, runWeekNote } from '@/lib/run-plan';
 import { dayDone, leadingDay, todayCards, type TodayCard } from '@/lib/today';
 import { useFocusData } from '@/lib/use-async';
-import { draftDayId } from '@/lib/workout-draft';
+import { pausedDays } from '@/lib/workout-draft';
 
 /** A day in the coming week: what was logged this week says nothing about it. */
 const NOT_YET: DayParts = { lifts: false, run: false, runStatus: 'open', runs: [] };
@@ -31,13 +31,14 @@ export default function TodayScreen() {
     const [plan, sessions, profile] = await Promise.all([store.getPlan(), store.listSessions(), store.getProfile().catch(() => null)]);
     // A runner's plan moves on to this week's runs the first time it is opened in a new week.
     const week = await ensureRunWeek(store, new Date(), { profile, plan, sessions }).catch(() => null);
+    const latest = week ? week.plan : plan;
     return {
-      plan: week ? week.plan : plan,
+      plan: latest,
       sessions,
       profile: week ? week.profile : profile,
-      // Read with the rest, so the date and the paused workout are fresh every time the screen is.
+      // Read with the rest, so the date and any paused workouts are fresh every time the screen is.
       now: new Date(),
-      pausedDayId: draftDayId(store.userId, store.userId),
+      paused: pausedDays(store.userId, store.userId, latest?.days ?? []),
       pausedRunDayId: runDraftDayId(store.userId, store.userId),
     };
   });
@@ -72,7 +73,7 @@ export default function TodayScreen() {
     );
   }
 
-  const { sessions, pausedDayId, pausedRunDayId } = data;
+  const { sessions, paused, pausedRunDayId } = data;
   const answers = data.profile?.answers;
   const view = todayCards({ plan, sessions, now, answers, skipped });
   const toMe = openNudges(nudges?.list ?? [], sessions, dismissed, now);
@@ -85,7 +86,7 @@ export default function TodayScreen() {
       case 'comeback': {
         const early = !view.cards.some((c) => c.kind === 'day' && !c.early);
         const isRun = !card.day.exercises.length && hasRun(card.day);
-        return <ComebackCard key="comeback" day={card.day} early={early} freshWeek={card.freshWeek} paused={(isRun ? pausedRunDayId : pausedDayId) === card.day.id} answers={answers} />;
+        return <ComebackCard key="comeback" day={card.day} early={early} freshWeek={card.freshWeek} paused={isRun ? pausedRunDayId === card.day.id : paused.includes(card.day.id)} answers={answers} />;
       }
       case 'missed':
         return (
@@ -93,7 +94,7 @@ export default function TodayScreen() {
             key="missed"
             day={card.day}
             compact={card.compact}
-            paused={pausedDayId === card.day.id}
+            paused={paused.includes(card.day.id)}
             onSkip={() => setSkipped(skipDay(store.userId, card.day.id, new Date(), skipped))}
           />
         );
@@ -116,7 +117,7 @@ export default function TodayScreen() {
               day={card.day}
               done={!card.nextWeek && dayDone(card.day, sessions, now, plan)}
               parts={card.nextWeek ? NOT_YET : dayParts(card.day, sessions, now, plan)}
-              paused={pausedDayId === card.day.id}
+              paused={paused.includes(card.day.id)}
               runPaused={pausedRunDayId === card.day.id}
               early={card.early}
               startAbove={card.startAbove}
