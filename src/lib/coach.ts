@@ -3,6 +3,7 @@
 // (top weight, reps hit, how hard it felt) and a few facts about them (age,
 // experience, goals, sore spots), so a 14 year old, a 45 year old and a
 // 70 year old doing the same squat get different numbers and a different pace.
+import { daysBetween } from './days';
 import type { Effort, Experience, Goal, Limitation, LoggedSet, WorkoutSession } from './types';
 
 /** The few facts Val needs to pace someone. Shared with groups they share workouts with, so a shared phone can coach them too. */
@@ -23,7 +24,7 @@ export type Suggestion = {
   /** How Val will progress this lift from here, e.g. "Add 5 lb every week while it feels Just right." */
   plan: string;
   /** What changed against last time. */
-  change: 'start' | 'up' | 'hold' | 'down' | 'deload';
+  change: 'start' | 'up' | 'hold' | 'down' | 'deload' | 'comeback';
 };
 
 export type Progression = {
@@ -164,6 +165,114 @@ function pastSessions(sessions: WorkoutSession[], exercise: string, target: numb
     });
 }
 
+// ---------- Coming back after time away ----------
+//
+// How long is a break, and how much lighter to start again. These numbers are
+// Val's own cautious judgment, not taken from a study: a light first workout
+// back costs a session or two, and a heavy one can cost a sore week or worse.
+
+/** This many days without a workout, or without one exercise, counts as a break. */
+export const COMEBACK_DAYS = 10;
+/** From three weeks the first weight back is about 10% lighter, and from six weeks about 20%. */
+const LIGHTER_DAYS = 21;
+const LIGHTEST_DAYS = 42;
+/** A comeback is over after this many workouts with the exercise, wherever the weight got to. */
+const REBUILD_WORKOUTS = 6;
+
+/** The longest stretch without any training between two moments, in days. */
+function longestBreak(sessions: WorkoutSession[], from: number, now: Date): number {
+  const times = sessions
+    .filter((s) => s.finishedAt !== null)
+    .map((s) => Date.parse(s.startedAt))
+    .filter((t) => t > from && t <= now.getTime())
+    .sort((a, b) => a - b);
+  let longest = 0;
+  let last = from;
+  for (const t of [...times, now.getTime()]) {
+    longest = Math.max(longest, daysBetween(new Date(last), new Date(t)));
+    last = t;
+  }
+  return longest;
+}
+
+/** "12 days", "5 weeks", "3 months": how long a break was, in the words a friend would use. */
+function breakWords(days: number): string {
+  if (days < LIGHTER_DAYS) return `${days} days`;
+  if (days < 63) return `${Math.floor(days / 7)} weeks`;
+  if (days < 365) return `${Math.floor(days / 30)} months`;
+  return 'more than a year';
+}
+
+type Comeback = {
+  /** Share of the last weight to start from: 1, 0.9 or 0.8. */
+  factor: number;
+  /** "Welcome back. It has been 5 weeks", or a plainer line for someone who only left this one exercise out. */
+  line: string;
+};
+
+/**
+ * Whether today is a first time back on this exercise, and how much lighter to
+ * start. Null when it is not: the normal rules then decide.
+ *
+ * Someone who kept training but left this exercise out for a while has not
+ * lost much, so they start one level less light. And when an exercise simply
+ * comes around every couple of weeks for them, that is their rhythm, not a
+ * break. Holding it every time would mean its weight never goes up.
+ */
+function comebackFor(sessions: WorkoutSession[], past: Past[], now: Date): Comeback | null {
+  const days = daysBetween(new Date(past[0].at), now);
+  if (!(days >= COMEBACK_DAYS)) return null;
+  // Running or cycling keeps someone fit, but it does not hold on to a lift, so only workouts with sets count here.
+  const keptTraining = longestBreak(sessions.filter((s) => s.sets.length > 0), past[0].at, now) < COMEBACK_DAYS;
+  const wasAway = longestBreak(sessions, past[0].at, now) >= COMEBACK_DAYS;
+  if (keptTraining && days < LIGHTER_DAYS && past[1] && daysBetween(new Date(past[1].at), new Date(past[0].at)) >= COMEBACK_DAYS) return null;
+  const level = (days >= LIGHTEST_DAYS ? 2 : days >= LIGHTER_DAYS ? 1 : 0) - (keptTraining ? 1 : 0);
+  return {
+    factor: level >= 2 ? 0.8 : level === 1 ? 0.9 : 1,
+    line: wasAway ? `Welcome back. It has been ${breakWords(days)}` : `You last did this one ${breakWords(days)} ago`,
+  };
+}
+
+/** A workout with the exercise that did not go well. Bodyweight reps are not judged, since a comeback may ask for fewer than the plan does. */
+function struggled(p: Past): boolean {
+  return p.top === null ? p.effort === 'hard' : rough(p);
+}
+
+/** Whether there was a real break between a workout and the one before it. */
+function brokeBetween(newer: Past, older: Past, days: number): boolean {
+  return daysBetween(new Date(older.at), new Date(newer.at)) >= days;
+}
+
+/**
+ * The climb back after a break of three weeks or more: the level to get back
+ * to, when the workouts since the break have all gone fine and are still
+ * short of it. Null when there is nothing to climb back to, or when one of
+ * them was a struggle: then the normal rules take over from where they are.
+ */
+function climbingBackTo(past: Past[], level: (p: Past) => number | null, roundBy: number): number | null {
+  const last = level(past[0]);
+  if (last === null) return null;
+  for (let i = 0; i + 1 < past.length && i < REBUILD_WORKOUTS; i++) {
+    if (level(past[i]) === null || struggled(past[i])) return null;
+    if (!brokeBetween(past[i], past[i + 1], LIGHTER_DAYS)) continue;
+    const before = level(past[i + 1]);
+    if (before === null) return null;
+    // A level they were struggling with before the break is not one to hurry back to.
+    const goal = struggled(past[i + 1]) ? roundTo(before * 0.9, roundBy) : before;
+    return goal > last ? goal : null;
+  }
+  return null;
+}
+
+/** The last two workouts of any kind both felt bad, so nothing gets heavier today. */
+function lastTwoFeltBad(sessions: WorkoutSession[]): boolean {
+  const latest = sessions
+    .filter((s) => s.finishedAt !== null)
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+    .slice(0, 2);
+  return latest.length === 2 && latest.every((s) => s.feel === 'bad');
+}
+
 /** Hit every rep at the working weight, and it wasn't a grind. */
 function solid(p: Past): boolean {
   return p.effort !== 'hard' && p.reps.length > 0 && Math.min(...p.reps) >= p.target;
@@ -186,6 +295,11 @@ function fmtDate(ms: number): string {
  *   since the last jump (see progressionFor); otherwise hold.
  * - Felt hard or missed reps: hold, or drop a step if reps fell well short.
  * - Two rough workouts in a row: back off about 10% and build again.
+ * - 10 days or more since the last time: never up. The same weight, about 10%
+ *   lighter from three weeks, about 20% from six (see `comebackFor`). Each
+ *   good workout after that takes a bigger step back toward the old weight,
+ *   without waiting for the calendar, so it takes two or three.
+ * - The last two workouts both felt bad: nothing goes up today.
  */
 export function suggestLoad(
   sessions: WorkoutSession[],
@@ -225,6 +339,8 @@ export function suggestLoad(
   }
 
   const last = past[0];
+  const comeback = comebackFor(sessions, past, now);
+  const tired = lastTwoFeltBad(sessions);
   const weeksOnLift = (now.getTime() - past[past.length - 1].at) / (7 * DAY_MS);
 
   // Bodyweight: progress reps (or seconds) instead of load.
@@ -234,13 +350,38 @@ export function suggestLoad(
     const unit = timed ? 'sec' : 'reps';
     // When did they first reach today's rep count?
     let since = last.at;
-    for (const x of past) {
+    for (const [i, x] of past.entries()) {
       if (x.top !== null || Math.max(...x.reps, 0) < best) break;
+      if (i > 0 && brokeBetween(past[i - 1], x, LIGHTER_DAYS)) break;
       since = x.at;
     }
     const due = now.getTime() - since >= p.everyDays * DAY_MS;
     const base = Math.max(target, best);
-    if (last.effort === 'easy' || (solid({ ...last, target: base }) && due)) {
+    const floor = timed ? 5 : 1;
+    if (comeback) {
+      const asked = best > 0 ? best : target;
+      const reps = comeback.factor === 1 ? asked : Math.min(asked, Math.max(floor, roundTo(asked * comeback.factor, floor)));
+      return {
+        weightLb: null,
+        reps,
+        change: 'comeback',
+        reason: `${comeback.line}, so ${reps < asked ? 'start with' : 'stay at'} ${reps} ${unit} and see how it feels.`,
+        plan: reps < asked ? `If it feels good, Val brings you back up to ${asked} over the next few workouts.` : paceText(p),
+      };
+    }
+    // Back from a long break: up toward the old count each time it goes well.
+    const goal = climbingBackTo(past, (x) => (x.top === null ? Math.max(...x.reps, 0) : null), floor);
+    if (goal !== null && !tired && Math.min(...last.reps) >= best) {
+      const next = Math.min(goal, best + Math.max(p.step, Math.ceil((goal * 0.1) / floor) * floor));
+      return {
+        weightLb: null,
+        reps: next,
+        change: 'up',
+        reason: `Last time: ${best} ${unit}, and it went well. Go for ${next} today.`,
+        plan: next < goal ? `You are on your way back to ${goal}.` : paceText(p),
+      };
+    }
+    if (!tired && (last.effort === 'easy' || (solid({ ...last, target: base }) && due))) {
       const next = base + p.step;
       return { weightLb: null, reps: next, change: 'up', reason: `Last time: ${best} ${unit}. Go for ${next} today.`, plan: paceText(p) };
     }
@@ -248,7 +389,10 @@ export function suggestLoad(
       weightLb: null,
       reps: base,
       change: 'hold',
-      reason: `Last time: ${best} ${unit}. Match it with clean form today.`,
+      reason:
+        tired && best >= target
+          ? `Your last two workouts felt rough, so stay at ${best} ${unit} today. More can wait.`
+          : `Last time: ${best} ${unit}. Match it with clean form today.`,
       plan: paceText(p),
     };
   }
@@ -258,8 +402,27 @@ export function suggestLoad(
   const lastLine = `Last time: ${last.reps.length} × ${Math.min(...last.reps)} at ${top} lb`;
   const plan_ = paceText(p);
 
-  // Two rough sessions in a row at this weight: back off and rebuild.
-  if (past.length >= 2 && rough(past[0]) && rough(past[1])) {
+  // Two rough sessions in a row at this weight. A rough day before a break and a rusty one after it are not "in a row".
+  const twoRough = past.length >= 2 && rough(past[0]) && rough(past[1]) && !brokeBetween(past[0], past[1], COMEBACK_DAYS);
+  const fellShort = rough(last) && Math.min(...last.reps) < target - 1;
+
+  // First time back after a break: never heavier, and lighter the longer it was.
+  if (comeback) {
+    const rested = comeback.factor === 1 ? top : Math.max(2.5, roundTo(top * comeback.factor, 2.5));
+    // If they were struggling when they stopped, start no higher than the next workout would have been.
+    const eased = twoRough ? roundTo(top * 0.9, 2.5) : fellShort ? top - p.step : top;
+    const w = Math.min(top, rested, Math.max(2.5, eased));
+    return {
+      weightLb: w,
+      reps: target,
+      change: 'comeback',
+      reason: `${comeback.line}, so ${w < top ? 'start' : 'stay'} at ${w} lb and see how it feels.`,
+      plan: w < top && eased === top ? `If it feels good, Val brings you back up to ${top} lb over the next few workouts.` : plan_,
+    };
+  }
+
+  // Two rough sessions in a row: back off and rebuild.
+  if (twoRough) {
     const w = Math.max(2.5, roundTo(top * 0.9, 2.5));
     return {
       weightLb: w,
@@ -271,8 +434,7 @@ export function suggestLoad(
   }
 
   if (last.effort === 'hard' || rough(last)) {
-    const missedBadly = Math.min(...last.reps) < target - 1;
-    if (missedBadly) {
+    if (fellShort) {
       const w = Math.max(2.5, top - p.step);
       return {
         weightLb: w,
@@ -291,14 +453,40 @@ export function suggestLoad(
     };
   }
 
-  // When did they first lift this weight (in the current run at it)?
+  const hitAll = Math.min(...last.reps) >= target;
+
+  if (tired && hitAll) {
+    return {
+      weightLb: top,
+      reps: target,
+      change: 'hold',
+      reason: `${lastLine}. Your last two workouts felt rough, so stay at ${top} lb today. More weight can wait.`,
+      plan: plan_,
+    };
+  }
+
+  // Back from a long break: up toward the old weight each time it goes well, without waiting for the calendar.
+  const goal = hitAll ? climbingBackTo(past, (x) => x.top, 2.5) : null;
+  if (goal !== null) {
+    const w = Math.min(goal, top + Math.max(p.step, Math.ceil((goal * 0.1) / 2.5) * 2.5));
+    return {
+      weightLb: w,
+      reps: target,
+      change: 'up',
+      reason: `${lastLine}, and it went well. Try ${w} lb today.`,
+      plan: w < goal ? `You are on your way back to ${goal} lb.` : plan_,
+    };
+  }
+
+  // When did they first lift this weight (in the current run at it)? A long
+  // break starts the clock again, so weight lifted before it is not a reason to go up the week they return.
   let since = last.at;
-  for (const x of past) {
+  for (const [i, x] of past.entries()) {
     if (x.top === null || x.top < top) break;
+    if (i > 0 && brokeBetween(past[i - 1], x, LIGHTER_DAYS)) break;
     since = x.at;
   }
   const dueAt = since + p.everyDays * DAY_MS;
-  const hitAll = Math.min(...last.reps) >= target;
 
   if (last.effort === 'easy' && hitAll) {
     const w = top + p.step;

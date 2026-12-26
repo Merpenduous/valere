@@ -859,8 +859,11 @@ export function cleanBackupPlan(raw: unknown): WeeklyPlan | null {
     if (Array.isArray(d.cardio)) day.cardio = cardio;
     days.push(day);
   }
+  // When the workouts were first on the calendar. Older backups don't say, and a time that can't be read is left out.
+  const started = typeof raw.startedOn === 'string' && raw.startedOn.length <= 40 ? new Date(raw.startedOn) : null;
   const plan: WeeklyPlan = {
     weekStart: raw.weekStart,
+    ...(started && !Number.isNaN(started.getTime()) ? { startedOn: started.toISOString() } : {}),
     rationale: raw.rationale.slice(0, PLAN_MAX_RATIONALE),
     days,
     source: raw.source === 'ai' ? 'ai' : 'rules',
