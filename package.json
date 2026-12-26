@@ -62,6 +62,9 @@
   "private": true,
   "jest": {
     "preset": "jest-expo",
+    "moduleNameMapper": {
+      "^@/assets/(.*)$": "<rootDir>/assets/$1"
+    },
     "testPathIgnorePatterns": [
       "/node_modules/",
       "/functions/"

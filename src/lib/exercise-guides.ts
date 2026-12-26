@@ -60,6 +60,9 @@ const LIBRARY: Entry[] = [
   // Squats
   {
     title: 'Goblet squat',
+    image: require('@/assets/guides/goblet-squat.png'),
+    imageAlt:
+      'Start: standing tall, holding one dumbbell upright against the chest. Finish: hips sat down between the heels, chest up, heels flat, dumbbell still at the chest.',
     needs: 'dumbbells',
     gear: 'One dumbbell or kettlebell',
     match: ['goblet squat', 'goblet', 'dumbbell squat', 'kettlebell squat'],
@@ -203,6 +206,9 @@ const LIBRARY: Entry[] = [
   // Hinges and glutes
   {
     title: 'Romanian deadlift',
+    image: require('@/assets/guides/romanian-deadlift.png'),
+    imageAlt:
+      'Start: standing tall, dumbbells in front of the thighs. Finish: hips pushed back, knees slightly bent, back flat, dumbbells lowered close to the shins.',
     needs: 'dumbbells',
     gear: 'Dumbbells or a barbell',
     match: ['romanian deadlift', 'romanian', 'rdl', 'stiff leg deadlift', 'stiff legged deadlift', 'straight leg deadlift'],
@@ -496,6 +502,9 @@ const LIBRARY: Entry[] = [
   // Push (chest and arms)
   {
     title: 'Dumbbell bench press',
+    image: require('@/assets/guides/dumbbell-bench-press.png'),
+    imageAlt:
+      'Start: lying on a flat bench, feet on the floor, dumbbells beside the chest with elbows bent. Finish: dumbbells pressed straight up over the chest, arms straight.',
     needs: 'gym',
     gear: 'Two dumbbells and a flat bench',
     match: ['dumbbell bench press', 'dumbbell bench', 'dumbbell chest press', 'dumbbell press flat'],
@@ -687,6 +696,9 @@ const LIBRARY: Entry[] = [
   // Pull (back and arms)
   {
     title: 'Seated cable row',
+    image: require('@/assets/guides/seated-cable-row.png'),
+    imageAlt:
+      'Start: sitting tall on the row bench, feet on the platform, knees slightly bent, arms straight out holding the handle. Finish: handle pulled to the stomach, elbows driven back, back still tall.',
     needs: 'gym',
     gear: 'Cable row machine',
     match: ['seated row', 'cable row', 'seated cable row', 'low row'],
@@ -1036,6 +1048,9 @@ const LIBRARY: Entry[] = [
   // Core
   {
     title: 'Plank',
+    image: require('@/assets/guides/plank.png'),
+    imageAlt:
+      'Start: forearms on the floor with elbows under the shoulders, knees down. Finish: feet stepped back onto the toes, a straight line from head to heels.',
     needs: 'bodyweight',
     gear: 'A mat',
     match: ['plank', 'front plank', 'forearm plank'],
