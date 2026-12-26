@@ -15,6 +15,7 @@ Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Fire
 | Progress | How each exercise is going over time: pick one and see its chart, latest, best and change. |
 | Partners | One kind of group for gym buddies or family, invite by code. Each member picks per group what to share: weekly progress (on by default), letting others log for them, full workouts and plan, and health data (both off until they confirm). A grid shows who shares what. |
 | You | Opened from the top of every tab. Why you started, your totals (this week, how many of your last 4 weeks you trained, the next milestone), workout history, sleep and body measurements, your age and experience, import, export and delete, and sign out. |
+| Reminders | Opened from You or Plan. Off by default: a time for each training day, a backup day, and alerts for partner nudges. How it works and what it needs: [docs/reminders.md](docs/reminders.md). |
 | Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the feedback button at the top of any screen, or from You. |
 
 ## Run it
@@ -49,7 +50,7 @@ src/components/     shared UI and the workout logger
 src/lib/            plan builder, progress maths, auth, storage
 firestore.rules     who can see what (per-group sharing)
 functions/src       Cloud Functions: groups, invites and the Claude-powered plan builder
-functions/test      sharing-rule tests
+functions/test      sharing-rule, prompt and nudge-alert tests
 design/tile_icon.py   builds every app icon/splash asset from design/src (marble Spartan-helmet tile)
 ```
 

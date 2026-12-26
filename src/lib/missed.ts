@@ -3,6 +3,7 @@
 // not part of this, they have their own rules in run-plan and run-program.
 import './local-storage';
 
+import { storeChanged } from './changes';
 import { COMEBACK_DAYS } from './coach';
 import { dateInWeek, daysBetween, readTime, weekdayOf } from './days';
 import { blackoutsOf, mondayOf } from './plan';
@@ -88,13 +89,8 @@ function duringBreak(date: Date, sessions: WorkoutSession[]): boolean {
   return before !== null && after !== null && daysBetween(before, after) >= COMEBACK_DAYS;
 }
 
-/**
- * The missed workout to offer today, or null. A lifting day earlier this week
- * is missed when nothing finished was logged for it. Only the latest one is
- * ever offered, and once that one is skipped none of the older ones takes its
- * place.
- */
-export function missedDay({ plan, sessions, now, answers, skipped }: Input): PlanDay | null {
+/** Every lifting day earlier this week that nothing finished covers, earliest first. Skipped ones are still in it. */
+export function missedDays({ plan, sessions, now, answers }: Omit<Input, 'skipped'>): PlanDay[] {
   const today = weekdayOf(now);
   const blackouts = blackoutsOf(answers);
   const week = finishedThisWeek(sessions, now);
@@ -106,9 +102,19 @@ export function missedDay({ plan, sessions, now, answers, skipped }: Input): Pla
     })
     .filter((d) => !liftsLogged(d, week))
     .sort((a, b) => a.dayOfWeek - b.dayOfWeek);
-  if (!open.length) return null;
+  if (!open.length) return [];
   const covered = coveredByOthers(plan, week, open, now);
-  const latest = open.filter((d) => !covered.has(d.id)).pop() ?? null;
+  return open.filter((d) => !covered.has(d.id));
+}
+
+/**
+ * The missed workout to offer today, or null. A lifting day earlier this week
+ * is missed when nothing finished was logged for it. Only the latest one is
+ * ever offered, and once that one is skipped none of the older ones takes its
+ * place.
+ */
+export function missedDay({ plan, sessions, now, answers, skipped }: Input): PlanDay | null {
+  const latest = missedDays({ plan, sessions, now, answers }).pop() ?? null;
   if (!latest) return null;
   return skipped?.week === mondayOf(now) && skipped.days.includes(latest.id) ? null : latest;
 }
@@ -141,5 +147,6 @@ export function skipDay(userId: string, dayId: string, now: Date, current: Skipp
   } catch {
     // A device that can't save it shows the card again next time.
   }
+  storeChanged('choices');
   return next;
 }

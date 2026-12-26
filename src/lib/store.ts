@@ -26,6 +26,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 import { cleanEntry } from './cardio';
+import { storeChanged } from './changes';
 import type { CoachProfile } from './coach';
 import type { Backend } from './firebase';
 import { newestPerSender, type Nudge, nudgesSince } from './nudges';
@@ -139,6 +140,7 @@ export class LocalStore implements Store {
   }
   async saveProfile(displayName: string, answers: OnboardingAnswers) {
     localStorage.setItem(LS.profile, JSON.stringify({ id: this.userId, displayName, answers }));
+    storeChanged();
   }
   async getCoachProfile() {
     return coachFrom(read<Profile | null>(LS.profile, null)?.answers ?? null);
@@ -148,6 +150,7 @@ export class LocalStore implements Store {
   }
   async savePlan(plan: WeeklyPlan) {
     localStorage.setItem(LS.plan, JSON.stringify(plan));
+    storeChanged();
   }
   async listSessions() {
     return read<WorkoutSession[]>(LS.sessions, []);
@@ -155,6 +158,7 @@ export class LocalStore implements Store {
   async saveSession(session: WorkoutSession) {
     const all = await this.listSessions();
     localStorage.setItem(LS.sessions, JSON.stringify([...all.filter((s) => s.id !== session.id), cleanCardio(session)]));
+    storeChanged();
   }
   async updateSession(session: WorkoutSession) {
     await this.saveSession(session);
@@ -162,6 +166,7 @@ export class LocalStore implements Store {
   async deleteSession(sessionId: string) {
     const all = await this.listSessions();
     localStorage.setItem(LS.sessions, JSON.stringify(all.filter((s) => s.id !== sessionId)));
+    storeChanged();
   }
   async listAllSessions() {
     return this.listSessions();
@@ -170,6 +175,7 @@ export class LocalStore implements Store {
     const incoming = new Map(sessions.map((s) => [s.id, { ...cleanCardio(s), userId: this.userId, loggedBy: this.userId }]));
     const all = (await this.listSessions()).filter((s) => !incoming.has(s.id));
     localStorage.setItem(LS.sessions, JSON.stringify([...all, ...incoming.values()]));
+    storeChanged();
   }
   async listGroups() {
     return [];
@@ -218,6 +224,7 @@ export class LocalStore implements Store {
 //                                 and what the person shares with each group (their own choice):
 //                                 progressGroupIds, workoutGroupIds, healthGroupIds, logGroupIds
 // users/{uid}/private/profile     onboarding answers (owner only)
+// users/{uid}/private/push        where to send this person's partner nudges, while they have that on (owner only)
 // users/{uid}/coach/basics        birth year, experience, goals, sore spots (owner writes; groups they
 //                                 share workouts with read), so a shared phone can suggest weights
 // users/{uid}/plans/{id}          weekly plans (owner, and groups they share workouts with)
@@ -318,6 +325,7 @@ export class FirestoreStore implements Store {
         () => undefined,
       );
     }
+    storeChanged();
   }
 
   async getCoachProfile(userId = this.userId): Promise<CoachProfile | null> {
@@ -357,6 +365,7 @@ export class FirestoreStore implements Store {
     });
     batch.set(doc(this.db, 'users', this.userId), { plannedPerWeek: plan.days.length }, { merge: true });
     await batch.commit();
+    storeChanged();
   }
 
   async listSessions(userId = this.userId): Promise<WorkoutSession[]> {
@@ -397,6 +406,7 @@ export class FirestoreStore implements Store {
     batch.delete(doc(this.db, 'users', this.userId, 'sessions', sessionId));
     batch.delete(doc(this.db, 'users', this.userId, 'activity', sessionId));
     await batch.commit();
+    storeChanged();
   }
 
   async listAllSessions(): Promise<WorkoutSession[]> {
@@ -411,6 +421,7 @@ export class FirestoreStore implements Store {
       for (const s of sessions.slice(i, i + 200)) this.addSessionWrites(batch, { ...s, userId: this.userId }, this.userId);
       await batch.commit();
     }
+    storeChanged();
   }
 
   private async writeSession(s: WorkoutSession, loggedBy: string) {
@@ -418,6 +429,7 @@ export class FirestoreStore implements Store {
     const batch = writeBatch(this.db);
     this.addSessionWrites(batch, s, loggedBy);
     await batch.commit();
+    storeChanged();
   }
 
   private addSessionWrites(batch: ReturnType<typeof writeBatch>, s: WorkoutSession, loggedBy: string) {

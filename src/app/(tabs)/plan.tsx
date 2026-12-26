@@ -8,6 +8,7 @@ import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/comp
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
+import { notificationsAvailable } from '@/lib/notifications';
 import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, withBlackouts, withLiftDays } from '@/lib/run-plan';
@@ -445,6 +446,14 @@ export default function PlanScreen() {
         accessibilityHint={answers?.runner ? 'Change or stop your running program.' : 'Add a running program around your lifting days.'}
         onPress={() => router.push('/runner')}
       />
+      {notificationsAvailable() ? (
+        <Button
+          label="Reminders"
+          variant="outline"
+          accessibilityHint="Pick a time for your training days, and a backup day."
+          onPress={() => router.push('/reminders')}
+        />
+      ) : null}
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
     </Screen>
   );
