@@ -12,8 +12,8 @@ export async function shareTextFile(name: string, content: string, mimeType: str
   if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing isn’t available on this phone.');
   await Sharing.shareAsync(file.uri, {
     mimeType,
-    dialogTitle: 'Save or send your Valere data',
-    UTI: mimeType === 'application/json' ? 'public.json' : 'public.comma-separated-values-text',
+    dialogTitle: mimeType === 'text/calendar' ? 'Add your workouts to your calendar' : 'Save or send your Valere data',
+    UTI: mimeType === 'text/calendar' ? 'com.apple.ical.ics' : mimeType === 'application/json' ? 'public.json' : 'public.comma-separated-values-text',
   });
 }
 

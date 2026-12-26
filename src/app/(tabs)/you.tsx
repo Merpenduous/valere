@@ -99,6 +99,7 @@ export default function YouScreen() {
       <Card>
         <Text style={type.heading}>Help</Text>
         <Row label="Ask Val" sub="Short answers about soreness, weights, missed days and more" hint="Opens Ask Val." href="/ask" />
+        <Row label="Reminders" sub="An alert from your calendar before each workout" hint="Pick a time and add your workout days to your calendar." href="/reminders" />
       </Card>
 
       <Card>

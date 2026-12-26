@@ -38,6 +38,7 @@ function RootNavigator() {
         <Stack.Screen name="equipment" />
         <Stack.Screen name="about-you" />
         <Stack.Screen name="ask" />
+        <Stack.Screen name="reminders" />
         <Stack.Screen name="runner" />
         <Stack.Screen name="runs" />
         <Stack.Screen name="data" />
