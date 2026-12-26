@@ -116,6 +116,7 @@ export function Chip({
   onPress,
   style,
   accessibilityLabel,
+  center,
 }: {
   label: string;
   description?: string;
@@ -124,6 +125,8 @@ export function Chip({
   style?: StyleProp<ViewStyle>;
   /** What a screen reader says, when the label is an abbreviation like "Mo". */
   accessibilityLabel?: string;
+  /** Centre the words, for chips that sit side by side and wrap on a narrow phone. */
+  center?: boolean;
 }) {
   return (
     <Pressable
@@ -132,8 +135,8 @@ export function Chip({
       accessibilityState={{ selected }}
       onPress={onPress}
       style={[styles.chip, selected ? styles.chipOn : styles.chipOff, style]}>
-      <Text style={styles.chipText}>{label}</Text>
-      {description ? <Text style={type.small}>{description}</Text> : null}
+      <Text style={[styles.chipText, center && styles.centered]}>{label}</Text>
+      {description ? <Text style={[type.small, center && styles.centered]}>{description}</Text> : null}
     </Pressable>
   );
 }
@@ -227,12 +230,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: space.sm,
   },
-  buttonText: { fontSize: 16, fontWeight: '700' },
+  // Centred and allowed to shrink, so a long label that wraps on a narrow phone stays in the middle of its button.
+  buttonText: { fontSize: 16, fontWeight: '700', textAlign: 'center', flexShrink: 1 },
   card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
   chip: { minHeight: 48, borderRadius: radius.md, borderWidth: 2, paddingHorizontal: space.md, paddingVertical: 10, justifyContent: 'center', gap: 2 },
   chipOn: { borderColor: colors.blue, backgroundColor: colors.blueSoft },
   chipOff: { borderColor: colors.line, backgroundColor: colors.card },
   chipText: { fontSize: 15, fontWeight: '600', color: colors.ink },
+  centered: { textAlign: 'center' },
   coach: { backgroundColor: colors.ink, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
   coachTitle: { color: colors.blueOnDark, fontSize: 13, fontWeight: '700' },
   coachBody: { color: '#E8ECF5', fontSize: 14, lineHeight: 21 },

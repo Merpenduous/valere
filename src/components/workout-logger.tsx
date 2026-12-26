@@ -257,7 +257,7 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
       <View style={styles.top}>
         <View>
           <Text style={type.small}>
-            {day.title} · {mm}:{ss} · {doneCount} sets done
+            {day.title} · {mm}:{ss} · {doneCount} {doneCount === 1 ? 'set' : 'sets'} done
           </Text>
           <Text style={type.title} accessibilityRole="header">
             Exercise {index + 1} of {exercises.length}
@@ -308,7 +308,7 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
           forName ? (
             <Text style={type.small}>Ask {forName} to add their age in Valere so Val can pace their weights.</Text>
           ) : (
-            <Button label="Add your age so Val can pace your weights" variant="ghost" onPress={() => router.push('/about-you')} />
+            <Button label="Add your age for better pacing" variant="ghost" onPress={() => router.push('/about-you')} />
           )
         ) : null}
 
@@ -393,7 +393,8 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
               description={e.desc}
               selected={cur.effort === e.id}
               onPress={() => setEffort(e.id)}
-              style={{ flex: 1, alignItems: 'center' }}
+              center
+              style={{ flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: 6 }}
             />
           ))}
         </View>
@@ -458,7 +459,8 @@ const styles = StyleSheet.create({
   colSet: { width: 28, textAlign: 'center' },
   colLb: { flex: 1, alignItems: 'center' },
   colReps: { flex: 1, alignItems: 'center' },
-  colDone: { width: 44, alignItems: 'center' },
+  // A little air before the tick, so on a 320 wide phone it does not touch the + button.
+  colDone: { width: 44, alignItems: 'center', marginLeft: 6 },
   last: { marginLeft: 28 + space.sm },
   big: { fontSize: 16, fontWeight: '700', color: colors.ink, minWidth: 26, textAlign: 'center' },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 2 },

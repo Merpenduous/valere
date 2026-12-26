@@ -269,7 +269,7 @@ function DayCard({ day, done: logged, parts, paused, runPaused, early, lead, sta
       ) : null}
       {short ? (
         <Button
-          label={`Short on time? About ${roughMinutes(shortVersion(day))} min`}
+          label={`Short version · ${roughMinutes(shortVersion(day))} min`}
           variant="ghost"
           accessibilityLabel={`Do the short version, about ${roughMinutes(shortVersion(day))} minutes`}
           accessibilityHint="The first three moves, two sets each. It still counts as the day’s workout."
