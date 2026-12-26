@@ -72,6 +72,7 @@ If the Expo account ever turns on "Enhanced Security for Push Notifications", `a
 - Ten days after the last workout, reminders stop, except for one note the Monday morning after. Someone who already ignored three doesn't get the note.
 - None between 9 PM and 6 AM, unless they picked that time.
 - Everything is worked out again whenever the app is opened or comes back, a workout is saved, a day is skipped, or the plan changes. A workout a partner logs from another phone is only noticed the next time this phone opens Valere.
+- Times go by the phone's clock when the reminder was set, clock changes included. After a move to another time zone they are right again once Valere is opened there.
 - Android may deliver a few minutes late to save battery.
 - Choices are kept on the phone (`valere.reminders.<userId>`). Signing out or deleting the account takes the waiting reminders off the phone.
 

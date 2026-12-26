@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 
 import { storeChanged } from '../changes';
 import { skipDay } from '../missed';
-import { clearSignedOut, followStore, stopReminders, syncOnReturn, syncReminders } from '../reminder-sync';
-import { loadReminderLog, NO_REMINDERS, type ReminderSettings, saveReminders } from '../reminders';
+import { clearSignedOut, followStore, isReminderFor, stopReminders, syncOnReturn, syncReminders } from '../reminder-sync';
+import { loadReminderLog, NO_REMINDERS, type ReminderSettings, remindersPaused, saveReminders } from '../reminders';
 import type { PlanDay, WeeklyPlan, WorkoutSession } from '../types';
 
 jest.mock('../local-storage', () => ({}));
@@ -17,6 +17,7 @@ const mockPhone = {
   failAt: 0,
   scheduled: 0,
   channels: 0,
+  dismissed: 0,
   onSchedule: null as null | (() => void),
 };
 jest.mock('../notifications', () => ({
@@ -26,6 +27,7 @@ jest.mock('../notifications', () => ({
       ? {
           SchedulableTriggerInputTypes: { DATE: 'date' },
           getAllScheduledNotificationsAsync: async () => [...mockPhone.waiting.values()],
+          dismissAllNotificationsAsync: async () => void mockPhone.dismissed++,
           cancelScheduledNotificationAsync: async (id: string) => void mockPhone.waiting.delete(id),
           scheduleNotificationAsync: async (r: Request) => {
             mockPhone.scheduled++;
@@ -80,7 +82,7 @@ beforeEach(() => {
   };
   now = new Date(2026, 10, 23, 9);
   jest.useFakeTimers({ now, doNotFake: ['queueMicrotask', 'nextTick'] });
-  Object.assign(mockPhone, { here: true, permission: 'granted', waiting: new Map(), failAt: 0, scheduled: 0, channels: 0, onSchedule: null });
+  Object.assign(mockPhone, { here: true, permission: 'granted', waiting: new Map(), failAt: 0, scheduled: 0, channels: 0, dismissed: 0, onSchedule: null });
 });
 afterEach(async () => {
   stop?.();
@@ -233,6 +235,8 @@ describe('signing out', () => {
     await stopReminders('u');
     expect(ids()).toEqual([]);
     expect(loadReminderLog('u').scheduled).toEqual([]);
+    // Nor does a shown one stay in the phone's list for the next person.
+    expect(mockPhone.dismissed).toBe(1);
     storeChanged();
     await settle();
     expect(ids()).toEqual([]);
@@ -266,6 +270,25 @@ describe('signing out', () => {
     await follow(person('v'));
     expect(ids().every((id) => id.startsWith('valere-reminder.v.'))).toBe(true);
     expect(ids()).toHaveLength(3);
+  });
+
+  it('never counts a reminder that was called off as ignored', async () => {
+    const back = new Date(2026, 11, 7, 9);
+    // The sign-in ended on its own, and once more because someone else signed in on a phone used without an account.
+    for (const [who, called] of [['u', () => clearSignedOut()], ['local', () => follow(person('v'))]] as const) {
+      saveReminders(who, settings());
+      await follow(person(who));
+      expect(loadReminderLog(who).scheduled).toHaveLength(3);
+      await called();
+      expect(loadReminderLog(who).scheduled).toEqual([]);
+      expect(remindersPaused(settings(), loadReminderLog(who), [], back)).toBe(false);
+    }
+  });
+
+  it('knows whose a tapped reminder was', () => {
+    expect(isReminderFor('u', 'valere-reminder.u.2026-11-23')).toBe(true);
+    expect(isReminderFor('v', 'valere-reminder.u.2026-11-23')).toBe(false);
+    expect(isReminderFor('u', 'valere-reminder.u2.2026-11-23')).toBe(false);
   });
 
   it('an app that opens signed out clears an account’s, and keeps those of someone with no account', async () => {

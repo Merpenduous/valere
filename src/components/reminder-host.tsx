@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 
 import { notifications } from '@/lib/notifications';
 import { refreshPushToken } from '@/lib/push-token';
-import { clearSignedOut, followStore, syncOnReturn } from '@/lib/reminder-sync';
+import { clearSignedOut, followStore, isReminderFor, syncOnReturn } from '@/lib/reminder-sync';
 import type { Store } from '@/lib/store';
 
 const kindOf = (data: Record<string, unknown> | undefined) => data?.kind;
@@ -17,8 +17,12 @@ notifications()?.setNotificationHandler({
   },
 });
 
-/** Screens with something half done on them. A tapped notification never takes anyone off one. */
-const BUSY = ['/workout', '/run', '/group-log', '/group/log', '/onboarding', '/runner'];
+/**
+ * Screens with something half done on them. A tapped notification never takes
+ * anyone off one. A how-to and a question open over a workout, which is still
+ * there underneath, so they count too.
+ */
+const BUSY = ['/workout', '/run', '/group-log', '/group/log', '/onboarding', '/runner', '/cardio', '/about-you', '/feedback/new', '/how-to', '/ask'];
 
 /**
  * Keeps this phone's reminders right while the app is open, and opens the
@@ -48,10 +52,10 @@ export function ReminderHost({ store }: { store: Store | null }) {
     };
   }, [store]);
 
-  const signedIn = store !== null;
+  const userId = store?.userId;
   useEffect(() => {
     const n = notifications();
-    if (!n || !signedIn) return;
+    if (!n || userId === undefined) return;
     type Tap = NonNullable<ReturnType<typeof n.getLastNotificationResponse>>;
     const open = (tap: Tap) => {
       // Dealt with once: the same tap is not acted on again the next time this runs.
@@ -59,6 +63,7 @@ export function ReminderHost({ store }: { store: Store | null }) {
       const data = tap.notification.request.content.data;
       // Only what Valere itself sends is acted on, and never a link from inside it.
       if (kindOf(data) !== 'reminder' && kindOf(data) !== 'nudge') return;
+      if (kindOf(data) === 'reminder' && !isReminderFor(userId, tap.notification.request.identifier)) return;
       if (BUSY.some((p) => at.current === p || at.current.startsWith(`${p}/`))) return;
       router.dismissTo('/');
       // The backup day's workout is another day's, so it is opened itself. Anything else leads Today already.
@@ -68,7 +73,7 @@ export function ReminderHost({ store }: { store: Store | null }) {
     if (last) open(last);
     const sub = n.addNotificationResponseReceivedListener(open);
     return () => sub.remove();
-  }, [signedIn]);
+  }, [userId]);
 
   return null;
 }

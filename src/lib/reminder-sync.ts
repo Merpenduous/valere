@@ -47,27 +47,43 @@ function inLine<T>(job: () => Promise<T>): Promise<T> {
   return next;
 }
 
-async function cancelOurs(n: Notifications, keep: (id: string) => boolean = () => false): Promise<void> {
+/**
+ * Takes the waiting reminders off the phone, and out of the log of whoever
+ * they were for. One that was called off never came, so it must not count as
+ * ignored when that person is back.
+ */
+async function cancelOurs(n: Notifications, now: Date, keep: (id: string) => boolean = () => false): Promise<void> {
   const waiting = await n.getAllScheduledNotificationsAsync();
   const ours = waiting.map((r) => r.identifier).filter((id) => id.startsWith(ID_PREFIX) && !keep(id));
   await Promise.all(ours.map((id) => n.cancelScheduledNotificationAsync(id)));
+  // An id is the prefix, the person and the date.
+  for (const userId of new Set(ours.map((id) => id.slice(ID_PREFIX.length, id.lastIndexOf('.'))))) dropWaiting(userId, now);
 }
 
-/** Takes the waiting reminders off the phone and out of the log. The ones already shown stay counted. */
-async function clearFor(n: Notifications, userId: string, now: Date): Promise<void> {
-  await cancelOurs(n);
+/** Nothing is waiting for this person any more. The ones already shown stay counted. */
+function dropWaiting(userId: string, now: Date): void {
   const log = loadReminderLog(userId);
   if (log.scheduled.length) saveReminderLog(userId, { ...settleLog(log, now), scheduled: [] });
 }
 
-async function sync(store: SyncStore, now: Date): Promise<void> {
+/** Whether a tapped reminder was this person's. One can sit in the phone's list after someone else has signed in. */
+export function isReminderFor(userId: string, id: string): boolean {
+  return id.startsWith(`${ID_PREFIX}${userId}.`);
+}
+
+async function clearFor(n: Notifications, userId: string, now: Date): Promise<void> {
+  await cancelOurs(n, now);
+  dropWaiting(userId, now);
+}
+
+async function sync(store: SyncStore, clock: () => Date): Promise<void> {
   const n = notifications();
   if (!n) return;
   const { userId } = store;
   const mine = () => current === store;
   if (!loadReminders(userId).on || (await getPermission()) !== 'granted') {
     await inLine(async () => {
-      if (mine()) await clearFor(n, userId, now);
+      if (mine()) await clearFor(n, userId, clock());
     });
     return;
   }
@@ -80,9 +96,11 @@ async function sync(store: SyncStore, now: Date): Promise<void> {
     const settings = loadReminders(userId);
     if (!mine()) return;
     await makeChannels(n);
+    // Read here too: on a slow connection the plan can take a while, and a time that went by meanwhile can't be set.
+    const now = clock();
     const log = settleLog(loadReminderLog(userId), now);
     const list = planReminders({ plan, sessions, answers: profile?.answers, skipped: loadSkipped(userId), settings, log, now });
-    await cancelOurs(n);
+    await cancelOurs(n, now);
     const set: LoggedReminder[] = [];
     try {
       for (const r of list) {
@@ -116,7 +134,7 @@ export async function syncReminders(now: () => Date = () => new Date()): Promise
     do {
       again = false;
       const store = current;
-      if (store) await sync(store, now()).catch(() => undefined);
+      if (store) await sync(store, now).catch(() => undefined);
     } while (again);
   } finally {
     running = false;
@@ -145,7 +163,11 @@ export async function stopReminders(userId: string): Promise<void> {
   readAgain();
   const n = notifications();
   if (!n) return;
-  await inLine(() => clearFor(n, userId, new Date())).catch(() => undefined);
+  await inLine(async () => {
+    await clearFor(n, userId, new Date());
+    // The ones already shown are this person's too, a partner's name among them.
+    await n.dismissAllNotificationsAsync();
+  }).catch(() => undefined);
 }
 
 /**
@@ -158,7 +180,7 @@ export async function clearSignedOut(): Promise<void> {
   readAgain();
   const n = notifications();
   if (!n) return;
-  await inLine(() => cancelOurs(n, (id) => id.startsWith(`${ID_PREFIX}${LOCAL_USER}.`))).catch(() => undefined);
+  await inLine(() => cancelOurs(n, new Date(), (id) => isReminderFor(LOCAL_USER, id))).catch(() => undefined);
 }
 
 /** One notification right now, to see what it looks like. */
