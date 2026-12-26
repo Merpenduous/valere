@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
@@ -72,24 +72,33 @@ function AskBox({ exercise }: { exercise: string | null }) {
   const store = useStore();
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
+  // Two quick taps are one question, and only one off today's count.
+  const asking = useRef(false);
   const [warning, setWarning] = useState<Warning | null>(null);
   const [answer, setAnswer] = useState<AskAnswer | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
 
   async function ask(anyway = false) {
+    if (asking.current) return;
     setAnswer(null);
     setFailed(null);
     // Some words can't wait for a server, so they are looked for here first.
     const urgent = anyway ? null : warningIn(question);
     setWarning(urgent);
     if (urgent) return;
+    asking.current = true;
     setBusy(true);
     const request = askRequest(question, exercise, await store.getCoachProfile().catch(() => null));
     if (request) {
       const reply = await sendQuestion((r) => store.askVal(r), request);
       if ('answer' in reply) setAnswer(reply.answer);
-      else setFailed(reply.failed);
+      else {
+        setFailed(reply.failed);
+        // No answer came, so the words that were waved away are worth having again.
+        setWarning(warningIn(question));
+      }
     }
+    asking.current = false;
     setBusy(false);
   }
 
