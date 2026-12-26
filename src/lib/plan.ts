@@ -339,6 +339,7 @@ export function buildRulePlan(answers: OnboardingAnswers, today = new Date()): W
   const gym = machines.length ? ` It uses the gear you scanned: ${machines.slice(0, 3).join(', ')}.` : '';
   return {
     weekStart: mondayOf(today),
+    startedOn: today.toISOString(),
     source: 'rules',
     days,
     rationale:

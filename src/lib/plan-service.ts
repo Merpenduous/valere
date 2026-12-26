@@ -44,7 +44,7 @@ export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean,
         const runWeek = tellable ? aiRunWeek(week.runs, limits, limits.doneDays) : null;
         const { data } = await call({ answers: answersForCoach(answers), weekStart, ...(runWeek ? { runWeek } : {}) });
         const built = coachRunnerPlan(data?.plan, answers, week, today, weekStart, runWeek !== null, sessions);
-        if (built) return built.plan;
+        if (built) return { ...built.plan, startedOn: today.toISOString() };
       } else {
         // Someone who stopped running still has an empty `runner` on their answers. It is not sent either.
         const { data } = await call({ answers: answersForCoach(answers), weekStart });
@@ -52,6 +52,8 @@ export async function generatePlan(picked: OnboardingAnswers, signedIn: boolean,
         const plan = {
           ...(raw ?? {}),
           weekStart,
+          // New workouts start today, so no day before today is ever called missed.
+          startedOn: today.toISOString(),
           // Cardio is checked here so a stray machine name never reaches the logger.
           days: Array.isArray(raw?.days) ? raw.days.map((d) => ({ ...d, exercises: d.exercises ?? [], cardio: cleanPlanCardio(d.cardio) })) : [],
         };
