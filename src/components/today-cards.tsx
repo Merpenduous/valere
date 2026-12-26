@@ -55,8 +55,8 @@ export function MissedCard({ day, compact, paused, onSkip }: { day: PlanDay; com
 
 /** Shown after ten or more days without a workout. Warm, short, and one tap from training. */
 export function ComebackCard({ day, early, freshWeek, paused, answers }: { day: PlanDay; early: boolean; freshWeek: boolean; paused: boolean; answers: OnboardingAnswers | null | undefined }) {
-  const { title, lines } = comebackWords(freshWeek, answers);
   const lifts = day.exercises.length > 0;
+  const { title, lines } = comebackWords(freshWeek, answers, lifts);
   const what = lifts || !hasRun(day) ? 'workout' : 'run';
   return (
     <Card highlight>
@@ -128,7 +128,7 @@ export function NudgeCard({ nudges, day, sent, onSent, onDismiss }: NudgeCardPro
       <Text style={type.heading} accessibilityRole="header">
         {nudgeTitle(nudges)}
       </Text>
-      {left.length ? null : <Text style={type.small}>Nudged back. They’ll see it when they open Valere.</Text>}
+      {left.length ? null : <Text style={type.small}>You’ve nudged them today. They’ll see it when they open Valere.</Text>}
       <View style={styles.row}>
         {day ? (
           <Button label={day.exercises.length || !hasRun(day) ? 'Start workout' : 'Start run'} variant="outline" onPress={() => startDay(day)} style={styles.half} />

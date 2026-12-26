@@ -28,7 +28,8 @@ type Props = {
 export function SetList({ rows, last, timed, who, step, onWeight, onReps, onToggle }: Props) {
   // A set opened by hand. Otherwise the first one still to do is open.
   const [picked, setPicked] = useState<number | null>(null);
-  const open = picked ?? rows.findIndex((r) => !r.done);
+  // The short version can take away the set that was open.
+  const open = picked !== null && picked < rows.length ? picked : rows.findIndex((r) => !r.done);
   const name = (j: number) => `${who ? `${who} set` : 'Set'} ${j + 1}`;
 
   return (
