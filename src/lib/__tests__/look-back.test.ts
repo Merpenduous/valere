@@ -262,6 +262,28 @@ describe('the one suggestion', () => {
     expect(kinds(look([...week(-1, [MON, WED, FRI]), ...week(0, [MON, WED]), did(on(0, FRI), { efforts: { 'Split squat': 'hard' } })]))).toEqual(['keep']);
   });
 
+  it('goes by the last two times there really were, also when one came after the week', () => {
+    const hard = { efforts: { 'Split squat': 'hard' } } as const;
+    const sessions = [...week(-1, [MON, WED, FRI]), did(on(0, MON)), ...week(0, [WED, FRI], hard)];
+    expect(kinds(look(sessions, { now: on(1, WED) }))).toEqual(['swap', 'keep']);
+    // Monday it felt right, so "hard the last two times" would not be true on Wednesday.
+    expect(kinds(look([...sessions, did(on(1, MON), { effort: 'right' })], { now: on(1, WED) }))).toEqual(['keep']);
+  });
+
+  it('names no days while a blacked-out one is still on the plan', () => {
+    // Friday is blacked out and Monday keeps getting missed: two days "on Wednesday and Friday" would not be what they get.
+    const sessions = [did(on(-2, MON)), did(on(-1, WED)), did(on(0, WED))];
+    expect(kinds(look(sessions))).toContain('fewer_days');
+    expect(kinds(look(sessions, { answers: { ...answers, blackoutDays: [FRI] } }))).toEqual(['keep']);
+  });
+
+  it('says lifting days to someone who also runs', () => {
+    const p = plan();
+    p.days.push({ id: 'day-5', dayOfWeek: SAT, title: 'Easy run', exercises: [], cardio: [{ machine: 'outdoor', name: 'Easy run', minutes: 30, cue: '', run: { kind: 'easy', blocks: [], week: 1, of: 8 } }] });
+    expect(suggestionWords({ kind: 'fewer_days', drop: FRI, days: 2 }, p, false).title).toBe('Try two lifting days a week?');
+    expect(suggestionWords({ kind: 'move_day', from: FRI, to: SUN }, p, false).done).toBe('Done. You lift on Monday, Wednesday and Sunday now.');
+  });
+
   it('offers one swap at a time, and the next one after a no', () => {
     const hard = { 'Split squat': 'hard', 'Goblet squat': 'hard' } as const;
     const sessions = [...week(-1, [MON, WED, FRI]), did(on(0, MON)), ...week(0, [WED, FRI], { efforts: hard })];
@@ -287,7 +309,8 @@ describe('the one suggestion', () => {
     const l = look(four);
     expect(l?.options.map((o) => o.kind)).toEqual(['add_day', 'keep']);
     const pick = l!.options[0] as Extract<Suggestion, { kind: 'add_day' }>;
-    expect([MON, WED, FRI]).not.toContain(pick.day);
+    // Not Tuesday or Thursday, which would make three in a row.
+    expect(pick.day).toBe(SAT);
     expect(applySuggestion(pick, { plan: plan(), answers, sessions: four, now: NEXT_MONDAY })).toMatchObject({ answers: { daysPerWeek: 4 }, plan: null });
     expect(kinds(look(four.slice(1)))).toEqual(['keep']);
     expect(kinds(look(all([-3, -2, -1, 0], [MON, TUE, THU, FRI]), { plan: plan([MON, TUE, THU, FRI]) }))).toEqual(['keep']);
@@ -340,6 +363,7 @@ describe('what is sent, and what is taken back', () => {
   it('takes a reply that sticks to the facts', () => {
     const message = 'You trained 3 days and your Goblet squat went up 7.5 lb. Friday looks tricky, so Saturday might suit you better.';
     expect(readReview({ choice: 'move_day', message }, facts)).toEqual({ choice: 'move_day', message });
+    expect(readReview({ choice: 'keep', message: 'Three days and one more good week.' }, facts)).not.toBeNull();
     expect(readReview({ choice: 'keep', message: 'A good week — really.' }, facts)?.message).toBe('A good week, really.');
   });
 
@@ -356,6 +380,7 @@ describe('what is sent, and what is taken back', () => {
       { choice: 'nonsense', message: 'Hi.' },
       // A number and a day that are not in the facts.
       { choice: 'keep', message: 'You trained 5 days.' },
+      { choice: 'keep', message: 'You trained five days.' },
       { choice: 'keep', message: 'Tuesday went well.' },
       // Saturday belongs to a change that was not picked.
       { choice: 'keep', message: 'Try Saturday.' },

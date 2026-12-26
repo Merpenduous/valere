@@ -1,5 +1,5 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, ErrorText } from '@/components/ui';
@@ -107,6 +107,8 @@ function WeekCard({ look, plan, said, askVal, onSaid, onApply, onNo }: CardProps
   // The card waits for Val before it shows anything to tap, so a button never changes under a thumb.
   const [waiting, setWaiting] = useState(!said && askVal !== null);
   const [busy, setBusy] = useState(false);
+  // Two quick taps can both land before the button greys out, and a plan is only written once.
+  const applying = useRef(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -129,12 +131,15 @@ function WeekCard({ look, plan, said, askVal, onSaid, onApply, onNo }: CardProps
   const words = suggestionWords(pick, plan, look.working);
 
   async function apply() {
+    if (applying.current) return;
+    applying.current = true;
     setBusy(true);
     setError(null);
     try {
       await onApply(pick, words.done);
     } catch {
       setError('Could not change your plan just now. Try again.');
+      applying.current = false;
       setBusy(false);
     }
   }

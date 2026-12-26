@@ -152,7 +152,7 @@ export function lookBack({ plan, sessions, answers, now, state }: Input): LookBa
       done: until.filter((d) => d.at >= monday && d.at < next),
     };
   });
-  const ctx: Context = { plan, answers: answers ?? null, weeks, until, start: at.monday, since: since ?? null, now };
+  const ctx: Context = { plan, answers: answers ?? null, weeks, until, all, start: at.monday, since: since ?? null, now };
 
   const here = weeks[0].done;
   const shorts = here.filter((d) => d.s.short).length;
@@ -197,7 +197,7 @@ export function lookBack({ plan, sessions, answers, now, state }: Input): LookBa
 function didLine(when: 'this' | 'last', days: number, moves: number, runs: number, cardio: number): string {
   if (!days) return `No workouts ${when} week, and that’s fine.`;
   const parts = [
-    ...(moves ? [plural(moves, 'different move').replace('1 different', '1')] : []),
+    ...(moves ? [moves === 1 ? '1 move' : `${moves} different moves`] : []),
     ...(runs ? [plural(runs, 'run')] : []),
     ...(cardio ? [`${plural(cardio, runs ? 'other cardio session' : 'cardio session')}`] : []),
   ];
@@ -283,6 +283,8 @@ type Context = {
   weeks: Week[];
   /** Everything finished up to the end of that week, oldest first. */
   until: Done[];
+  /** The same and what was finished since, so "the last two times" is really the last two. */
+  all: Done[];
   start: Date;
   /** When the plan, on its present days, began. */
   since: Date | null;
@@ -292,6 +294,10 @@ type Context = {
 /** The changes that make sense, the best one first. Usually none. */
 function suggestions(ctx: Context): Suggestion[] {
   if (!ctx.answers) return [];
+  // A day that is blacked out but still on the plan is moved by whatever changes the days, so no sentence
+  // about which days they get would be true. The Plan tab already asks about that day.
+  const blocked = blackoutsOf(ctx.answers);
+  if (scheduleOf(ctx.plan).some((d) => blocked.includes(d))) return [shorter(ctx), ...swaps(ctx)].filter((s) => s !== null);
   return [moveDay(ctx), shorter(ctx), fewerDays(ctx), ...swaps(ctx), addDay(ctx)].filter((s) => s !== null);
 }
 
@@ -335,7 +341,7 @@ function fewerDays({ plan, weeks }: Context): Suggestion | null {
 }
 
 /** Moves that felt hard the last two times, then moves left out of the last two full workouts that had them. */
-function swaps({ plan, answers, until, start, since }: Context): Suggestion[] {
+function swaps({ plan, answers, all, start, since }: Context): Suggestion[] {
   if (!answers) return [];
   const hard: Suggestion[] = [];
   const skipped: Suggestion[] = [];
@@ -343,14 +349,14 @@ function swaps({ plan, answers, until, start, since }: Context): Suggestion[] {
   for (const [key, move] of names) {
     const has = (d: Done) => d.s.sets.some((x) => exerciseKey(x.exercise) === key);
     const effort = (d: Done) => [...d.s.sets].reverse().find((x) => exerciseKey(x.exercise) === key && x.effort)?.effort;
-    const did = until.filter(has).slice(-2);
+    const did = all.filter(has).slice(-2);
     const holders = plan.days.filter((d) => d.exercises.some((e) => exerciseKey(e.name) === key));
-    const full = until.filter((d) => !d.s.short && d.s.sets.length > 0 && (!since || d.at >= since) && holders.some((h) => h.id === d.s.planDayId)).slice(-2);
+    const full = all.filter((d) => !d.s.short && d.s.sets.length > 0 && (!since || d.at >= since) && holders.some((h) => h.id === d.s.planDayId)).slice(-2);
     const recent = (pair: Done[]) => pair.length === 2 && pair[1].at >= start && daysBetween(pair[0].at, pair[1].at) <= 21;
 
     const wasHard = recent(did) && did.every((d) => effort(d) === 'hard');
     // It must have been done before both, or it may simply have joined the plan since.
-    const wasSkipped = recent(full) && !full.some(has) && until.some((d) => d.at < full[0].at && has(d));
+    const wasSkipped = recent(full) && !full.some(has) && all.some((d) => d.at < full[0].at && has(d));
     if (!wasHard && !wasSkipped) continue;
 
     const others = holders.flatMap((h) => h.exercises);
@@ -371,7 +377,9 @@ function addDay({ plan, answers, weeks, until }: Context): Suggestion | null {
   if (answers?.runner || plan.days.some(hasRun) || schedule.length >= MOST_DAYS || lifting < 2) return null;
   if (!weeks.every((w) => w.offered.length === lifting && !w.missed.length) || lastTwoFeltBad(until.map((d) => d.s))) return null;
   const open = [0, 1, 2, 3, 4, 5, 6].filter((d) => !blocked.includes(d));
-  const day = spread(schedule.length + 1, open, schedule).find((d) => !schedule.includes(d));
+  // A day that leaves no three in a row, when there is one.
+  const apart = open.filter((d) => schedule.includes(d) || !threeInARow([...schedule, d]));
+  const day = [apart, open].flatMap((from) => spread(schedule.length + 1, from, schedule).filter((d) => !schedule.includes(d)))[0];
   return day === undefined ? null : { kind: 'add_day', day, days: schedule.length + 1 };
 }
 
@@ -392,11 +400,14 @@ function isDeclined(state: LookBackState, s: Suggestion, now: Date): boolean {
 // ---------- Words for a suggestion ----------
 
 const NUMBER = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
+const NUMBER_WORDS = [...NUMBER, 'eight', 'nine', 'ten', 'eleven', 'twelve'];
 
 export type SuggestionWords = { title: string; body: string; /** Said once it is applied. */ done: string };
 
 export function suggestionWords(s: Suggestion, plan: WeeklyPlan, working: boolean): SuggestionWords {
   const schedule = scheduleOf(plan);
+  // The days here are lifting days. Someone who also runs has more days than that.
+  const runs = plan.days.some(hasRun);
   switch (s.kind) {
     case 'keep':
       return working
@@ -406,12 +417,12 @@ export function suggestionWords(s: Suggestion, plan: WeeklyPlan, working: boolea
       return {
         title: `Move ${DAY_NAMES[s.from]} to ${DAY_NAMES[s.to]}?`,
         body: `${DAY_NAMES[s.from]}’s workout hasn’t been landing on ${DAY_NAMES[s.from]}, and you’ve been training on ${DAY_NAMES[s.to]}s. Your workouts stay the same.`,
-        done: `Done. You train on ${listDays(schedule.map((d) => (d === s.from ? s.to : d)).sort((a, b) => a - b))} now.`,
+        done: `Done. You ${runs ? 'lift' : 'train'} on ${listDays(schedule.map((d) => (d === s.from ? s.to : d)).sort((a, b) => a - b))} now.`,
       };
     case 'fewer_days': {
       const left = listDays(schedule.filter((d) => d !== s.drop));
       return {
-        title: `Try ${NUMBER[s.days]} days a week?`,
+        title: `Try ${NUMBER[s.days]} ${runs ? 'lifting days' : 'days'} a week?`,
         body: `A lighter week that fits is better than a full one that doesn’t. Val will write new workouts for ${left}. You can add a day back whenever you like.`,
         done: `Done. Your new workouts are on ${left}.`,
       };
@@ -521,6 +532,8 @@ export function readReview(raw: unknown, facts: WeekFacts): { message: string; c
     ...(names.match(/\d+(\.\d+)?/g) ?? []).map(Number),
   ]);
   if ((message.match(/\d+(\.\d+)?/g) ?? []).some((n) => !numbers.has(Number(n)))) return null;
+  // Written out, a number is held to the same rule. "One" is left alone: it is mostly not a count.
+  if (NUMBER_WORDS.some((word, n) => n > 1 && new RegExp(`\\b${word}\\b`, 'i').test(message) && !numbers.has(n))) return null;
 
   const days = new Set([facts.trickyDay, ...(option.kind === 'move_day' ? [option.from, option.to] : option.kind === 'add_day' ? [option.day] : [])]);
   if (DAY_NAMES.some((name, i) => new RegExp(name, 'i').test(message) && !days.has(i))) return null;
