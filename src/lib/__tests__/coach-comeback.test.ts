@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { type CoachProfile, suggestLoad } from '../coach';
+import { type CoachProfile, lastTwoFeltBad, suggestLoad } from '../coach';
 import type { Effort, WorkoutFeel, WorkoutSession } from '../types';
 
 const now = new Date(2026, 10, 27, 12, 0);
@@ -118,6 +118,14 @@ describe('an exercise left out while training went on', () => {
     expect(load(everyTwoWeeks.slice(0, 2)).change).toBe('comeback');
   });
 
+  it('does not say they were away for weeks they trained in', () => {
+    // Trained without this lift until 12 days ago.
+    const s = load([at(43, 100, full), at(30, 60, full, 'right', { exercise: 'Lat pulldown' }), at(12, 60, full, 'right', { exercise: 'Lat pulldown' })]);
+    expect(s.reason).toMatch(/^You last did this one 6 weeks ago/);
+    // The second workout of the week back, on moves the first one did not have.
+    expect(load([at(37, 100, full), at(2, 60, full, 'right', { exercise: 'Lat pulldown' })]).reason).toMatch(/^Welcome back. It has been 5 weeks/);
+  });
+
   it('counts running as being around, but not as keeping the lift', () => {
     const runs = Array.from({ length: 10 }, (_, i) => ({ ...at(1 + i * 3, null, []), cardio: [{ machine: 'outdoor' as const, durationSec: 1800 }] }));
     expect(load([at(30, 100, full), ...runs])).toMatchObject({ weightLb: 90, reason: 'You last did this one 4 weeks ago, so start at 90 lb and see how it feels.' });
@@ -146,6 +154,11 @@ describe('the climb back', () => {
     expect(comeBack({ old: 200, breakDays: 50, workouts: 3, effort: 'easy' })).toEqual([160, 180, 200]);
   });
 
+  it('takes small steps for someone who came back far lighter than Val asked', () => {
+    expect(load([at(2, 45, full), at(40, 100, full)])).toMatchObject({ change: 'up', weightLb: 52.5 });
+    expect(load([at(2, 7.5, full), at(40, 100, full)])).toMatchObject({ change: 'up', weightLb: 10 });
+  });
+
   it('does not wait for the calendar, even for someone whose weights go up every two weeks', () => {
     expect(comeBack({ old: 100, breakDays: 50, workouts: 3, profile: { birthYear: 1955 } })).toEqual([80, 90, 100]);
   });
@@ -171,6 +184,14 @@ describe('the climb back', () => {
   it('goes on from a short break straight away', () => {
     const s = load([at(2, 40, full), at(16, 40, full)]);
     expect(s).toMatchObject({ change: 'up', weightLb: 45 });
+  });
+
+  it('waits for an answer on how it felt before climbing', () => {
+    const quiet = load([at(2, 80, full, null), at(52, 100, full)]);
+    expect(quiet).toMatchObject({ change: 'hold', weightLb: 80 });
+    expect(quiet.reason).toMatch(/tell Val how hard it feels/);
+    // Two full workouts at the weight say enough on their own.
+    expect(load([at(2, 80, full, null), at(4, 80, full, null), at(52, 100, full)])).toMatchObject({ change: 'up', weightLb: 90 });
   });
 
   it('stops climbing when a workout is a struggle', () => {
@@ -205,7 +226,7 @@ describe('the climb back', () => {
   });
 });
 
-describe('two workouts in a row that felt bad', () => {
+describe('two answers in a row that felt bad', () => {
   const bad = { feel: 'bad' as const, exercise: 'Lat pulldown' };
 
   it('hold the weight where it would have gone up', () => {
@@ -213,7 +234,7 @@ describe('two workouts in a row that felt bad', () => {
     expect(load(lifts).change).toBe('up');
     const s = load([...lifts, at(1, 60, full, 'right', bad), at(3, 60, full, 'right', bad)]);
     expect(s).toMatchObject({ change: 'hold', weightLb: 40 });
-    expect(s.reason).toMatch(/last two workouts felt rough/);
+    expect(s.reason).toMatch(/haven’t enjoyed your workouts much lately/);
   });
 
   it('need to be the latest two, and both bad', () => {
@@ -222,6 +243,17 @@ describe('two workouts in a row that felt bad', () => {
     expect(load([...lifts, at(1, 60, full, 'right', { exercise: 'Lat pulldown', feel: 'good' }), at(2, 60, full, 'right', bad), at(3, 60, full, 'right', bad)]).change).toBe('up');
     // Not asked on the latest one: no reason to hold back.
     expect(load([...lifts, at(1, 60, full, 'right', { exercise: 'Lat pulldown' }), at(2, 60, full, 'right', bad), at(3, 60, full, 'right', bad)]).change).toBe('up');
+  });
+
+  it('count across the workouts in between that were not asked about', () => {
+    // The finish screen asks after the 1st, 4th, 7th... so two answers are never side by side.
+    const asked = [at(1, 40, full, 'right', { feel: 'bad' }), at(3, 40, full), at(5, 40, full), at(7, 40, full, 'right', { feel: 'bad' })];
+    expect(load(asked)).toMatchObject({ change: 'hold', weightLb: 40 });
+    expect(load([asked[0], asked[1], asked[2], { ...asked[3], feel: 'ok' }]).change).toBe('up');
+    // A walk logged since does not undo it.
+    const walk = { ...at(0, null, []), cardio: [{ machine: 'outdoor' as const, durationSec: 1800 }] };
+    expect(lastTwoFeltBad([walk, ...asked])).toBe(true);
+    expect(lastTwoFeltBad([asked[0]])).toBe(false);
   });
 
   it('hold a climb and bodyweight reps too, and never stop a back-off', () => {

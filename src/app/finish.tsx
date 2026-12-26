@@ -5,7 +5,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import { Button, Card, Chip, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { asksFeel, dislikedTwice, earlyLine, nextUp, pickWin, progressPickFor, whatWasDone, workoutNumber } from '@/lib/finish';
+import { lastTwoFeltBad } from '@/lib/coach';
+import { asksFeel, earlyLine, nextUp, pickWin, progressPickFor, whatWasDone, workoutNumber } from '@/lib/finish';
 import { saveProgressPick } from '@/lib/progress-pick';
 import type { Store } from '@/lib/store';
 import type { WeeklyPlan, WorkoutFeel, WorkoutSession } from '@/lib/types';
@@ -45,7 +46,8 @@ function Finish({ store, session, sessions, plan, now }: Props) {
   const early = earlyLine(number);
   const progress = progressPickFor(session, win);
   const asks = session.feel != null || asksFeel(number, session.id);
-  const twice = feel === 'bad' && dislikedTwice(sessions.map((s) => (s.id === session.id ? { ...s, feel } : s)));
+  // The coach's own rule, so what is promised here is what it does.
+  const twice = feel === 'bad' && lastTwoFeltBad(sessions.map((s) => (s.id === session.id ? { ...s, feel } : s)));
 
   async function answer(picked: WorkoutFeel) {
     const before = feel;
@@ -63,7 +65,7 @@ function Finish({ store, session, sessions, plan, now }: Props) {
     <Screen
       footer={
         <>
-          <Button label="Done" onPress={() => router.replace('/')} />
+          <Button label="Done" onPress={() => router.dismissTo('/')} />
           {progress ? (
             <Button
               label={`See ${progress.label} over time`}
@@ -71,7 +73,7 @@ function Finish({ store, session, sessions, plan, now }: Props) {
               accessibilityHint="Opens Progress."
               onPress={() => {
                 saveProgressPick(store.userId, progress.id);
-                router.replace('/progress');
+                router.dismissTo('/progress');
               }}
             />
           ) : null}

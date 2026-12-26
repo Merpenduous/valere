@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { asksFeel, dislikedTwice, earlyLine, nextUp, pickWin, progressPickFor, whatWasDone, workoutNumber } from '../finish';
+import { asksFeel, earlyLine, nextUp, pickWin, progressPickFor, whatWasDone, workoutNumber } from '../finish';
 import type { LoggedSet, PlanDay, WeeklyPlan, WorkoutSession } from '../types';
 
 // Wednesday 9 December 2026, local time. The week starts Monday the 7th.
@@ -62,7 +62,7 @@ describe('pickWin', () => {
   it('every set on the day, also when a move was swapped part-way', () => {
     const full = [...sets('Goblet squat', 20, 10, 10), ...sets('Plank', null, 30, 30)];
     const before = session('mon', on(12, 7), full, { planDayId: 'day-0' });
-    expect(win(partial(full), [before]).text).toBe('You did the whole workout: 4 sets, start to finish.');
+    expect(win(partial(full), [before]).text).toBe('You did every set on the plan: 4 in all.');
     const swapped = [...sets('Goblet squat', 20, 10), ...sets('Leg press', 90, 10), ...sets('Plank', null, 30, 30)];
     expect(win(partial(swapped), [before]).kind).toBe('all_sets');
     // Three sets of one move don't make up for a missing one of another.
@@ -136,13 +136,5 @@ describe('the first workouts and how they felt', () => {
     const asked = Array.from({ length: 300 }, (_, i) => asksFeel(200, `id-${i}`)).filter(Boolean).length;
     expect(asked).toBeGreaterThan(50);
     expect(asked).toBeLessThan(150);
-  });
-  it('notices two “Not really” answers in a row, whatever was not asked in between', () => {
-    const a = session('a', on(12, 1), [], { feel: 'bad' });
-    const quiet = session('b', on(12, 3), []);
-    const c = session('c', on(12, 5), [], { feel: 'bad' });
-    expect(dislikedTwice([a, quiet, c])).toBe(true);
-    expect(dislikedTwice([a, { ...quiet, feel: 'ok' }, c])).toBe(false);
-    expect(dislikedTwice([c])).toBe(false);
   });
 });
