@@ -57,6 +57,16 @@ describe('your own data', () => {
   it('onboarding answers stay private, even from family', async () => {
     await assertFails(getDoc(doc(ben(), 'users/ann/private/profile')));
   });
+  it('a push address is its owner’s alone, and the alert log is nobody’s', async () => {
+    const mine = { token: 'ExponentPushToken[a]', offsetMin: -360, platform: 'ios' };
+    await assertSucceeds(setDoc(doc(ann(), 'users/ann/private/push'), mine));
+    await assertSucceeds(getDoc(doc(ann(), 'users/ann/private/push')));
+    await assertFails(getDoc(doc(ben(), 'users/ann/private/push')));
+    await assertFails(setDoc(doc(ben(), 'users/ann/private/push'), mine));
+    await assertSucceeds(deleteDoc(doc(ann(), 'users/ann/private/push')));
+    await assertFails(getDoc(doc(ann(), 'nudgeAlerts/ann_ben')));
+    await assertFails(setDoc(doc(ann(), 'nudgeAlerts/ann_ben'), { from: 'ann', to: 'ben', day: '2026-12-26' }));
+  });
 });
 
 describe('fixing logged workouts', () => {

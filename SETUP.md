@@ -69,6 +69,10 @@ Store builds include `expo-updates`, so most changes reach installed apps withou
 - **When a store build is still needed.** The runtime version is a fingerprint of the native side: dependencies with native code, config plugins, `app.config.ts`, icons and `modules/`. If a change alters it, the update is published for the new fingerprint and only reaches builds made after it, so older installs keep working and the change waits for the next `eas build`.
 - Phones check on launch and apply a downloaded update the next time the app starts.
 
+## 7. Reminders and nudge alerts
+
+Workout reminders need a build that has them and nothing else. Partner nudge alerts need push keys and a function deploy: see [docs/reminders.md](docs/reminders.md).
+
 ## Things to know
 
 - **Demo mode.** If you tap “Try it without an account”, data stays on that phone. It is not moved to an account if you sign in later.

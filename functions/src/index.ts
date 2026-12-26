@@ -12,11 +12,12 @@ import { oidcFederationProvider } from '@anthropic-ai/sdk/lib/credentials/oidc-f
 import { initializeApp } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { FieldValue, getFirestore } from 'firebase-admin/firestore';
-import { onDocumentWritten } from 'firebase-functions/v2/firestore';
+import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
+import { pushNudge, readAddress } from './nudge-push.js';
 import { buildPrompt, parseRunWeek, planSystemPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT } from './prompt.js';
 
 initializeApp();
@@ -193,7 +194,7 @@ export const upgradeGroups = onCall(async (req) => {
 
 // Deletes your account and everything stored about you: profile, plans,
 // workouts, sleep, body measurements, health settings, your feedback posts and
-// votes, nudges you sent or got, and your sign-in. Leaves your groups first
+// votes, nudges you sent or got, your phone's push address, and your sign-in. Leaves your groups first
 // so nobody keeps a link to you.
 export const deleteAccount = onCall(async (req) => {
   const uid = uidOf(req);
@@ -224,6 +225,12 @@ export const deleteAccount = onCall(async (req) => {
   const posts = await db.collection('feedback').where('authorId', '==', uid).get();
   for (const post of posts.docs) await db.recursiveDelete(post.ref);
 
+  // Which day someone last alerted someone else's phone, in either direction.
+  for (const field of ['from', 'to']) {
+    const alerts = await db.collection('nudgeAlerts').where(field, '==', uid).get();
+    await Promise.all(alerts.docs.map((d) => d.ref.delete()));
+  }
+
   // users/{uid} and every subcollection under it (private, coach, plans,
   // sessions, activity, sleep, biometrics, health).
   await db.recursiveDelete(userRef);
@@ -233,6 +240,39 @@ export const deleteAccount = onCall(async (req) => {
     if (e.code !== 'auth/user-not-found') throw e;
   });
   return { ok: true };
+});
+
+/**
+ * Sends a partner's nudge on to the other person's phone, if they turned that
+ * on (see nudge-push.ts). nudgeAlerts/{from}_{to} holds the last day one was
+ * sent, and no app can read or write it: the rules have no line for it.
+ */
+export const alertNudge = onDocumentCreated('groups/{groupId}/nudges/{nudgeId}', async (event) => {
+  const outcome = await pushNudge(
+    event.params.groupId,
+    event.data?.data(),
+    {
+      members: async (id) => ((await db.doc(`groups/${id}`).get()).get('memberIds') as string[] | undefined) ?? null,
+      address: async (uid) => readAddress((await db.doc(`users/${uid}/private/push`).get()).data()),
+      displayName: async (uid) => String((await db.doc(`users/${uid}`).get()).get('displayName') ?? ''),
+      claim: (from, to, day) =>
+        db.runTransaction(async (tx) => {
+          const ref = db.doc(`nudgeAlerts/${from}_${to}`);
+          if ((await tx.get(ref)).get('day') === day) return false;
+          tx.set(ref, { from, to, day });
+          return true;
+        }),
+      forget: (uid, token) =>
+        db.runTransaction(async (tx) => {
+          const ref = db.doc(`users/${uid}/private/push`);
+          if ((await tx.get(ref)).get('token') === token) tx.delete(ref);
+        }),
+      fetch,
+    },
+    new Date(),
+  );
+  // How it went, with nobody's name or address in it.
+  if (outcome === 'failed') console.warn('alertNudge: could not send');
 });
 
 // Keeps each feedback item's up and down totals in step with its votes.

@@ -1,6 +1,6 @@
 # Valere privacy policy
 
-_Last updated: November 29, 2026_
+_Last updated: December 26, 2026_
 
 Valere ("the app") is a workout and health tracker published by Bluegrass Digital ("we"). This policy explains what the app stores, why, who can see it, and how to delete it. The short version: your data is used only to run the app for you. We do not sell it, we do not use it for advertising, and the app has no ads and no third-party analytics or tracking.
 
@@ -20,6 +20,10 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 
 **Feedback.** Bug reports and ideas you submit, with your display name, platform and app version, are visible to other Valere users so they can vote on them.
 
+**Reminders and alerts.** Both are off until you turn them on.
+- *Workout reminders* are set on your phone. The times and days you pick, and which reminders were shown, stay on your phone and are never sent to us.
+- *Partner nudges*: if you turn on alerts for these, we store a push address for your phone (a code that lets a notification reach it), whether it is an iPhone or an Android phone, and how far its clock is from UTC, so you get at most one alert a day from each person. We also keep the last day each person's nudge was sent to your phone. Only you and our server can read the address. It is deleted when you turn the alerts off, sign out, or delete your account.
+
 ## How health data is protected
 
 - It is stored under your account, and our database rules let only you read or write it.
@@ -36,7 +40,7 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
   - **Full workouts and plan** (your plan, every set, and your coaching basics so a shared phone suggests the right weights): off by default, and you confirm before it turns on.
   - **Health data** (sleep and body measurements): off by default, and you confirm before it turns on.
 - Leaving a group stops all sharing with it at once. Workouts someone logged for you stay yours.
-- **Service providers** that run the app for us, under contract and only for that purpose: Google Firebase (sign-in, database, server functions, hosted in the United States) and Anthropic (the AI that writes your weekly plan from your workouts and coaching basics, and identifies equipment photos; it does not receive health data and does not train on it).
+- **Service providers** that run the app for us, under contract and only for that purpose: Google Firebase (sign-in, database, server functions, hosted in the United States) and Anthropic (the AI that writes your weekly plan from your workouts and coaching basics, and identifies equipment photos; it does not receive health data and does not train on it). If you turn on partner nudge alerts, Expo, Apple and Google deliver them: they receive your phone's push address and the text of the alert, which has the first name of the person who nudged you and nothing about your workouts or health.
 - We may disclose data if the law requires it.
 
 ## Keeping and deleting your data
