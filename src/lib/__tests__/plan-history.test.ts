@@ -68,6 +68,12 @@ describe('the history sent with a request for a plan', () => {
     // Put in the plan later: the workouts before it never had it to swap.
     const later = planHistory([did(11, 23, [set('Step-up', 10, 8)]), did(11, 30, [set('Step-up', 10, 8)]), did(12, 7, [set('Split squat', null, 8)])], plan, now);
     expect(later?.swappedAway).toEqual([]);
+    // A new plan, or the same one on other days, can have another workout under the same day.
+    const before = [did(11, 16, [set('Split squat', null, 8)]), did(11, 23, [set('Step-up', 10, 8)]), did(11, 30, [set('Step-up', 10, 8)])];
+    expect(planHistory(before, plan, now)?.swappedAway).toEqual([{ name: 'Split squat', times: 2 }]);
+    const start = new Date(2026, 11, 1).toISOString();
+    expect(planHistory(before, { ...plan, startedOn: start }, now)?.swappedAway).toEqual([]);
+    expect(planHistory(before, { ...plan, daysSetOn: start }, now)?.swappedAway).toEqual([]);
   });
 
   it('stays small and has no dates, ids or notes in it', () => {

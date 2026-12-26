@@ -27,6 +27,8 @@ export type PlanHistory = {
   swappedAway: { name: string; times: number }[];
 };
 
+type HistoryPlan = Pick<WeeklyPlan, 'days' | 'startedOn' | 'daysSetOn'>;
+
 /** How far back it looks. */
 export const HISTORY_WEEKS = 6;
 const MAX_MOVES = 30;
@@ -36,7 +38,7 @@ const MAX_SWAPS = 10;
  * The last six weeks in short, or null when there is nothing worth telling:
  * the request is then exactly what it was before history was sent.
  */
-export function planHistory(sessions: WorkoutSession[], plan: Pick<WeeklyPlan, 'days'> | null | undefined, now: Date): PlanHistory | null {
+export function planHistory(sessions: WorkoutSession[], plan: HistoryPlan | null | undefined, now: Date): PlanHistory | null {
   const thisMonday = new Date(`${mondayOf(now)}T00:00:00`);
   const from = new Date(thisMonday.getFullYear(), thisMonday.getMonth(), thisMonday.getDate() - 7 * (HISTORY_WEEKS - 1));
   const recent = sessions
@@ -85,13 +87,16 @@ export function planHistory(sessions: WorkoutSession[], plan: Pick<WeeklyPlan, '
 /**
  * Plan moves that were traded for another move of the same kind while working
  * out. A move only counts once it had been done before that day: one that was
- * put in the plan later was never swapped away from.
+ * put in the plan later was never swapped away from. Workouts from before this
+ * plan, or from before its days were moved, say nothing: a Monday then was
+ * another workout.
  */
-function swapsAway(recent: WorkoutSession[], plan: Pick<WeeklyPlan, 'days'> | null | undefined): PlanHistory['swappedAway'] {
+function swapsAway(recent: WorkoutSession[], plan: HistoryPlan | null | undefined): PlanHistory['swappedAway'] {
   const out = new Map<string, { name: string; times: number }>();
   const seen = new Set<string>();
+  const since = Math.max(...[plan?.startedOn, plan?.daysSetOn].map((x) => readTime(x)?.getTime() ?? 0));
   for (const s of recent) {
-    const day = s.short ? undefined : plan?.days.find((d) => d.id === s.planDayId);
+    const day = s.short || new Date(s.startedAt).getTime() < since ? undefined : plan?.days.find((d) => d.id === s.planDayId);
     const did = new Map(s.sets.map((x) => [exerciseKey(x.exercise), x.exercise]));
     if (day) {
       const planned = new Set(day.exercises.map((e) => exerciseKey(e.name)));
