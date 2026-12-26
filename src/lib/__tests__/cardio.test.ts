@@ -207,7 +207,7 @@ describe('summaries', () => {
     const set = { exercise: 'Squat', setIndex: 0, weightLb: 50, reps: 10 };
     expect(sessionSummary(session('2026-11-23T10:00:00', [treadmill]))).toBe('Treadmill 30 min');
     expect(sessionSummary(session('2026-11-23T10:00:00', [treadmill], [set, set]))).toBe('2 sets · Treadmill 30 min');
-    expect(sessionSummary({ ...session('2026-11-23T10:00:00', []), cardio: undefined, sets: [set] })).toBe('1 sets');
+    expect(sessionSummary({ ...session('2026-11-23T10:00:00', []), cardio: undefined, sets: [set] })).toBe('1 set');
   });
 
   it('titles a cardio-only workout by its machine', () => {
