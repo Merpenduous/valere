@@ -2,9 +2,10 @@
 // the database rules can trust users/{uid}.groupIds.
 //
 // Deploy:  firebase deploy --only functions
-// Claude:  no API key. generatePlan runs as the valere-functions service account
-//          and signs in to the Claude API with Workload Identity Federation
-//          (see SETUP.md). Its IDs go in functions/.env.
+// Claude:  no API key. generatePlan, identifyEquipment, askVal and weekReview run
+//          as the valere-functions service account and sign in to the Claude API
+//          with Workload Identity Federation (see SETUP.md). Its IDs go in
+//          functions/.env.
 
 import Anthropic from '@anthropic-ai/sdk';
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
@@ -17,15 +18,23 @@ import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
-import { buildPrompt, parseRunWeek, planSystemPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT } from './prompt.js';
+import { AnswerSchema, ASK_SYSTEM_PROMPT, buildAskPrompt, cleanAnswer, parseAsk } from './ask.js';
+import { buildPrompt, parseHistory, parseRunWeek, planSystemPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT } from './prompt.js';
+import { nextUse } from './usage.js';
+import { buildReviewPrompt, cleanReview, parseWeekFacts, REVIEW_SYSTEM_PROMPT, ReviewSchema } from './week-review.js';
 
 initializeApp();
 const db = getFirestore();
 
 const PLAN_MODEL = process.env.VALERE_PLAN_MODEL || 'claude-opus-5-5';
 const SCAN_MODEL = process.env.VALERE_SCAN_MODEL || PLAN_MODEL;
+const ASK_MODEL = process.env.VALERE_ASK_MODEL || PLAN_MODEL;
+const REVIEW_MODEL = process.env.VALERE_REVIEW_MODEL || PLAN_MODEL;
 // Scans per person per day (UTC). Keeps one stuck shutter button from running up the bill.
 const SCANS_PER_DAY = Number(process.env.VALERE_SCANS_PER_DAY) || 40;
+const QUESTIONS_PER_DAY = Number(process.env.VALERE_QUESTIONS_PER_DAY) || 20;
+// The app asks once a week and keeps the answer. The room above that is for a second phone, or a set fixed afterwards.
+const REVIEWS_PER_DAY = 5;
 // About 3.7 MB of JPEG. The app sends photos shrunk to 1280 px, which are far smaller.
 const MAX_IMAGE_BASE64 = 5_000_000;
 // The Google service account generatePlan runs as. The Claude Console federation
@@ -228,6 +237,7 @@ export const deleteAccount = onCall(async (req) => {
   // sessions, activity, sleep, biometrics, health).
   await db.recursiveDelete(userRef);
   await db.collection('scanUsage').doc(uid).delete();
+  await db.collection('valUsage').doc(uid).delete();
 
   await getAuth().deleteUser(uid).catch((e: { code?: string }) => {
     if (e.code !== 'auth/user-not-found') throw e;
@@ -329,6 +339,8 @@ export const generatePlan = onCall(
     // builds send none, and a runWeek that is not exactly the expected shape
     // is ignored: the week is then planned as it always was.
     const runWeek = parseRunWeek(req.data?.runWeek);
+    // What they have been lifting, from newer app builds. Without it the prompt is the one it always was.
+    const history = parseHistory(req.data?.history);
 
     const client = claudeClient();
     try {
@@ -339,8 +351,8 @@ export const generatePlan = onCall(
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         output_config: { effort: 'low', format: betaZodOutputFormat(PlanSchema) },
-        system: planSystemPrompt(answers, runWeek),
-        messages: [{ role: 'user', content: buildPrompt(answers, runWeek) }],
+        system: planSystemPrompt(answers, runWeek, history),
+        messages: [{ role: 'user', content: buildPrompt(answers, runWeek, history) }],
       });
       if (response.stop_reason === 'refusal' || !response.parsed_output) {
         // The app falls back to its built-in starter plan.
@@ -398,17 +410,18 @@ const ScanSchema = z.object({
   ),
 });
 
-/** Counts a scan against today's allowance, or refuses when it's used up. */
-async function takeScan(uid: string): Promise<void> {
-  const ref = db.collection('scanUsage').doc(uid);
+/**
+ * Counts one use against today's allowance (UTC), or refuses with `message`
+ * when it's used up. No database rule mentions these documents, so only the
+ * functions can read or write them.
+ */
+async function takeUse(path: string, field: string, limit: number, message: string): Promise<void> {
+  const ref = db.doc(path);
   const day = new Date().toISOString().slice(0, 10);
   await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const count = snap.get('day') === day ? ((snap.get('count') as number | undefined) ?? 0) : 0;
-    if (count >= SCANS_PER_DAY) {
-      throw new HttpsError('resource-exhausted', 'That’s a lot of scans for one day. Try again tomorrow.');
-    }
-    tx.set(ref, { day, count: count + 1, updatedAt: FieldValue.serverTimestamp() });
+    const next = nextUse((await tx.get(ref)).data(), field, day, limit);
+    if (!next) throw new HttpsError('resource-exhausted', message);
+    tx.set(ref, { ...next, updatedAt: FieldValue.serverTimestamp() });
   });
 }
 
@@ -427,7 +440,7 @@ export const identifyEquipment = onCall(
     if (mediaType !== 'image/jpeg' && mediaType !== 'image/png' && mediaType !== 'image/webp') {
       throw new HttpsError('invalid-argument', 'Send a JPEG, PNG or WebP photo.');
     }
-    await takeScan(uid);
+    await takeUse(`scanUsage/${uid}`, 'count', SCANS_PER_DAY, 'That’s a lot of scans for one day. Try again tomorrow.');
 
     const client = claudeClient();
     try {
@@ -470,3 +483,53 @@ export const identifyEquipment = onCall(
     }
   },
 );
+
+/** One short structured answer from Val. A refusal, or anything not in the asked-for shape, is an error the app has its own words for. */
+async function askClaude<S extends z.ZodType>(model: string, system: string, content: string, schema: S): Promise<z.infer<S>> {
+  const client = claudeClient();
+  try {
+    const response = await client.beta.messages.parse({
+      model,
+      max_tokens: 8000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      output_config: { effort: 'low', format: betaZodOutputFormat(schema) },
+      system,
+      messages: [{ role: 'user', content }],
+    });
+    if (response.stop_reason === 'refusal' || !response.parsed_output) throw new HttpsError('unavailable', 'No answer produced.');
+    return response.parsed_output;
+  } catch (err) {
+    if (err instanceof HttpsError) throw err;
+    if (err instanceof Anthropic.RateLimitError) throw new HttpsError('resource-exhausted', 'Busy, try again shortly.');
+    throw new HttpsError('internal', 'Val could not answer.');
+  }
+}
+
+/**
+ * Ask Val: a short answer to one training question. Neither the question nor
+ * the answer is stored or logged; only today's count is kept.
+ */
+export const askVal = onCall({ serviceAccount: FUNCTIONS_SERVICE_ACCOUNT, timeoutSeconds: 60, memory: '512MiB' }, async (req) => {
+  const uid = uidOf(req);
+  const ask = parseAsk(req.data);
+  if (!ask) throw new HttpsError('invalid-argument', 'Ask one question, up to 300 characters.');
+  await takeUse(`valUsage/${uid}`, 'questions', QUESTIONS_PER_DAY, `That’s ${QUESTIONS_PER_DAY} questions today, which is the limit. Ask again tomorrow.`);
+  const answer = cleanAnswer(await askClaude(ASK_MODEL, ASK_SYSTEM_PROMPT, buildAskPrompt(ask), AnswerSchema));
+  if (!answer) throw new HttpsError('unavailable', 'No answer produced.');
+  return answer;
+});
+
+/**
+ * Val's words for the weekly look-back. The app sends facts it worked out and
+ * the changes its own rules allow; Val picks one and never adds another.
+ */
+export const weekReview = onCall({ serviceAccount: FUNCTIONS_SERVICE_ACCOUNT, timeoutSeconds: 60, memory: '512MiB' }, async (req) => {
+  const uid = uidOf(req);
+  const facts = parseWeekFacts(req.data?.facts);
+  if (!facts) throw new HttpsError('invalid-argument', 'facts is required.');
+  await takeUse(`valUsage/${uid}`, 'reviews', REVIEWS_PER_DAY, 'Enough looking back for one day.');
+  const review = cleanReview(await askClaude(REVIEW_MODEL, REVIEW_SYSTEM_PROMPT, buildReviewPrompt(facts), ReviewSchema), facts);
+  if (!review) throw new HttpsError('unavailable', 'No review produced.');
+  return review;
+});
