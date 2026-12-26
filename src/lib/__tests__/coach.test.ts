@@ -106,8 +106,9 @@ describe('suggestLoad', () => {
     expect(s).toMatchObject({ change: 'deload', weightLb: 45 });
   });
 
-  it('treats group sets with no effort as Just right only if every rep was hit', () => {
-    expect(suggestLoad([at(7, 40, [10, 10, 10], null)], 'Goblet squat', plan, adult, now).change).toBe('up');
+  it('treats group sets with no effort as Just right only after two workouts with every rep hit', () => {
+    expect(suggestLoad([at(7, 40, [10, 10, 10], null)], 'Goblet squat', plan, adult, now).change).toBe('hold');
+    expect(suggestLoad([at(7, 40, [10, 10, 10], null), at(11, 40, [10, 10, 10], null)], 'Goblet squat', plan, adult, now).change).toBe('up');
   });
 
   it('adds reps to bodyweight moves', () => {
@@ -117,5 +118,20 @@ describe('suggestLoad', () => {
 
   it('works with no profile at all', () => {
     expect(suggestLoad([at(7, 40, [10, 10, 10], 'right')], 'Goblet squat', plan, null, now).weightLb).toBe(45);
+  });
+});
+
+describe('a workout with no answer on how hard it was', () => {
+  const NOW = new Date(2026, 5, 15, 9);
+  const at = (daysAgo: number) => new Date(2026, 5, 15 - daysAgo, 8).toISOString();
+  const row = (daysAgo: number, effort: 'right' | null, top = 20) => ({
+    id: `q${daysAgo}`, userId: 'u', loggedBy: 'u', planDayId: null, title: 'A', startedAt: at(daysAgo), finishedAt: at(daysAgo),
+    sets: [0, 1, 2].map((setIndex) => ({ exercise: 'Goblet squat', setIndex, weightLb: top, reps: 10, effort })),
+  });
+  const plan = { startWeightLb: 20, reps: 10 };
+  it('does not add weight after one, and does after two in a row or with an answer', () => {
+    expect(suggestLoad([row(4, null)], 'Goblet squat', plan, { experience: 'new' }, NOW)).toMatchObject({ change: 'hold', weightLb: 20 });
+    expect(suggestLoad([row(4, 'right')], 'Goblet squat', plan, { experience: 'new' }, NOW).change).toBe('up');
+    expect(suggestLoad([row(4, null), row(7, null)], 'Goblet squat', plan, { experience: 'new' }, NOW).change).toBe('up');
   });
 });

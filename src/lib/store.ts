@@ -28,6 +28,7 @@ import { Platform } from 'react-native';
 import { cleanEntry } from './cardio';
 import type { CoachProfile } from './coach';
 import type { Backend } from './firebase';
+import { newestPerSender, type Nudge, nudgesSince } from './nudges';
 import { mondayOf } from './plan';
 
 import type {
@@ -74,6 +75,8 @@ export interface Store {
   joinGroup(code: string, sharing: Sharing): Promise<Group>;
   leaveGroup(groupId: string): Promise<void>;
   nudge(groupId: string, toUserId: string): Promise<void>;
+  /** Nudges sent to you in the last few days, the newest from each person. */
+  listNudges(now?: Date): Promise<Nudge[]>;
   /** Turn one kind of sharing with one group on or off. Your choice only. */
   setSharing(groupId: string, key: SharingKey, on: boolean): Promise<void>;
   listFeedback(): Promise<FeedbackItem[]>;
@@ -183,6 +186,9 @@ export class LocalStore implements Store {
   async nudge() {
     throw new SocialUnavailableError();
   }
+  async listNudges(): Promise<Nudge[]> {
+    return [];
+  }
   async setSharing() {
     throw new SocialUnavailableError();
   }
@@ -249,6 +255,8 @@ function sharingOf(u: UserDoc, groupId: string): Sharing {
 }
 
 const MAX_SESSIONS = 200;
+/** Newest nudges looked through in each group. */
+const MAX_NUDGES = 50;
 
 /** A readable error that keeps the callable's code (without the "functions/" prefix). */
 function friendly(e: unknown): Error & { code?: string } {
@@ -537,6 +545,37 @@ export class FirestoreStore implements Store {
       to: toUserId,
       createdAt: serverTimestamp(),
     });
+  }
+
+  async listNudges(now = new Date()): Promise<Nudge[]> {
+    const groups = await getDocs(query(collection(this.db, 'groups'), where('memberIds', 'array-contains', this.userId)));
+    // Asked by time alone and picked out here, because asking for "to me, newest first" would need an index of its own.
+    // One group that can't be read doesn't hide the nudges from the others.
+    const found = await Promise.all(
+      groups.docs.map(async (g) => {
+        const memberIds = (g.data() as GroupDoc).memberIds ?? [];
+        const snap = await getDocs(
+          query(
+            collection(this.db, 'groups', g.id, 'nudges'),
+            where('createdAt', '>=', Timestamp.fromDate(nudgesSince(now))),
+            orderBy('createdAt', 'desc'),
+            limit(MAX_NUDGES),
+          ),
+        ).catch(() => null);
+        return (snap?.docs ?? []).flatMap((d) => {
+          const x = d.data();
+          // Someone who has left the group is no longer heard from.
+          if (typeof x.from !== 'string' || typeof x.to !== 'string' || !(x.createdAt instanceof Timestamp) || !memberIds.includes(x.from)) return [];
+          return [{ id: d.id, groupId: g.id, from: x.from, to: x.to, at: x.createdAt.toDate().toISOString() }];
+        });
+      }),
+    );
+    return Promise.all(
+      newestPerSender(found.flat(), this.userId, now).map(async ({ id, groupId, from, at }) => {
+        const user = await getDoc(doc(this.db, 'users', from)).catch(() => null);
+        return { id, groupId, from, at, name: (user?.data() as UserDoc | undefined)?.displayName || 'Your partner' };
+      }),
+    );
   }
 
   async setSharing(groupId: string, key: SharingKey, on: boolean) {

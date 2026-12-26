@@ -28,13 +28,16 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="onboarding" />
         <Stack.Screen name="workout" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="finish" />
         <Stack.Screen name="cardio" />
+        <Stack.Screen name="first-day" />
         <Stack.Screen name="run" options={{ gestureEnabled: false }} />
         <Stack.Screen name="sleep" />
         <Stack.Screen name="biometrics" />
         <Stack.Screen name="group/join" options={{ presentation: 'modal' }} />
         <Stack.Screen name="group/log/[userId]" />
         <Stack.Screen name="equipment" />
+        <Stack.Screen name="you" />
         <Stack.Screen name="about-you" />
         <Stack.Screen name="runner" />
         <Stack.Screen name="runs" />

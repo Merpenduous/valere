@@ -10,12 +10,13 @@ import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
 import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
-import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, weekParts, withBlackouts, withLiftDays } from '@/lib/run-plan';
+import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, withBlackouts, withLiftDays } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 import { runDraftDayId } from '@/lib/run-draft';
-import { draftDayId } from '@/lib/workout-draft';
+import { pausedDays } from '@/lib/workout-draft';
+import { weekCount } from '@/lib/you';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 /** Said once under a run that was logged but stopped well short. It never scolds. */
@@ -89,10 +90,10 @@ export default function PlanScreen() {
   const running = runDays.size > 0;
   const now = new Date();
   const sessions = data?.sessions ?? [];
-  const parts = running ? weekParts(plan, sessions, now) : null;
+  const count = weekCount(plan, sessions, now);
   // Re-read on every focus (data changes then), so it's fresh after a paused workout.
   const scannedCount = data?.profile?.answers?.scannedEquipment?.length ?? 0;
-  const pausedDayId = data ? draftDayId(store.userId, store.userId) : null;
+  const pausedDayIds = data ? pausedDays(store.userId, store.userId, plan.days) : [];
   const pausedRunDayId = data ? runDraftDayId(store.userId, store.userId) : null;
   const answers = data?.profile?.answers ?? null;
   const blackouts = pendingBlackouts ?? blackoutsOf(answers);
@@ -202,7 +203,7 @@ export default function PlanScreen() {
         </View>
         <View style={{ alignItems: 'flex-end', gap: space.sm }}>
           <Text style={{ color: colors.green, fontWeight: '700' }}>
-            {parts ? parts.done : doneThisWeek.length} of {parts ? parts.total : plan.days.length} done
+            {count.done > count.planned ? `${count.done} done` : `${count.done} of ${count.planned} done`}
           </Text>
         </View>
       </View>
@@ -322,7 +323,7 @@ export default function PlanScreen() {
         const done = dp ? dp.run === true && dp.lifts !== false : doneDayIds.has(day.id);
         const liftsDone = dp ? dp.lifts === true : done;
         const partDone = !dp || done ? '' : dp.lifts ? ' · LIFTS DONE' : dp.run ? ' · RUN DONE' : runStarted ? ' · RUN STARTED' : '';
-        const paused = pausedDayId === day.id;
+        const paused = pausedDayIds.includes(day.id);
         const runPaused = pausedRunDayId === day.id;
         // A day that is only a run starts the run; every other day starts the workout.
         const open = () => router.push(lifts || !withRun ? { pathname: '/workout', params: { day: day.id } } : runRoute(day.id));
@@ -343,7 +344,7 @@ export default function PlanScreen() {
                 </View>
                 <Text style={[type.small, { fontWeight: '700' }]}>
                   {e.sets} × {e.reps}
-                  {e.timed ? ' s' : ''}
+                  {e.timed ? ' sec' : ''}
                 </Text>
                 {data?.profile?.answers ? (
                   <Pressable
@@ -439,24 +440,12 @@ export default function PlanScreen() {
         onPress={() => router.push('/equipment')}
       />
       <Button
-        label="Your age and experience"
-        variant="outline"
-        accessibilityHint="Val uses these to pick your weights and how fast to add more."
-        onPress={() => router.push('/about-you')}
-      />
-      <Button
         label={answers?.runner ? 'Running plan' : 'Train for a run'}
         variant="outline"
         accessibilityHint={answers?.runner ? 'Change or stop your running program.' : 'Add a running program around your lifting days.'}
         onPress={() => router.push('/runner')}
       />
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
-      <Button
-        label="Import or export workouts"
-        variant="outline"
-        accessibilityHint="Bring in history from Strong, Hevy or a spreadsheet, or save a copy of yours."
-        onPress={() => router.push('/data')}
-      />
     </Screen>
   );
 }

@@ -15,6 +15,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { FeedbackButton } from '@/components/feedback-button';
 import { Icon, type IconName } from '@/components/icon';
+import { YouButton } from '@/components/you-button';
 import { colors, radius, space, type } from '@/constants/theme';
 
 type ScreenTab = { label: string; icon: IconName };
@@ -28,7 +29,7 @@ export function Screen({
   children: ReactNode;
   footer?: ReactNode;
   scroll?: boolean;
-  /** On a bottom-tab screen, shows which tab you are on at the top. */
+  /** On a bottom-tab screen, shows which tab you are on at the top, with the way to the You page beside it. */
   tab?: ScreenTab;
 }) {
   // The app draws edge to edge, so Android no longer resizes the window for the
@@ -42,7 +43,10 @@ export function Screen({
             <Text style={styles.tabBadgeText}>{tab.label.toUpperCase()}</Text>
           </View>
         ) : null}
-        <FeedbackButton />
+        <View style={styles.topActions}>
+          {tab ? <YouButton /> : null}
+          <FeedbackButton />
+        </View>
       </View>
       <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'web' ? undefined : 'padding'}>
         {scroll ? (
@@ -112,22 +116,41 @@ export function Chip({
   selected,
   onPress,
   style,
+  accessibilityLabel,
+  accessibilityHint,
 }: {
   label: string;
   description?: string;
   selected: boolean;
   onPress: () => void;
   style?: StyleProp<ViewStyle>;
+  /** Read out in place of a label that is cut short to fit, like "Mo". */
+  accessibilityLabel?: string;
+  accessibilityHint?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityState={{ selected }}
+      accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
       onPress={onPress}
       style={[styles.chip, selected ? styles.chipOn : styles.chipOff, style]}>
       <Text style={styles.chipText}>{label}</Text>
       {description ? <Text style={type.small}>{description}</Text> : null}
     </Pressable>
+  );
+}
+
+/** One big number with a word under it. `flat` is for tiles inside a card. Longer values are set smaller so they are never cut off. */
+export function StatTile({ value, label, flat }: { value: string; label: string; flat?: boolean }) {
+  return (
+    <View style={[styles.tile, flat ? styles.tileFlat : styles.tileCard]} accessible accessibilityLabel={`${value} ${label}`}>
+      <Text style={[styles.tileValue, { fontSize: value.length <= 6 ? 20 : value.length <= 8 ? 17 : 14 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+        {value}
+      </Text>
+      <Text style={type.small}>{label}</Text>
+    </View>
   );
 }
 
@@ -193,10 +216,14 @@ export function ErrorText({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   screen: { flex: 1, backgroundColor: colors.bg },
-  // Holds the feedback icon; collapses to a sliver when the pill is hidden.
+  // Holds the You and feedback buttons; collapses to a sliver when the pill is hidden.
   topBar: { flexDirection: 'row', justifyContent: 'flex-end', paddingHorizontal: space.xl, paddingTop: space.sm },
-  topBarWithTab: { justifyContent: 'space-between', alignItems: 'center' },
+  topBarWithTab: { justifyContent: 'space-between', alignItems: 'center', gap: space.sm },
+  topActions: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   tabBadge: {
+    // Gives way first when the phone is narrow or its text is set large.
+    flexShrink: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -207,7 +234,7 @@ const styles = StyleSheet.create({
     borderLeftWidth: 3,
     borderLeftColor: colors.crest,
   },
-  tabBadgeText: { fontSize: 11, fontWeight: '800', letterSpacing: 1.2, color: colors.crest },
+  tabBadgeText: { flexShrink: 1, fontSize: 11, fontWeight: '800', letterSpacing: 1.2, color: colors.crest },
   scroll: { padding: space.xl, paddingTop: space.lg, gap: space.lg, paddingBottom: space.xxl },
   footer: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.xl, backgroundColor: colors.bg, gap: space.sm },
   button: {
@@ -220,12 +247,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: space.sm,
   },
-  buttonText: { fontSize: 16, fontWeight: '700' },
+  buttonText: { flexShrink: 1, fontSize: 16, fontWeight: '700', textAlign: 'center' },
   card: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
   chip: { minHeight: 48, borderRadius: radius.md, borderWidth: 2, paddingHorizontal: space.md, paddingVertical: 10, justifyContent: 'center', gap: 2 },
   chipOn: { borderColor: colors.blue, backgroundColor: colors.blueSoft },
   chipOff: { borderColor: colors.line, backgroundColor: colors.card },
   chipText: { fontSize: 15, fontWeight: '600', color: colors.ink },
+  tile: { flex: 1, minWidth: 0, padding: space.md, gap: 2, borderRadius: 14 },
+  tileCard: { backgroundColor: colors.card, borderColor: colors.line, borderWidth: 1 },
+  tileFlat: { backgroundColor: colors.bg },
+  tileValue: { lineHeight: 26, fontWeight: '700', color: colors.ink },
   coach: { backgroundColor: colors.ink, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
   coachTitle: { color: colors.blueOnDark, fontSize: 13, fontWeight: '700' },
   coachBody: { color: '#E8ECF5', fontSize: 14, lineHeight: 21 },

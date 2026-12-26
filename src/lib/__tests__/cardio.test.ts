@@ -207,7 +207,7 @@ describe('summaries', () => {
     const set = { exercise: 'Squat', setIndex: 0, weightLb: 50, reps: 10 };
     expect(sessionSummary(session('2026-11-23T10:00:00', [treadmill]))).toBe('Treadmill 30 min');
     expect(sessionSummary(session('2026-11-23T10:00:00', [treadmill], [set, set]))).toBe('2 sets · Treadmill 30 min');
-    expect(sessionSummary({ ...session('2026-11-23T10:00:00', []), cardio: undefined, sets: [set] })).toBe('1 sets');
+    expect(sessionSummary({ ...session('2026-11-23T10:00:00', []), cardio: undefined, sets: [set] })).toBe('1 set');
   });
 
   it('titles a cardio-only workout by its machine', () => {
@@ -249,10 +249,10 @@ describe('progress', () => {
     expect(lastCardioOn(sessions, 'bike')).toBeNull();
   });
 
-  it('counts a cardio-only workout as a workout and toward the streak', () => {
+  it('counts a cardio-only workout as a workout and toward the weeks trained', () => {
     const stats = computeStats(sessions, now);
     expect(stats.workouts).toBe(3);
-    expect(stats.streakWeeks).toBe(2);
+    expect(stats.recent).toMatchObject({ trained: 2, of: 2 });
     expect(stats.records).toEqual([]);
   });
 });
