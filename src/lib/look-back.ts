@@ -7,7 +7,7 @@ import './local-storage';
 
 import { daysBetween, readTime, weekdayOf } from './days';
 import { buildProgressIndex, exerciseKey, liftProgress } from './exercise-progress';
-import { dislikedTwice } from './finish';
+import { lastTwoFeltBad } from './coach';
 import { liftDaysMissed } from './missed';
 import { alternativesFor, blackoutsOf, DAY_NAMES, mondayOf, replaceExercise, scheduleDays, spread } from './plan';
 import { hasRun, withLiftDays } from './run-plan';
@@ -189,7 +189,7 @@ export function lookBack({ plan, sessions, answers, now, state }: Input): LookBa
     movedWorkout: moved,
     options: options.flatMap((s) => optionFact(s) ?? []),
   };
-  return { week, when: at.when, lines, options, working: steady && !dislikedTwice(until.map((d) => d.s)), facts };
+  return { week, when: at.when, lines, options, working: steady && !lastTwoFeltBad(until.map((d) => d.s)), facts };
 }
 
 // ---------- The three lines ----------
@@ -369,7 +369,7 @@ function addDay({ plan, answers, weeks, until }: Context): Suggestion | null {
   const blocked = blackoutsOf(answers);
   const lifting = plan.days.filter((d) => d.exercises.length > 0 && !blocked.includes(d.dayOfWeek)).length;
   if (answers?.runner || plan.days.some(hasRun) || schedule.length >= MOST_DAYS || lifting < 2) return null;
-  if (!weeks.every((w) => w.offered.length === lifting && !w.missed.length) || dislikedTwice(until.map((d) => d.s))) return null;
+  if (!weeks.every((w) => w.offered.length === lifting && !w.missed.length) || lastTwoFeltBad(until.map((d) => d.s))) return null;
   const open = [0, 1, 2, 3, 4, 5, 6].filter((d) => !blocked.includes(d));
   const day = spread(schedule.length + 1, open, schedule).find((d) => !schedule.includes(d));
   return day === undefined ? null : { kind: 'add_day', day, days: schedule.length + 1 };
