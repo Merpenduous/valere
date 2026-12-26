@@ -38,9 +38,18 @@ export type ResumedWorkout = { sessionId: string; startedAt: string; elapsedSeco
 /** Drafts older than this are dropped: nobody resumes yesterday's session. */
 export const DRAFT_MAX_AGE_MS = 12 * 60 * 60 * 1000;
 
-/** One draft per person being logged for, per device user. */
+/** Where the one draft per person was kept before each plan day had its own. Still read, so an update never loses a paused workout. */
 export function draftKey(userId: string, loggedBy: string): string {
   return `valere.workoutDraft.${loggedBy}.${userId}`;
+}
+
+/**
+ * One draft per plan day for each person being logged for. Today can offer a
+ * missed workout beside today's own, and starting one must not wipe out the
+ * other when it was left part-way through.
+ */
+export function dayDraftKey(userId: string, loggedBy: string, dayId: string): string {
+  return `${draftKey(userId, loggedBy)}.${dayId}`;
 }
 
 type Loose<T> = { [K in keyof T]?: unknown };
@@ -125,31 +134,39 @@ function readRaw(key: string): unknown {
 }
 
 export function loadDraft(userId: string, loggedBy: string, day: Pick<PlanDay, 'id' | 'exercises'>, now: number = Date.now()): ResumedWorkout | null {
-  const d = readRaw(draftKey(userId, loggedBy));
-  return isUsableDraft(d, day.id, day.exercises.map((e) => e.name), now) ? resumeDraft(d, day) : null;
+  const names = day.exercises.map((e) => e.name);
+  for (const key of [dayDraftKey(userId, loggedBy, day.id), draftKey(userId, loggedBy)]) {
+    const d = readRaw(key);
+    if (isUsableDraft(d, day.id, names, now)) return resumeDraft(d, day);
+  }
+  return null;
+}
+
+/** An old-style draft of this day is done with once the day has been saved under its own key, or cleared. */
+function dropOldDraft(userId: string, loggedBy: string, dayId: string): void {
+  const old = readRaw(draftKey(userId, loggedBy)) as Loose<WorkoutDraft> | null;
+  if (old?.planDayId === dayId) localStorage.removeItem(draftKey(userId, loggedBy));
 }
 
 export function saveDraft(userId: string, loggedBy: string, draft: WorkoutDraftV2): void {
   try {
-    localStorage.setItem(draftKey(userId, loggedBy), JSON.stringify(draft));
+    localStorage.setItem(dayDraftKey(userId, loggedBy, draft.planDayId), JSON.stringify(draft));
+    dropOldDraft(userId, loggedBy, draft.planDayId);
   } catch {
     // Storage full or unavailable: the workout still works, it just won't resume.
   }
 }
 
-export function clearDraft(userId: string, loggedBy: string): void {
+export function clearDraft(userId: string, loggedBy: string, dayId: string): void {
   try {
-    localStorage.removeItem(draftKey(userId, loggedBy));
+    localStorage.removeItem(dayDraftKey(userId, loggedBy, dayId));
+    dropOldDraft(userId, loggedBy, dayId);
   } catch {
     // ignore
   }
 }
 
-/** The plan day id of a resumable draft, if any (for "Resume workout" labels). */
-export function draftDayId(userId: string, loggedBy: string, now: number = Date.now()): string | null {
-  const d = readRaw(draftKey(userId, loggedBy)) as Loose<WorkoutDraft> | null;
-  if (!d || (d.v !== 1 && d.v !== 2) || typeof d.planDayId !== 'string') return null;
-  const saved = typeof d.savedAt === 'string' ? Date.parse(d.savedAt) : NaN;
-  if (!Number.isFinite(saved) || now - saved > DRAFT_MAX_AGE_MS) return null;
-  return d.planDayId;
+/** The plan days with a workout to pick back up, for "Resume workout" labels. */
+export function pausedDays(userId: string, loggedBy: string, days: Pick<PlanDay, 'id' | 'exercises'>[], now: number = Date.now()): string[] {
+  return days.filter((day) => loadDraft(userId, loggedBy, day, now) !== null).map((day) => day.id);
 }

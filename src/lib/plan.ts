@@ -147,7 +147,7 @@ function gap(a: number, b: number): number {
  * Top `chosen` up to `n` days from `open`, each time taking the open day
  * farthest from the days already chosen (earliest day on a tie).
  */
-function spread(n: number, open: number[], chosen: number[]): number[] {
+export function spread(n: number, open: number[], chosen: number[]): number[] {
   const out = [...chosen];
   while (out.length < n) {
     let best = -1;
@@ -488,7 +488,7 @@ export function swapAnswersFrom(
   answers: SwapAnswers | null | undefined,
   coach: { limitations?: Limitation[] } | null | undefined,
 ): SwapAnswers | null {
-  if (answers) return { equipment: answers.equipment, limitations: answers.limitations ?? [], scannedEquipment: answers.scannedEquipment };
+  if (answers) return { equipment: answers.equipment ?? 'gym', limitations: answers.limitations ?? [], scannedEquipment: answers.scannedEquipment };
   return coach?.limitations ? { equipment: 'gym', limitations: coach.limitations } : null;
 }
 

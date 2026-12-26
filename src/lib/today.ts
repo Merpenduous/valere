@@ -112,6 +112,15 @@ export function todayCards({ plan, sessions, now, answers, skipped }: Input): To
   return { cards, logCardio };
 }
 
+/**
+ * Whether there is room for one line about Val's look-back, which itself is on
+ * the Plan tab. Not next to a missed workout, a comeback or a first day:
+ * those are the one thing to see.
+ */
+export function roomForLookBack(view: TodayView): boolean {
+  return view.cards.every((c) => c.kind === 'day' || c.kind === 'rest');
+}
+
 /** The workout the screen is leading with, for a start button that sits outside the cards. */
 export function leadingDay(view: TodayView): PlanDay | null {
   for (const c of view.cards) if (c.kind === 'comeback' || c.kind === 'missed' || c.kind === 'day') return c.day;
@@ -140,8 +149,12 @@ export function whyLine(answers: Pick<OnboardingAnswers, 'goals' | 'goalNote'> |
   return goals.length ? `You started this to ${goals.slice(0, 2).join(' and ')}. That is still a good reason.` : null;
 }
 
-/** The comeback card. Nothing in it counts the days away. */
-export function comebackWords(freshWeek: boolean, answers: Pick<OnboardingAnswers, 'goals' | 'goalNote'> | null | undefined): { title: string; lines: string[] } {
+/** The comeback card. Nothing in it counts the days away, and weights only come up when the day has lifts. */
+export function comebackWords(
+  freshWeek: boolean,
+  answers: Pick<OnboardingAnswers, 'goals' | 'goalNote'> | null | undefined,
+  lifts: boolean,
+): { title: string; lines: string[] } {
   const why = whyLine(answers);
   return {
     title: freshWeek ? 'A fresh week' : 'Good to see you',
@@ -149,7 +162,9 @@ export function comebackWords(freshWeek: boolean, answers: Pick<OnboardingAnswer
       freshWeek ? 'It’s Monday, a good day to pick this back up.' : 'Your plan is right here, and today is a good day to pick it back up.',
       ...(why ? [why] : []),
       // Modest on purpose: one study had people regain in about five weeks what a ten-week break cost them.
-      'Strength usually comes back faster than it was first built. Val picks today’s weights with your time away in mind.',
+      lifts
+        ? 'Strength usually comes back faster than it was first built. Val picks today’s weights with your time away in mind.'
+        : 'Start easy and see how it feels.',
     ],
   };
 }

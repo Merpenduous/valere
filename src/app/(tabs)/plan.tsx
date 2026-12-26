@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
+import { LookBackCard } from '@/components/look-back-card';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
@@ -16,7 +17,7 @@ import { runLabel } from '@/lib/run-program';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 import { runDraftDayId } from '@/lib/run-draft';
-import { draftDayId } from '@/lib/workout-draft';
+import { pausedDays } from '@/lib/workout-draft';
 import { weekCount } from '@/lib/you';
 
 const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -39,7 +40,7 @@ export default function PlanScreen() {
     const [plan, sessions, profile] = await Promise.all([store.getPlan(), store.listSessions(), store.getProfile()]);
     // A runner's plan moves on to this week's runs the first time it is opened in a new week.
     const week = await ensureRunWeek(store, new Date(), { profile, plan, sessions }).catch(() => null);
-    return { plan: week ? week.plan : plan, sessions, profile: week ? week.profile : profile };
+    return { plan: week ? week.plan : plan, sessions, profile: week ? week.profile : profile, now: new Date() };
   });
   const [rebuilding, setRebuilding] = useState(false);
   const [swapping, setSwapping] = useState<string | null>(null);
@@ -94,7 +95,7 @@ export default function PlanScreen() {
   const count = weekCount(plan, sessions, now);
   // Re-read on every focus (data changes then), so it's fresh after a paused workout.
   const scannedCount = data?.profile?.answers?.scannedEquipment?.length ?? 0;
-  const pausedDayId = data ? draftDayId(store.userId, store.userId) : null;
+  const pausedDayIds = data ? pausedDays(store.userId, store.userId, plan.days) : [];
   const pausedRunDayId = data ? runDraftDayId(store.userId, store.userId) : null;
   const answers = data?.profile?.answers ?? null;
   const blackouts = pendingBlackouts ?? blackoutsOf(answers);
@@ -151,7 +152,7 @@ export default function PlanScreen() {
       // Only the lifting days move; a runner's runs are then placed around them again.
       const edit = withLiftDays(plan, answers, picks, new Date(), sessions);
       await saveAnswers(edit.answers);
-      await store.savePlan(edit.plan ?? (await generatePlan(edit.answers, store.social, sessions)));
+      await store.savePlan(edit.plan ?? (await generatePlan(edit.answers, store.social, sessions, plan)));
       setPicks(null);
       await reload();
     } catch {
@@ -165,7 +166,7 @@ export default function PlanScreen() {
     if (!answers) return;
     setRebuilding(true);
     try {
-      await store.savePlan(await generatePlan(answers, store.social, sessions));
+      await store.savePlan(await generatePlan(answers, store.social, sessions, plan));
       await reload();
     } finally {
       setRebuilding(false);
@@ -208,6 +209,8 @@ export default function PlanScreen() {
           </Text>
         </View>
       </View>
+
+      {data && !editing ? <LookBackCard plan={plan} sessions={sessions} profile={data.profile} now={data.now} onChanged={reload} /> : null}
 
       <View style={styles.week} accessibilityLabel={`Training days: ${plan.days.map((d) => DAY_NAMES[d.dayOfWeek]).join(', ')}`}>
         {SHORT.map((d, i) => {
@@ -324,7 +327,7 @@ export default function PlanScreen() {
         const done = dp ? dp.run === true && dp.lifts !== false : doneDayIds.has(day.id);
         const liftsDone = dp ? dp.lifts === true : done;
         const partDone = !dp || done ? '' : dp.lifts ? ' · LIFTS DONE' : dp.run ? ' · RUN DONE' : runStarted ? ' · RUN STARTED' : '';
-        const paused = pausedDayId === day.id;
+        const paused = pausedDayIds.includes(day.id);
         const runPaused = pausedRunDayId === day.id;
         // A day that is only a run starts the run; every other day starts the workout.
         const open = () => router.push(lifts || !withRun ? { pathname: '/workout', params: { day: day.id } } : runRoute(day.id));

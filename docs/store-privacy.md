@@ -18,7 +18,7 @@ Before submitting: publish PRIVACY.md at a public URL (both stores require a pri
 | Health and fitness: Health info | Yes | No | Yes | App functionality |
 | Health and fitness: Fitness info | Yes | No | Yes | App functionality |
 | Photos | Yes (processed, not stored) | No | Yes | App functionality |
-| App activity: Other user-generated content (feedback) | Yes | No | Yes | App functionality |
+| App activity: Other user-generated content (feedback, questions typed to Ask Val) | Yes (questions are processed, not stored) | No | Yes | App functionality |
 | App info and performance | No | | | |
 | Location, Contacts, Messages, Financial, Web browsing | No | | | |
 
@@ -27,6 +27,7 @@ Notes:
 - Showing data to other users the person chose to share with (group members, per group and per kind: progress, full workouts, health) is user-initiated in-app sharing, which Play does not count as "sharing" either. Health is off by default and needs a confirm to turn on.
 - Health info = biometrics (weight, body fat, heart rate, blood pressure, measurements, etc.) and sleep. Fitness info = workouts and cardio.
 - Device or other IDs = the push address saved only while someone has partner nudge alerts on (docs/reminders.md). Expo, Google and Apple deliver the alert as service providers. Workout reminders are set on the phone and collect nothing.
+- What goes to Anthropic: for plans, coaching basics, goals, training days, equipment, this week's planned runs and a six-week exercise history; for the weekly look-back, counts and exercise names; for Ask Val, the typed question, the exercise, experience and sore spots; for scans, the photo. Never names, sleep or biometrics. PRIVACY.md lists the same.
 - "Collected ephemerally" can be ticked for Photos (equipment scan photos are processed in memory and discarded).
 
 ## Google Play: Health apps declaration
@@ -52,7 +53,7 @@ Data used to track you: **None**. Data linked to you (all used only for App Func
 - **Identifiers: User ID**
 - **Identifiers: Device ID** (the push address, only while partner nudge alerts are on)
 - **User Content: Photos or Videos** (equipment scan, not retained; Apple still counts it as collected)
-- **User Content: Other User Content** (feedback posts, coaching basics)
+- **User Content: Other User Content** (feedback posts, coaching basics, and questions typed to Ask Val, which are not retained by us; Apple still counts them as collected)
 
 Data not linked to you: none. Data not collected: location, contacts, browsing, purchases, diagnostics, usage data.
 
@@ -62,4 +63,4 @@ Data not linked to you: none. Data not collected: location, contacts, browsing, 
 - 5.1.1(v): apps with account sign-in must offer in-app account deletion (the button under You, Your data).
 - 5.1.2 / 5.1.3: health data may not be used for advertising, marketing or data mining, or shared with third parties for those purposes; it must not be stored in iCloud. We store it in Firebase only, owner-only by default; it reaches a group only after the user turns on health sharing for that group and confirms.
 - 5.1.3: do not write false data to HealthKit (not used today). If HealthKit is added, add the HealthKit entitlement, usage strings, and keep the same no-ads rule.
-- 1.4.1: no medical claims; the app says it is not a medical device.
+- 1.4.1: no medical claims; the app says it is not a medical device. Ask Val says "Val is an AI coach, not a doctor", and warning signs such as chest pain show a "stop and get help" card on the phone before anything is sent.

@@ -123,9 +123,11 @@ export default function EquipmentScreen() {
     setRebuilding(true);
     setError(null);
     try {
-      // A runner's runs already done this week keep their day in the new plan.
-      const sessions = answers.runner ? await store.listSessions() : [];
-      await store.savePlan(await generatePlan(answers, store.social, sessions));
+      // A runner's runs already done this week keep their day in the new plan, so a runner needs the history.
+      // For everyone else it helps Val build on what is going well, and a plan without it is fine.
+      const sessions = answers.runner ? await store.listSessions() : await store.listSessions().catch(() => []);
+      const current = await store.getPlan().catch(() => null);
+      await store.savePlan(await generatePlan(answers, store.social, sessions, current));
       router.navigate('/plan');
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not build a new plan. Try again.');

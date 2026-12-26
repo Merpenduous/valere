@@ -107,6 +107,8 @@ function Setup({ profile }: { profile: Profile | null }) {
   // The plan that was just built, once there is one to show.
   const [built, setBuilt] = useState<WeeklyPlan | null>(null);
   const movedAt = useRef(0);
+  // Set as soon as the plan is being built, so a second tap in the same moment doesn't build another.
+  const building = useRef(false);
 
   const set = (patch: Partial<Draft>) => setDraft((cur) => ({ ...cur, ...patch }));
 
@@ -153,14 +155,17 @@ function Setup({ profile }: { profile: Profile | null }) {
   );
 
   async function finish() {
+    if (building.current) return;
+    building.current = true;
     setError(null);
     setPhase('saving');
     try {
       const answers = answersFrom(draft, saved);
       await store.saveProfile(draft.name.trim(), answers);
       setPhase('building');
-      // Only a running program looks at what was logged, to leave this week's finished runs where they were done.
-      const sessions = answers.runner ? await store.listSessions() : [];
+      // A running program needs what was logged, to leave this week's finished runs where they were done.
+      // Someone setting up again gets a plan that builds on it, and one without it when it can't be read.
+      const sessions = answers.runner ? await store.listSessions() : await store.listSessions().catch(() => []);
       const plan = await generatePlan(answers, store.social, sessions);
       setPhase('finishing');
       await store.savePlan(plan);
@@ -173,6 +178,7 @@ function Setup({ profile }: { profile: Profile | null }) {
       AccessibilityInfo.announceForAccessibility('Your plan is ready.');
     } catch (e) {
       // Back to the last step with every answer still there, so trying again is one tap.
+      building.current = false;
       setError(e instanceof Error ? e.message : 'Something went wrong. Try again.');
       setPhase(null);
     }

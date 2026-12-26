@@ -340,3 +340,17 @@ describe('biometrics', () => {
     await assertFails(setDoc(doc(ben(), 'users/ann/biometrics/b9'), reading));
   });
 });
+
+describe('daily counts', () => {
+  it('only the functions can read or change them, not even the person they are about', async () => {
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), 'scanUsage/ann'), { day: '2026-12-26', count: 40 });
+      await setDoc(doc(ctx.firestore(), 'valUsage/ann'), { day: '2026-12-26', questions: 20 });
+    });
+    for (const path of ['scanUsage/ann', 'valUsage/ann']) {
+      await assertFails(getDoc(doc(ann(), path)));
+      await assertFails(setDoc(doc(ann(), path), { day: '2026-12-26', questions: 0, count: 0 }));
+      await assertFails(deleteDoc(doc(ann(), path)));
+    }
+  });
+});

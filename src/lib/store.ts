@@ -25,10 +25,12 @@ import { httpsCallable } from 'firebase/functions';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
+import type { AskRequest } from './ask-val';
 import { cleanEntry } from './cardio';
 import { storeChanged } from './changes';
 import type { CoachProfile } from './coach';
 import type { Backend } from './firebase';
+import type { WeekFacts } from './look-back';
 import { newestPerSender, type Nudge, nudgesSince } from './nudges';
 import { mondayOf } from './plan';
 
@@ -89,6 +91,10 @@ export interface Store {
   deleteFeedback(id: string): Promise<void>;
   /** Ask Val what gym equipment is in a photo (JPEG, base64). Needs an account. */
   identifyEquipment(imageBase64: string): Promise<ScanResult>;
+  /** Ask Val one training question. Needs an account. What comes back is checked by lib/ask-val. */
+  askVal(request: AskRequest): Promise<unknown>;
+  /** Val's words for the weekly look-back. Needs an account. What comes back is checked by lib/look-back. */
+  weekReview(facts: WeekFacts): Promise<unknown>;
 }
 
 /** The coaching facts from someone's onboarding answers. */
@@ -216,6 +222,12 @@ export class LocalStore implements Store {
   async identifyEquipment(): Promise<ScanResult> {
     throw new Error('Sign in to scan gym equipment. Val needs an account to look at photos.');
   }
+  async askVal(): Promise<unknown> {
+    throw new Error('Sign in to ask Val your own question.');
+  }
+  async weekReview(): Promise<unknown> {
+    throw new Error('Val needs an account to look back with you.');
+  }
 }
 
 // ---------- Firebase ----------
@@ -235,6 +247,7 @@ export class LocalStore implements Store {
 // feedback/{id}                   bugs and ideas from anyone signed in; votes/{uid} under each;
 //                                 attachments/image holds an optional screenshot (base64 JPEG)
 // scanUsage/{uid}                 daily equipment-scan count, written only by Cloud Functions
+// valUsage/{uid}                  daily count of Ask Val questions and look-backs, written only by Cloud Functions
 // firestore.rules enforces who sees what.
 
 type GroupDoc = { name: string; inviteCode: string; memberIds: string[] };
@@ -684,5 +697,16 @@ export class FirestoreStore implements Store {
     } catch (e) {
       throw friendly(e);
     }
+  }
+
+  async askVal(request: AskRequest): Promise<unknown> {
+    const { data } = await httpsCallable<AskRequest, unknown>(this.fb.functions, 'askVal', { timeout: 45_000 })(request);
+    return data;
+  }
+
+  async weekReview(facts: WeekFacts): Promise<unknown> {
+    // Short, because the card waits for it and has words of its own.
+    const { data } = await httpsCallable<{ facts: WeekFacts }, unknown>(this.fb.functions, 'weekReview', { timeout: 10_000 })({ facts });
+    return data;
   }
 }

@@ -91,6 +91,12 @@ describe('Valere export round trip', () => {
     expect(back.sessions[0]).toEqual({ ...session, loggedBy: 'u1' });
   });
 
+  it('backup keeps how a workout felt and that it was the short version, and nothing it does not know', () => {
+    const text = JSON.stringify(buildBackup({ profile: null, plan: null, sessions: [{ ...session, feel: 'bad', short: true }] }));
+    expect(parseImport(text, me).sessions[0]).toMatchObject({ feel: 'bad', short: true });
+    const odd = parseImport(text.replace('"bad"', '"awful"').replace('"short":true', '"short":"yes"'), me).sessions[0];
+    expect('feel' in odd || 'short' in odd).toBe(false);
+  });
   it('rejects JSON that is not a Valere backup', () => {
     expect(() => parseImport('{"hello": 1}', me)).toThrow(ImportError);
   });

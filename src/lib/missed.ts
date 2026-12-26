@@ -48,10 +48,9 @@ function liftsLogged(day: PlanDay, week: WorkoutSession[]): boolean {
  * was done, or else the earliest day still open. Without this, someone who
  * lifted with a friend on Monday would be told Monday is still waiting.
  */
-function coveredByOthers(plan: WeeklyPlan, week: WorkoutSession[], open: PlanDay[], now: Date): Set<string> {
+function coveredByOthers(plan: WeeklyPlan, week: WorkoutSession[], open: PlanDay[], today: number): Set<string> {
   const ids = new Set(plan.days.map((d) => d.id));
   const covered = new Set<string>();
-  const today = weekdayOf(now);
   for (const s of week) {
     if (!s.sets.length || (s.planDayId !== null && ids.has(s.planDayId))) continue;
     const on = weekdayOf(new Date(s.startedAt));
@@ -89,22 +88,29 @@ function duringBreak(date: Date, sessions: WorkoutSession[]): boolean {
   return before !== null && after !== null && daysBetween(before, after) >= COMEBACK_DAYS;
 }
 
-/** Every lifting day earlier this week that nothing finished covers, earliest first. Skipped ones are still in it. */
-export function missedDays({ plan, sessions, now, answers }: Omit<Input, 'skipped'>): PlanDay[] {
-  const today = weekdayOf(now);
+/**
+ * The lifting days of the week that holds `now` that come before weekday
+ * `before` and were really on offer, and which of them nothing was logged
+ * for. `before` is 7 for a week that is over.
+ */
+export function liftDaysMissed({ plan, sessions, now, answers }: Omit<Input, 'skipped'>, before = weekdayOf(now)): { offered: PlanDay[]; missed: PlanDay[] } {
   const blackouts = blackoutsOf(answers);
   const week = finishedThisWeek(sessions, now);
-  const open = plan.days
-    .filter((d) => d.exercises.length > 0 && d.dayOfWeek < today && !blackouts.includes(d.dayOfWeek))
+  const offered = plan.days
+    .filter((d) => d.exercises.length > 0 && d.dayOfWeek < before && !blackouts.includes(d.dayOfWeek))
     .filter((d) => {
       const date = dateInWeek(d.dayOfWeek, now);
       return planHadBegun(plan, date, sessions, now) && !duringBreak(date, sessions);
     })
-    .filter((d) => !liftsLogged(d, week))
     .sort((a, b) => a.dayOfWeek - b.dayOfWeek);
-  if (!open.length) return [];
-  const covered = coveredByOthers(plan, week, open, now);
-  return open.filter((d) => !covered.has(d.id));
+  const open = offered.filter((d) => !liftsLogged(d, week));
+  const covered = coveredByOthers(plan, week, open, before);
+  return { offered, missed: open.filter((d) => !covered.has(d.id)) };
+}
+
+/** Every lifting day earlier this week that nothing finished covers, earliest first. Skipped ones are still in it. */
+export function missedDays(input: Omit<Input, 'skipped'>): PlanDay[] {
+  return liftDaysMissed(input).missed;
 }
 
 /**
@@ -113,10 +119,10 @@ export function missedDays({ plan, sessions, now, answers }: Omit<Input, 'skippe
  * ever offered, and once that one is skipped none of the older ones takes its
  * place.
  */
-export function missedDay({ plan, sessions, now, answers, skipped }: Input): PlanDay | null {
-  const latest = missedDays({ plan, sessions, now, answers }).pop() ?? null;
+export function missedDay({ skipped, ...input }: Input): PlanDay | null {
+  const latest = liftDaysMissed(input).missed.pop() ?? null;
   if (!latest) return null;
-  return skipped?.week === mondayOf(now) && skipped.days.includes(latest.id) ? null : latest;
+  return skipped?.week === mondayOf(input.now) && skipped.days.includes(latest.id) ? null : latest;
 }
 
 // ---------- Skipping ----------

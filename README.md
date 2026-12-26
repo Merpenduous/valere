@@ -10,7 +10,8 @@ Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Fire
 | --- | --- |
 | Sign in | Sign in with Apple (iPhone) and Google. “Try it without an account” keeps everything on the device. |
 | Onboarding | One question at a time: goals, experience, where you train, days, time per workout, injuries to work around, and an optional name and birth year. Then Val builds the plan and shows the first workout. |
-| Plan | Val, the AI coach, writes a week of full-body sessions and explains why. Ask for a fresh plan any time. |
+| Plan | Val, the AI coach, writes a week of full-body sessions and explains why. Ask for a fresh plan any time. Once a week Val looks back with you and may suggest one small change. |
+| Ask Val | Written answers to the questions every beginner has, then one of your own for Val. Opened from any how-to guide or from a workout. |
 | Workout | The core screen: last time's numbers, a suggested weight, steppers for weight and reps, a rest timer, and a “How hard was that?” check-in that sets next time's weight. |
 | Progress | How each exercise is going over time: pick one and see its chart, latest, best and change. |
 | Partners | One kind of group for gym buddies or family, invite by code. Each member picks per group what to share: weekly progress (on by default), letting others log for them, full workouts and plan, and health data (both off until they confirm). A grid shows who shares what. |
@@ -40,6 +41,12 @@ The Firestore sharing rules have their own tests, which run in the Firestore emu
 
 ```bash
 cd functions && npm install && npm run test:rules
+```
+
+The prompts, and the checks on what goes to and from Val, need no emulator:
+
+```bash
+cd functions && npm run test:prompts
 ```
 
 ## Layout

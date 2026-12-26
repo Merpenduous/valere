@@ -113,7 +113,7 @@ function Form({ loaded }: { loaded: RunnerLoaded }) {
     setBusy('save');
     setSaveError(null);
     try {
-      await saveRunner(store, loaded, form, new Date(), (a) => generatePlan(a, store.social, loaded.sessions));
+      await saveRunner(store, loaded, form, new Date(), (a) => generatePlan(a, store.social, loaded.sessions, loaded.plan));
       leave();
     } catch (e) {
       setSaveError(e instanceof Error ? e.message : 'Could not save. Try again.');

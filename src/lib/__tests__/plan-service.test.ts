@@ -464,3 +464,35 @@ describe('review 2, finding 1: the coach path keeps the runs already done', () =
     expect(runDaysOf(plan).filter((d) => d !== 0).every((d) => d >= 2)).toBe(true);
   });
 });
+
+describe('the training history that goes with a request', () => {
+  const lifted = (daysAgo: number): WorkoutSession => ({
+    id: `h${daysAgo}`,
+    userId: 'u',
+    loggedBy: 'u',
+    planDayId: 'day-0',
+    title: 'Full body A',
+    startedAt: new Date(2026, 10, 16 - daysAgo, 8).toISOString(),
+    finishedAt: new Date(2026, 10, 16 - daysAgo, 9).toISOString(),
+    sets: [{ exercise: 'Goblet squat', setIndex: 0, weightLb: 25, reps: 10, effort: 'right' }],
+    feel: 'good',
+  });
+  const history = { moves: [{ name: 'Goblet squat', weightLb: 25, reps: 10, timed: false, effort: 'right', times: 2 }], workoutsPerWeek: [2, 0], swappedAway: [] };
+
+  it('is there for a lifter and for a runner who has been training', async () => {
+    mockCall.mockResolvedValue(reply([lift(0), lift(2), lift(4)]));
+    await generatePlan(lifter, true, [lifted(3), lifted(5)]);
+    expect(sent()).toEqual({ answers: lifter, weekStart: WEEK, history });
+    mockCall.mockClear();
+    await generatePlan(runnerAnswers, true, [lifted(3), lifted(5)]);
+    expect(Object.keys(sent()).sort()).toEqual(['answers', 'history', 'runWeek', 'weekStart']);
+    // Nothing about how they felt, and no dates.
+    expect(JSON.stringify((sent() as { history?: unknown }).history)).not.toMatch(/feel|good|2026/);
+  });
+
+  it('is left out for someone with nothing logged, so the request is what it always was', async () => {
+    mockCall.mockResolvedValue(reply([lift(0), lift(2), lift(4)]));
+    await generatePlan(lifter, true, []);
+    expect(sent()).toEqual({ answers: lifter, weekStart: WEEK });
+  });
+});
