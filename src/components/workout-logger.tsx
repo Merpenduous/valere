@@ -8,13 +8,15 @@ import { Button, Card, Chip, ErrorText, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { type CoachProfile, progressionFor, suggestLoad } from '@/lib/coach';
 import { lastSetsFor } from '@/lib/progress';
-import type { Effort, LoggedSet, PlanDay, WorkoutSession } from '@/lib/types';
+import type { Effort, LoggedSet, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
 import { clearDraft, loadDraft, saveDraft } from '@/lib/workout-draft';
 
 type Row = { weightLb: number | null; reps: number; done: boolean };
 type ExState = { rows: Row[]; effort: Effort | null };
 
 const REST_SECONDS = 90;
+/** What "+30 s" adds to a rest that is running. */
+const REST_MORE_SECONDS = 30;
 // Extra touch area above and below only: sideways slop made the weight "+"
 // and the reps "−" overlap on narrow phones.
 const STEP_HIT_SLOP = { top: 6, bottom: 6, left: 0, right: 0 };
@@ -44,11 +46,17 @@ type Props = {
   loggedBy: string;
   /** Shown above the workout, e.g. "Logging for Sam". */
   banner?: React.ReactNode;
+  /**
+   * Swap the move at `index` for a similar one and save it to the plan. Returns
+   * the move that came in, or null when there is nothing similar to swap to.
+   * Left out where the plan can't be changed (logging for someone else).
+   */
+  onSwap?(index: number, current: PlanExercise): Promise<PlanExercise | null>;
   onSave(session: WorkoutSession): Promise<void>;
   onCancel(): void;
 };
 
-export function WorkoutLogger({ day, history, coach = null, forName, userId, loggedBy, banner, onSave, onCancel }: Props) {
+export function WorkoutLogger({ day, history, coach = null, forName, userId, loggedBy, banner, onSwap, onSave, onCancel }: Props) {
   // An unfinished workout for this day, saved when the person backed out earlier.
   const [boot] = useState(() => {
     const draft = loadDraft(userId, loggedBy, day.id, day.exercises.map((e) => e.name));
@@ -72,6 +80,10 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
     [day, history, coach],
   );
   const [state, setState] = useState<ExState[]>(draft?.state ?? initial);
+  // The day's moves. A swap part-way through changes one of them.
+  const [exercises, setExercises] = useState<PlanExercise[]>(day.exercises);
+  const [swapping, setSwapping] = useState(false);
+  const [swapNote, setSwapNote] = useState<string | null>(null);
   const [index, setIndex] = useState(draft?.index ?? 0);
   const [restLeft, setRestLeft] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -82,14 +94,14 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
   // back button, the progress tab) pauses it instead of losing it.
   const finished = useRef(false);
   const touched = useRef(draft !== null);
-  const latest = useRef({ state, index, elapsed });
+  const latest = useRef({ state, index, elapsed, exercises });
   const persist = useCallback(() => {
     if (finished.current || !touched.current) return;
     const cur = latest.current;
     saveDraft(userId, loggedBy, {
       v: 1,
       planDayId: day.id,
-      exercises: day.exercises.map((e) => e.name),
+      exercises: cur.exercises.map((e) => e.name),
       sessionId,
       startedAt,
       elapsedSeconds: cur.elapsed,
@@ -102,12 +114,12 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
     latest.current.elapsed = elapsed;
   }, [elapsed]);
   useEffect(() => {
-    const changed = latest.current.state !== state || latest.current.index !== index;
-    latest.current = { ...latest.current, state, index };
+    const changed = latest.current.state !== state || latest.current.index !== index || latest.current.exercises !== exercises;
+    latest.current = { ...latest.current, state, index, exercises };
     if (!changed) return;
     touched.current = true;
     persist();
-  }, [state, index, persist]);
+  }, [state, index, exercises, persist]);
   useEffect(() => {
     // Save the timer now and then, and once more on the way out.
     const t = setInterval(persist, 15000);
@@ -125,7 +137,7 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
     return () => clearInterval(t);
   }, []);
 
-  const ex = day.exercises[index];
+  const ex = exercises[index];
   const cur = state[index];
   const suggestion = suggestLoad(history, ex.name, ex, coach);
   const last = lastSetsFor(history, ex.name);
@@ -150,13 +162,38 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
       }),
     );
   }
+  /** Bring in a similar move for this one. Only before any of its sets are ticked, so nothing logged changes name. */
+  async function swap() {
+    if (!onSwap || swapping) return;
+    setSwapping(true);
+    setSwapNote(null);
+    try {
+      const next = await onSwap(index, ex);
+      if (!next) {
+        setSwapNote(`No similar move to swap in for ${ex.name} yet.`);
+        return;
+      }
+      const load = suggestLoad(history, next.name, next, coach);
+      setExercises((all) => all.map((e, i) => (i === index ? next : e)));
+      setState((all) =>
+        all.map((s, i) =>
+          i !== index ? s : { effort: null, rows: Array.from({ length: s.rows.length }, () => ({ weightLb: load.weightLb, reps: load.reps, done: false })) },
+        ),
+      );
+      setSwapNote(`Swapped ${ex.name} for ${next.name}.`);
+    } catch {
+      setSwapNote('Could not swap that one. Try again.');
+    } finally {
+      setSwapping(false);
+    }
+  }
   function setEffort(effort: Effort) {
     setState((all) => all.map((s, i) => (i === index ? { ...s, effort } : s)));
   }
 
   async function finish() {
     const sets: LoggedSet[] = [];
-    day.exercises.forEach((e, i) => {
+    exercises.forEach((e, i) => {
       state[i].rows.forEach((r, j) => {
         if (r.done) sets.push({ exercise: e.name, setIndex: j, weightLb: r.weightLb, reps: r.reps, effort: state[i].effort });
       });
@@ -199,6 +236,7 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
   const base = suggestion.weightLb ?? ex.startWeightLb;
   const step = base === null ? 5 : Math.min(5, progressionFor(coach, ex.name, base).step);
   const needsAge = !coach?.birthYear;
+  const anyDone = cur.rows.some((r) => r.done);
 
   return (
     <Screen
@@ -206,7 +244,7 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
         <>
           <View style={{ flexDirection: 'row', gap: space.sm }}>
             <Button label="Back" variant="outline" disabled={index === 0} onPress={() => setIndex(index - 1)} style={{ flex: 1 }} />
-            {index < day.exercises.length - 1 ? (
+            {index < exercises.length - 1 ? (
               <Button label="Next exercise" onPress={() => setIndex(index + 1)} style={{ flex: 2 }} />
             ) : (
               <Button label="Finish workout" variant="success" loading={saving} onPress={finish} style={{ flex: 2 }} />
@@ -222,7 +260,7 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
             {day.title} · {mm}:{ss} · {doneCount} sets done
           </Text>
           <Text style={type.title} accessibilityRole="header">
-            Exercise {index + 1} of {day.exercises.length}
+            Exercise {index + 1} of {exercises.length}
           </Text>
         </View>
         <Button label="Pause" variant="ghost" onPress={onCancel} style={{ minHeight: 44 }} />
@@ -230,8 +268,8 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
       {draft ? <Tip>Picked up where you left off.</Tip> : null}
 
       <View style={{ flexDirection: 'row', gap: 6 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        {day.exercises.map((e, i) => (
-          <View key={e.name} style={[styles.pip, { backgroundColor: i <= index ? colors.blue : colors.line }]} />
+        {exercises.map((e, i) => (
+          <View key={`${i}-${e.name}`} style={[styles.pip, { backgroundColor: i <= index ? colors.blue : colors.line }]} />
         ))}
       </View>
 
@@ -241,7 +279,28 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
           <Text style={{ fontWeight: '700' }}>Cue: </Text>
           {ex.cue}
         </Text>
-        <HowToLink name={ex.name} cue={ex.cue} />
+        <View style={styles.links}>
+          <HowToLink name={ex.name} cue={ex.cue} />
+          {onSwap ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Swap ${ex.name} for a similar exercise`}
+              accessibilityHint={anyDone ? 'Untick this exercise’s sets first.' : 'For when the machine is taken or the move does not feel right.'}
+              accessibilityState={{ disabled: anyDone || swapping }}
+              disabled={anyDone || swapping}
+              onPress={swap}
+              hitSlop={8}
+              style={({ pressed }) => [styles.swap, (pressed || swapping || anyDone) && { opacity: 0.5 }]}>
+              <Icon name="swap" color={colors.blue} size={14} />
+              <Text style={styles.swapText}>Swap this move</Text>
+            </Pressable>
+          ) : null}
+        </View>
+        {swapNote ? (
+          <Text style={type.small} accessibilityLiveRegion="polite">
+            {swapNote}
+          </Text>
+        ) : null}
         <Tip>
           {suggestion.reason} {suggestion.plan}
         </Tip>
@@ -310,13 +369,17 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
 
       {restLeft > 0 ? (
         <View style={styles.rest} accessibilityLiveRegion="polite">
-          <View>
+          <View style={{ flexShrink: 1 }}>
             <Text style={[type.label, { color: colors.ink }]}>REST</Text>
-            <Text style={{ fontSize: 26, fontWeight: '700', color: colors.ink }}>
+            <Text style={styles.restClock}>
               {Math.floor(restLeft / 60)}:{String(restLeft % 60).padStart(2, '0')}
             </Text>
+            <Text style={styles.restHint}>Go again when it ends, or when you feel ready.</Text>
           </View>
-          <Button label="Skip" variant="ghost" onPress={() => setRestLeft(0)} style={{ minHeight: 44 }} />
+          <View style={styles.restBtns}>
+            <RestButton label={`+${REST_MORE_SECONDS} s`} hint="Add half a minute of rest." onPress={() => setRestLeft((s) => s + REST_MORE_SECONDS)} />
+            <RestButton label="Skip" hint="End the rest now." onPress={() => setRestLeft(0)} />
+          </View>
         </View>
       ) : null}
 
@@ -339,6 +402,20 @@ export function WorkoutLogger({ day, history, coach = null, forName, userId, log
 
       {doneCount > 0 || draft ? <Button label="Discard this workout" variant="ghost" onPress={discard} /> : null}
     </Screen>
+  );
+}
+
+/** A button on the orange rest bar. Ink on orange, so it reads on the brand colour as it is. */
+function RestButton({ label, hint, onPress }: { label: string; hint: string; onPress(): void }) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label === 'Skip' ? 'Skip rest' : 'Add 30 seconds of rest'}
+      accessibilityHint={hint}
+      onPress={onPress}
+      style={({ pressed }) => [styles.restBtn, pressed && { opacity: 0.7 }]}>
+      <Text style={styles.restBtnText}>{label}</Text>
+    </Pressable>
   );
 }
 
@@ -403,8 +480,34 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: space.sm,
     backgroundColor: colors.orange,
     borderRadius: radius.lg,
     padding: space.lg,
   },
+  restClock: { fontSize: 26, fontWeight: '700', color: colors.ink },
+  restHint: { fontSize: 12, lineHeight: 16, color: colors.ink },
+  restBtns: { flexDirection: 'row', gap: space.sm },
+  restBtn: {
+    minHeight: 44,
+    minWidth: 56,
+    paddingHorizontal: space.md,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: colors.ink,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restBtnText: { fontSize: 14, fontWeight: '700', color: colors.ink },
+  links: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
+  swap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: colors.blueSoft,
+  },
+  swapText: { color: colors.blue, fontSize: 12, fontWeight: '700' },
 });

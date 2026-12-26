@@ -76,6 +76,19 @@ export function clearDraft(userId: string, loggedBy: string): void {
   }
 }
 
+/**
+ * The moves of the resumable draft for this plan day, in order, or null when
+ * there is none. The workout screen uses it to tell a paused short version
+ * from a paused full workout before it decides which one to open.
+ */
+export function draftExercises(userId: string, loggedBy: string, planDayId: string, now: number = Date.now()): string[] | null {
+  const d = readRaw(draftKey(userId, loggedBy)) as Partial<WorkoutDraft> | null;
+  if (!d || d.v !== 1 || d.planDayId !== planDayId || !Array.isArray(d.exercises)) return null;
+  const saved = Date.parse(d.savedAt ?? '');
+  if (!Number.isFinite(saved) || now - saved > DRAFT_MAX_AGE_MS) return null;
+  return d.exercises.filter((e): e is string => typeof e === 'string');
+}
+
 /** The plan day id of a resumable draft, if any (for "Resume workout" labels). */
 export function draftDayId(userId: string, loggedBy: string): string | null {
   const d = readRaw(draftKey(userId, loggedBy)) as Partial<WorkoutDraft> | null;

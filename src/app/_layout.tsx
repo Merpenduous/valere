@@ -28,6 +28,7 @@ function RootNavigator() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="onboarding" />
         <Stack.Screen name="workout" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="done" options={{ gestureEnabled: false }} />
         <Stack.Screen name="cardio" />
         <Stack.Screen name="run" options={{ gestureEnabled: false }} />
         <Stack.Screen name="sleep" />

@@ -8,6 +8,7 @@ import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/comp
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
+import { lookBack } from '@/lib/look-back';
 import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, weekParts, withBlackouts, withLiftDays } from '@/lib/run-plan';
@@ -100,6 +101,8 @@ export default function PlanScreen() {
   const editing = picks !== null;
   const stillPlanned = liftDays.map((d) => d.dayOfWeek).filter((d) => blocked.has(d));
   const runNote = runWeekNote(plan, answers, now, sessions);
+  // Last week in a few lines, before this week's plan. Nothing until there is a week to look back on.
+  const back = lookBack(plan, sessions, now);
 
   async function saveAnswers(next: OnboardingAnswers) {
     await store.saveProfile(data?.profile?.displayName ?? '', next);
@@ -310,6 +313,20 @@ export default function PlanScreen() {
 
       {runNote ? <Tip>{runNote}</Tip> : null}
 
+      {back && !editing ? (
+        <Card style={styles.back}>
+          <Text style={type.label}>LAST WEEK · WEEK OF {weekLabel(back.weekStart).toUpperCase()}</Text>
+          <Text style={type.heading}>{back.headline}</Text>
+          {back.wins.map((w) => (
+            <View key={w} style={styles.win}>
+              <Icon name="up" color={colors.green} size={18} />
+              <Text style={[type.body, { flex: 1 }]}>{w}</Text>
+            </View>
+          ))}
+          <Text style={type.small}>{back.nudge}</Text>
+        </Card>
+      ) : null}
+
       <CoachCard title={plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
 
       {plan.days.map((day) => {
@@ -439,12 +456,6 @@ export default function PlanScreen() {
         onPress={() => router.push('/equipment')}
       />
       <Button
-        label="Your age and experience"
-        variant="outline"
-        accessibilityHint="Val uses these to pick your weights and how fast to add more."
-        onPress={() => router.push('/about-you')}
-      />
-      <Button
         label={answers?.runner ? 'Running plan' : 'Train for a run'}
         variant="outline"
         accessibilityHint={answers?.runner ? 'Change or stop your running program.' : 'Add a running program around your lifting days.'}
@@ -452,10 +463,10 @@ export default function PlanScreen() {
       />
       <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
       <Button
-        label="Import or export workouts"
-        variant="outline"
-        accessibilityHint="Bring in history from Strong, Hevy or a spreadsheet, or save a copy of yours."
-        onPress={() => router.push('/data')}
+        label="Your age, data and account"
+        variant="ghost"
+        accessibilityHint="Opens the You tab."
+        onPress={() => router.navigate('/you')}
       />
     </Screen>
   );
@@ -482,4 +493,6 @@ const styles = StyleSheet.create({
   offTag: { fontSize: 8, lineHeight: 10, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.5, marginTop: -2 },
   editRow: { flexDirection: 'row', gap: space.sm },
   exRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },
+  back: { borderLeftWidth: 4, borderLeftColor: colors.green },
+  win: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
 });

@@ -46,6 +46,7 @@ const TABS: { name: string; title: string; icon: IconName }[] = [
   { name: 'plan', title: 'Plan', icon: 'plan' },
   { name: 'progress', title: 'Progress', icon: 'progress' },
   { name: 'partners', title: 'Partners', icon: 'partners' },
+  { name: 'you', title: 'You', icon: 'you' },
 ];
 
 // The active tab is crest red with a tinted pill behind a slightly larger

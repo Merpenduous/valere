@@ -71,13 +71,16 @@ type ButtonProps = {
   icon?: ReactNode;
   style?: StyleProp<ViewStyle>;
   accessibilityHint?: string;
+  /** What a screen reader says, when the label on screen is too short to stand alone. */
+  accessibilityLabel?: string;
 };
 
-export function Button({ label, onPress, variant = 'primary', disabled, loading, icon, style, accessibilityHint }: ButtonProps) {
+export function Button({ label, onPress, variant = 'primary', disabled, loading, icon, style, accessibilityHint, accessibilityLabel }: ButtonProps) {
   const v = buttonVariants[variant];
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ disabled: disabled || loading }}
       accessibilityHint={accessibilityHint}
       disabled={disabled || loading}
@@ -112,16 +115,20 @@ export function Chip({
   selected,
   onPress,
   style,
+  accessibilityLabel,
 }: {
   label: string;
   description?: string;
   selected: boolean;
   onPress: () => void;
   style?: StyleProp<ViewStyle>;
+  /** What a screen reader says, when the label is an abbreviation like "Mo". */
+  accessibilityLabel?: string;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
       accessibilityState={{ selected }}
       onPress={onPress}
       style={[styles.chip, selected ? styles.chipOn : styles.chipOff, style]}>

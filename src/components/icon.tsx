@@ -21,6 +21,8 @@ const ICONS = {
   camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
   info: { ios: 'info.circle', android: 'info', web: 'info' },
+  you: { ios: 'person.crop.circle.fill', android: 'account_circle', web: 'account_circle' },
+  clock: { ios: 'clock', android: 'schedule', web: 'schedule' },
 } satisfies Record<string, SymbolName>;
 
 export type IconName = keyof typeof ICONS;

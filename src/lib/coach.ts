@@ -36,6 +36,9 @@ export type Progression = {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const MIN_BIRTH_YEAR = 1920;
+/** Days away from a lift before Val starts it lighter: about 10% off, and about 20% off after eight weeks. */
+export const LAYOFF_DAYS = 14;
+export const LONG_LAYOFF_DAYS = 56;
 
 export function ageFrom(birthYear: number | null | undefined, now = new Date()): number | null {
   if (!birthYear || !Number.isFinite(birthYear)) return null;
@@ -257,6 +260,30 @@ export function suggestLoad(
   const p = progressionFor(profile, exercise, top, { weeksOnLift, now });
   const lastLine = `Last time: ${last.reps.length} × ${Math.min(...last.reps)} at ${top} lb`;
   const plan_ = paceText(p);
+
+  // Back after a break from this lift: start lighter and build back, whatever the last workout felt like.
+  const awayDays = Math.floor((now.getTime() - last.at) / DAY_MS);
+  if (awayDays >= LAYOFF_DAYS) {
+    const w = Math.max(2.5, roundTo(top * (awayDays >= LONG_LAYOFF_DAYS ? 0.8 : 0.9), 2.5));
+    const ago = awayDays >= 60 ? `${Math.round(awayDays / 30)} months` : `${Math.round(awayDays / 7)} weeks`;
+    if (w < top) {
+      return {
+        weightLb: w,
+        reps: target,
+        change: 'deload',
+        reason: `Last time: ${top} lb, about ${ago} ago. After a break, start at ${w} lb today and build back up.`,
+        plan: plan_,
+      };
+    }
+    // Too light to take a step off: the first day back holds, and never adds.
+    return {
+      weightLb: top,
+      reps: target,
+      change: 'hold',
+      reason: `Last time: ${top} lb, about ${ago} ago. After a break, stay at ${top} lb today and build from there.`,
+      plan: plan_,
+    };
+  }
 
   // Two rough sessions in a row at this weight: back off and rebuild.
   if (past.length >= 2 && rough(past[0]) && rough(past[1])) {

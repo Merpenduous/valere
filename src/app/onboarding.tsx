@@ -17,10 +17,10 @@ const GOALS: { id: Goal; label: string; desc: string }[] = [
   { id: 'health', label: 'Feel healthier', desc: 'Energy, sleep, mood, mobility' },
   { id: 'event', label: 'Train for something', desc: 'A hike, a race, a sport season' },
 ];
-const EXPERIENCE: { id: Experience; label: string }[] = [
-  { id: 'new', label: 'Brand new: I have never really lifted' },
-  { id: 'tried', label: 'I have tried, but never stuck with it' },
-  { id: 'returning', label: 'I used to train and want to restart' },
+const EXPERIENCE: { id: Experience; label: string; desc: string }[] = [
+  { id: 'new', label: 'Brand new', desc: 'I have never really lifted' },
+  { id: 'tried', label: 'Tried before', desc: 'I have tried, but never stuck with it' },
+  { id: 'returning', label: 'Coming back', desc: 'I used to train and want to restart' },
 ];
 const DAYS = [2, 3, 4, 5] as const;
 const MINUTES = [30, 45, 60] as const;
@@ -34,11 +34,17 @@ const LIMITS: { id: Limitation; label: string }[] = [
   { id: 'back', label: 'Back' },
   { id: 'shoulders', label: 'Shoulders' },
 ];
+const STEPS = 3;
 
+/**
+ * Setup, in three short steps: why you are here, a little about you, and what
+ * your week can hold. Each step fits a phone screen or close to it, so a
+ * beginner is never looking at one long form.
+ */
 export default function Onboarding() {
   const store = useStore();
   const { user } = useAuth();
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [name, setName] = useState<string>(user?.displayName ?? '');
   const [goals, setGoals] = useState<Goal[]>([]);
   const [goalNote, setGoalNote] = useState('');
@@ -61,8 +67,11 @@ export default function Onboarding() {
     store
       .getProfile()
       .then((p) => {
-        const b = blackoutsOf(p?.answers);
-        if (!live || !b.length) return;
+        if (!live || !p) return;
+        // Someone going through setup again keeps their name.
+        if (p.displayName) setName((cur) => cur || p.displayName);
+        const b = blackoutsOf(p.answers);
+        if (!b.length) return;
         setBlackouts(b);
         setTrainingDays(scheduleFor({ daysPerWeek: 3, blackoutDays: b }));
       })
@@ -137,10 +146,54 @@ export default function Onboarding() {
           accessibilityLabelledBy="goalNoteLabel"
           value={goalNote}
           onChangeText={setGoalNote}
-          placeholder="e.g. I want to carry groceries without my back hurting"
+          placeholder="e.g. Carry groceries without my back hurting"
           placeholderTextColor={colors.placeholder}
           style={styles.input}
         />
+      </Screen>
+    );
+  }
+
+  if (step === 2) {
+    return (
+      <Screen
+        footer={
+          <>
+            <Button label="Continue" onPress={() => setStep(3)} />
+            <Button label="Back" variant="ghost" onPress={() => setStep(1)} />
+          </>
+        }>
+        <Header step={2} />
+        <Text style={type.display}>Tell Val about you</Text>
+        <Text style={type.small}>Three quick things, so your first weights and your pace fit you.</Text>
+
+        <Section title="What should we call you?">
+          <TextInput
+            accessibilityLabel="Your name"
+            value={name}
+            onChangeText={setName}
+            placeholder="Your first name"
+            placeholderTextColor={colors.placeholder}
+            style={styles.input}
+          />
+        </Section>
+        <Section title="How much have you trained?">
+          {EXPERIENCE.map((x) => (
+            <Chip key={x.id} label={x.label} description={x.desc} selected={experience === x.id} onPress={() => setExperience(x.id)} />
+          ))}
+        </Section>
+        <Section title="What year were you born?" sub="Optional. Val uses it to pick your starting weights and how fast to add more.">
+          <TextInput
+            accessibilityLabel="Birth year"
+            value={birthYear}
+            onChangeText={(t) => setBirthYear(t.replace(/[^0-9]/g, '').slice(0, 4))}
+            placeholder="e.g. 1985"
+            placeholderTextColor={colors.placeholder}
+            keyboardType="number-pad"
+            maxLength={4}
+            style={styles.input}
+          />
+        </Section>
       </Screen>
     );
   }
@@ -155,44 +208,22 @@ export default function Onboarding() {
             disabled={trainingDays.length !== need}
             onPress={finish}
           />
-          <Button label="Back" variant="ghost" onPress={() => setStep(1)} disabled={busy} />
+          <Button label="Back" variant="ghost" onPress={() => setStep(2)} disabled={busy} />
           <ErrorText>{error}</ErrorText>
         </>
       }>
-      <Header step={2} />
-      <Text style={type.display}>Tell Val about you</Text>
+      <Header step={3} />
+      <Text style={type.display}>Plan your week</Text>
+      <Text style={type.small}>
+        {experience === 'new'
+          ? 'New to this? Three days of 30 or 45 minutes is plenty to start. You can change any of it later.'
+          : 'Pick what you can keep up. You can change any of it later.'}
+      </Text>
 
-      <Section title="What should we call you?">
-        <TextInput
-          accessibilityLabel="Your name"
-          value={name}
-          onChangeText={setName}
-          placeholder="Your first name"
-          placeholderTextColor={colors.placeholder}
-          style={styles.input}
-        />
-      </Section>
-      <Section title="What year were you born?" sub="Optional. Val uses it to pick your starting weights and how fast to add more.">
-        <TextInput
-          accessibilityLabel="Birth year"
-          value={birthYear}
-          onChangeText={(t) => setBirthYear(t.replace(/[^0-9]/g, '').slice(0, 4))}
-          placeholder="e.g. 1985"
-          placeholderTextColor={colors.placeholder}
-          keyboardType="number-pad"
-          maxLength={4}
-          style={styles.input}
-        />
-      </Section>
-      <Section title="How much have you trained?">
-        {EXPERIENCE.map((x) => (
-          <Chip key={x.id} label={x.label} selected={experience === x.id} onPress={() => setExperience(x.id)} />
-        ))}
-      </Section>
       <Section title="Days per week" sub="Be realistic. Val would rather you beat the plan than miss it.">
         <Row>
           {DAYS.map((d) => (
-            <Chip key={d} label={String(d)} selected={days === d} onPress={() => chooseDayCount(d)} style={styles.flex} />
+            <Chip key={d} label={String(d)} accessibilityLabel={`${d} days a week`} selected={days === d} onPress={() => chooseDayCount(d)} style={styles.flex} />
           ))}
         </Row>
       </Section>
@@ -204,10 +235,11 @@ export default function Onboarding() {
             : `Pick ${need - trainingDays.length} more day${need - trainingDays.length === 1 ? '' : 's'}.`
         }>
         <Row>
-          {DAY_NAMES.map((name, i) => (
+          {DAY_NAMES.map((dayName, i) => (
             <Chip
-              key={name}
-              label={name.slice(0, 2)}
+              key={dayName}
+              label={dayName.slice(0, 2)}
+              accessibilityLabel={dayName}
               selected={trainingDays.includes(i)}
               onPress={() => toggleTrainingDay(i)}
               style={[styles.dayChip, blackouts.includes(i) && { opacity: 0.35 }]}
@@ -227,7 +259,7 @@ export default function Onboarding() {
           <Chip key={x.id} label={x.label} selected={equipment === x.id} onPress={() => setEquipment(x.id)} />
         ))}
       </Section>
-      <Section title="Anything to work around?" sub="Pick any that apply.">
+      <Section title="Anything to work around?" sub="Pick any that apply. Val chooses moves that go easy on them.">
         <Row>
           {LIMITS.map((l) => (
             <Chip key={l.id} label={l.label} selected={limits.includes(l.id)} onPress={() => toggleLimit(l.id)} style={styles.flex} />
@@ -246,14 +278,16 @@ export default function Onboarding() {
   );
 }
 
-function Header({ step }: { step: 1 | 2 }) {
+function Header({ step }: { step: 1 | 2 | 3 }) {
   return (
     <View style={{ gap: space.md }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
         <Text style={{ fontSize: 22, fontWeight: '700', color: colors.blue }}>Valere</Text>
-        <Text style={type.small}>Step {step} of 2</Text>
+        <Text style={type.small}>
+          Step {step} of {STEPS}
+        </Text>
       </View>
-      <ProgressBar value={step / 2} />
+      <ProgressBar value={step / STEPS} />
     </View>
   );
 }
@@ -271,7 +305,7 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
 }
 
 function Row({ children }: { children: React.ReactNode }) {
-  return <View style={{ flexDirection: 'row', gap: space.sm }}>{children}</View>;
+  return <View style={styles.row}>{children}</View>;
 }
 
 const styles = StyleSheet.create({
@@ -286,6 +320,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     color: colors.ink,
   },
-  flex: { flex: 1, alignItems: 'center' },
-  dayChip: { flex: 1, alignItems: 'center', paddingHorizontal: 0 },
+  // A narrower gap than the rest of the form, so seven day chips still fit a 320 wide phone.
+  row: { flexDirection: 'row', gap: 6 },
+  flex: { flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: 4 },
+  dayChip: { flex: 1, minWidth: 0, alignItems: 'center', paddingHorizontal: 0 },
 });

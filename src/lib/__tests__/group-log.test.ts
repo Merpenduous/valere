@@ -73,7 +73,8 @@ const history: WorkoutSession[] = [
 
 describe('startingRows', () => {
   it('starts from the person’s last weight and reps, or one step up once it’s due', () => {
-    const rows = startingRows(history, 'Bench press');
+    // A week on from the workout, on a fixed date: after two weeks away Val starts lighter, which is not what this checks.
+    const rows = startingRows(history, 'Bench press', undefined, null, new Date('2026-12-02T10:00:00Z'));
     expect(rows).toHaveLength(3);
     // Held at 95 until enough days pass since Nov 25, then Val adds 5.
     expect([95, 100]).toContain(rows[0].weightLb);
