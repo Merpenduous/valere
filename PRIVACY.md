@@ -1,6 +1,6 @@
 # Valere privacy policy
 
-_Last updated: November 29, 2026_
+_Last updated: December 26, 2026_
 
 Valere ("the app") is a workout and health tracker published by Bluegrass Digital ("we"). This policy explains what the app stores, why, who can see it, and how to delete it. The short version: your data is used only to run the app for you. We do not sell it, we do not use it for advertising, and the app has no ads and no third-party analytics or tracking.
 
@@ -18,13 +18,17 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 
 **Gym equipment photos.** When you scan a machine, the photo is sent to our server and to our AI provider to identify it, then discarded. It is not stored. We keep a daily count of scans to prevent abuse.
 
+**Questions to Val.** When you type a question into Ask Val, we send the question, the exercise you were looking at, your experience level and your sore spots to our server and to our AI provider to answer it. Your name, your age and your health readings are not sent. We do not store the question or the answer; both are gone when you leave the screen. We keep a daily count of questions to prevent abuse. Please leave out anything in a question you would rather not share. The written answers to common questions are in the app and send nothing.
+
+**Val's weekly look-back.** Once a week, if you have an account and open your Plan tab, we send our AI provider a short summary of your week to put into words: how many days you trained, how many planned workouts, moves, runs and short workouts you did, one exercise that went up, a weekday you often miss, and the changes to your plan the app could suggest. It has no name, dates or health readings in it. The answer is kept on your phone only. We keep a daily count of these too.
+
 **Feedback.** Bug reports and ideas you submit, with your display name, platform and app version, are visible to other Valere users so they can vote on them.
 
 ## How health data is protected
 
 - It is stored under your account, and our database rules let only you read or write it.
 - Nobody else sees it unless you turn on health sharing for a specific group. It is off for every group by default, the app asks you to confirm before turning it on, and you can turn it off at any time.
-- It is never sent to our AI provider, never used to build plans, never used for advertising or marketing, never sold, and never shared with data brokers or insurers.
+- Your readings and sleep are never sent to our AI provider, never used to build plans, never used for advertising or marketing, never sold, and never shared with data brokers or insurers.
 - It is never used to make decisions about your eligibility for credit, insurance, employment or anything else.
 - Valere is a fitness and wellness tool, not a medical device. Numbers in the app are for your own tracking and are not medical advice.
 
@@ -36,12 +40,16 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
   - **Full workouts and plan** (your plan, every set, and your coaching basics so a shared phone suggests the right weights): off by default, and you confirm before it turns on.
   - **Health data** (sleep and body measurements): off by default, and you confirm before it turns on.
 - Leaving a group stops all sharing with it at once. Workouts someone logged for you stay yours.
-- **Service providers** that run the app for us, under contract and only for that purpose: Google Firebase (sign-in, database, server functions, hosted in the United States) and Anthropic (the AI that writes your weekly plan from your workouts and coaching basics, and identifies equipment photos; it does not receive health data and does not train on it).
+- **Service providers** that run the app for us, under contract and only for that purpose: Google Firebase (sign-in, database, server functions, hosted in the United States) and Anthropic (the AI behind Val). Anthropic receives only what Val needs for each job:
+  - **Your weekly plan**: your coaching basics, your goals in your own words, your training days and equipment, this week's planned runs if you follow a running program, and a short history of the last six weeks (for each exercise the last weight, reps, how hard it felt and how often you did it; workouts per week; and exercises you keep swapping out).
+  - **The weekly look-back and Ask Val**: what is listed under "What we store" above.
+  - **Equipment photos**: the photo.
+  - It does not receive your sleep or your body and health readings, and it does not train on what it receives.
 - We may disclose data if the law requires it.
 
 ## Keeping and deleting your data
 
-We keep your data while you have an account. You can delete any single workout or reading in the app. **Delete my account and data** (on the You page, under Your data) permanently erases your account and everything stored under it, including all workouts, plans, coaching basics, sleep and body readings, and removes you from all your groups. Feedback you posted stays visible without your name unless you delete it first.
+We keep your data while you have an account. You can delete any single workout or reading in the app. **Delete my account and data** (on the You page, under Your data) permanently erases your account and everything stored under it, including all workouts, plans, coaching basics, sleep and body readings, and removes you from all your groups. The feedback you posted and your votes are deleted too.
 
 You can also export a copy of your workouts from the same place at any time.
 
