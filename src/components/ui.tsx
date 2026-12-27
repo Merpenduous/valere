@@ -146,7 +146,12 @@ export function Chip({
 export function StatTile({ value, label, flat }: { value: string; label: string; flat?: boolean }) {
   return (
     <View style={[styles.tile, flat ? styles.tileFlat : styles.tileCard]} accessible accessibilityLabel={`${value} ${label}`}>
-      <Text style={[styles.tileValue, { fontSize: value.length <= 6 ? 20 : value.length <= 8 ? 17 : 14 }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6}>
+      {/* Words such as "no change" may take a second line on a narrow phone. A number stays on one, shrunk to fit. */}
+      <Text
+        style={[styles.tileValue, { fontSize: value.length <= 6 ? 20 : value.length <= 8 ? 17 : 14 }]}
+        numberOfLines={/\d/.test(value) ? 1 : 2}
+        adjustsFontSizeToFit
+        minimumFontScale={0.6}>
         {value}
       </Text>
       <Text style={type.small}>{label}</Text>
