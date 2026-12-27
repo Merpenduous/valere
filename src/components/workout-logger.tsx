@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { AskLink } from '@/components/ask-link';
 import { HowToLink } from '@/components/how-to-link';
 import { RestBar, WorkoutClock } from '@/components/rest-bar';
 import { SetList } from '@/components/set-list';
@@ -343,7 +344,14 @@ function ExerciseCard({ item, flow, first, history, coach, answers, forName, onT
         <Text style={{ fontWeight: '700' }}>Cue: </Text>
         {ex.cue}
       </Text>
-      <HowToLink name={ex.name} cue={ex.cue} />
+      <View style={styles.links}>
+        {/* The pill pins itself to the top of whatever holds it. Its own holder lets the row line it up with the link beside it. */}
+        <View>
+          <HowToLink name={ex.name} cue={ex.cue} />
+        </View>
+        {/* Val would answer for the person signed in, so it is not offered while logging for someone else. */}
+        {forName ? null : <AskLink exercise={ex.name} />}
+      </View>
 
       {onKeep ? (
         <>
@@ -473,6 +481,7 @@ function EffortAsk({ item, forName, onEffort }: { item: FlowItem; forName?: stri
 const styles = StyleSheet.create({
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   pip: { flex: 1, height: 5, borderRadius: 3 },
+  links: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.md },
   // Side by side when they fit, wrapped when they don't.
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   action: {

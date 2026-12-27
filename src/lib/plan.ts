@@ -147,7 +147,7 @@ function gap(a: number, b: number): number {
  * Top `chosen` up to `n` days from `open`, each time taking the open day
  * farthest from the days already chosen (earliest day on a tie).
  */
-function spread(n: number, open: number[], chosen: number[]): number[] {
+export function spread(n: number, open: number[], chosen: number[]): number[] {
   const out = [...chosen];
   while (out.length < n) {
     let best = -1;

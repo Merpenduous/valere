@@ -161,8 +161,9 @@ function Setup({ profile }: { profile: Profile | null }) {
       const answers = answersFrom(draft, saved);
       await store.saveProfile(draft.name.trim(), answers);
       setPhase('building');
-      // Only a running program looks at what was logged, to leave this week's finished runs where they were done.
-      const sessions = answers.runner ? await store.listSessions() : [];
+      // A running program needs what was logged, to leave this week's finished runs where they were done.
+      // Someone setting up again gets a plan that builds on it, and one without it when it can't be read.
+      const sessions = answers.runner ? await store.listSessions() : await store.listSessions().catch(() => []);
       const plan = await generatePlan(answers, store.social, sessions);
       setPhase('finishing');
       await store.savePlan(plan);

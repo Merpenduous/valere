@@ -67,6 +67,12 @@ export default function HowToScreen() {
         accessibilityHint="Opens a YouTube search for this exercise."
         onPress={() => Linking.openURL(video)}
       />
+      <Button
+        label="Ask Val about this"
+        variant="ghost"
+        accessibilityHint="Common questions, and a place to ask your own."
+        onPress={() => router.push({ pathname: '/ask', params: { exercise: params.name || guide.title } })}
+      />
     </Screen>
   );
 }

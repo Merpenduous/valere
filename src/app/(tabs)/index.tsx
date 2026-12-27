@@ -7,12 +7,13 @@ import { ComebackCard, FirstDayCard, MissedCard, NudgeCard } from '@/components/
 import { Button, Card, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import { loadLookBack, lookBack } from '@/lib/look-back';
 import { loadSkipped, skipDay } from '@/lib/missed';
 import { dismissNudges, loadDismissed, nudgedToday, openNudges } from '@/lib/nudges';
 import { DAY_NAMES } from '@/lib/plan';
 import { runDraftDayId } from '@/lib/run-draft';
 import { dayParts, type DayParts, ensureRunWeek, hasRun, runWeekNote } from '@/lib/run-plan';
-import { dayDone, leadingDay, todayCards, type TodayCard } from '@/lib/today';
+import { dayDone, leadingDay, roomForLookBack, todayCards, type TodayCard } from '@/lib/today';
 import { useFocusData } from '@/lib/use-async';
 import { pausedDays } from '@/lib/workout-draft';
 
@@ -40,6 +41,7 @@ export default function TodayScreen() {
       now: new Date(),
       paused: pausedDays(store.userId, store.userId, latest?.days ?? []),
       pausedRunDayId: runDraftDayId(store.userId, store.userId),
+      lookedBack: loadLookBack(store.userId),
     };
   });
   // Loaded on their own, so slow or failed nudges never hold up the workout.
@@ -77,6 +79,7 @@ export default function TodayScreen() {
   const answers = data.profile?.answers;
   const view = todayCards({ plan, sessions, now, answers, skipped });
   const toMe = openNudges(nudges?.list ?? [], sessions, dismissed, now);
+  const pointer = !toMe.length && roomForLookBack(view) && lookBack({ plan, sessions, answers, now, state: data.lookedBack }) !== null;
   const runNote = runWeekNote(plan, answers, now, sessions);
   // Only the first workout on the screen is outlined.
   const lead = view.cards.find((c) => c.kind === 'comeback' || c.kind === 'missed' || c.kind === 'day');
@@ -155,6 +158,9 @@ export default function TodayScreen() {
       {view.cards.map(draw)}
       {runNote ? <Tip>{runNote}</Tip> : null}
 
+      {pointer ? (
+        <Button label="Val looked back at your week" variant="ghost" accessibilityHint="Opens it on the Plan tab." onPress={() => router.navigate('/plan')} />
+      ) : null}
       {view.logCardio ? (
         <Button
           label="Log cardio"

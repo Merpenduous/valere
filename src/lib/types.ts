@@ -199,6 +199,8 @@ export type WeeklyPlan = {
   weekStart: string; // ISO date (Monday)
   /** When this set of workouts was first put on the calendar (ISO time), so a day before it is never called missed. Older plans don't have it. */
   startedOn?: string;
+  /** When the workouts were last moved to other weekdays (ISO time), so the look-back never holds a new day to weeks it was not on the plan. */
+  daysSetOn?: string;
   rationale: string;
   days: PlanDay[];
   source: 'ai' | 'rules';

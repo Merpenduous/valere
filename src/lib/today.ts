@@ -112,6 +112,15 @@ export function todayCards({ plan, sessions, now, answers, skipped }: Input): To
   return { cards, logCardio };
 }
 
+/**
+ * Whether there is room for one line about Val's look-back, which itself is on
+ * the Plan tab. Not next to a missed workout, a comeback or a first day:
+ * those are the one thing to see.
+ */
+export function roomForLookBack(view: TodayView): boolean {
+  return view.cards.every((c) => c.kind === 'day' || c.kind === 'rest');
+}
+
 /** The workout the screen is leading with, for a start button that sits outside the cards. */
 export function leadingDay(view: TodayView): PlanDay | null {
   for (const c of view.cards) if (c.kind === 'comeback' || c.kind === 'missed' || c.kind === 'day') return c.day;

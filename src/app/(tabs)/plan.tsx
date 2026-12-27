@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
+import { LookBackCard } from '@/components/look-back-card';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
@@ -38,7 +39,7 @@ export default function PlanScreen() {
     const [plan, sessions, profile] = await Promise.all([store.getPlan(), store.listSessions(), store.getProfile()]);
     // A runner's plan moves on to this week's runs the first time it is opened in a new week.
     const week = await ensureRunWeek(store, new Date(), { profile, plan, sessions }).catch(() => null);
-    return { plan: week ? week.plan : plan, sessions, profile: week ? week.profile : profile };
+    return { plan: week ? week.plan : plan, sessions, profile: week ? week.profile : profile, now: new Date() };
   });
   const [rebuilding, setRebuilding] = useState(false);
   const [swapping, setSwapping] = useState<string | null>(null);
@@ -150,7 +151,7 @@ export default function PlanScreen() {
       // Only the lifting days move; a runner's runs are then placed around them again.
       const edit = withLiftDays(plan, answers, picks, new Date(), sessions);
       await saveAnswers(edit.answers);
-      await store.savePlan(edit.plan ?? (await generatePlan(edit.answers, store.social, sessions)));
+      await store.savePlan(edit.plan ?? (await generatePlan(edit.answers, store.social, sessions, plan)));
       setPicks(null);
       await reload();
     } catch {
@@ -164,7 +165,7 @@ export default function PlanScreen() {
     if (!answers) return;
     setRebuilding(true);
     try {
-      await store.savePlan(await generatePlan(answers, store.social, sessions));
+      await store.savePlan(await generatePlan(answers, store.social, sessions, plan));
       await reload();
     } finally {
       setRebuilding(false);
@@ -207,6 +208,8 @@ export default function PlanScreen() {
           </Text>
         </View>
       </View>
+
+      {data && !editing ? <LookBackCard plan={plan} sessions={sessions} profile={data.profile} now={data.now} onChanged={reload} /> : null}
 
       <View style={styles.week} accessibilityLabel={`Training days: ${plan.days.map((d) => DAY_NAMES[d.dayOfWeek]).join(', ')}`}>
         {SHORT.map((d, i) => {

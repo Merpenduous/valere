@@ -278,7 +278,9 @@ export function withLiftDays(
 ): { answers: OnboardingAnswers; plan: WeeklyPlan | null } {
   const next: OnboardingAnswers = { ...answers, daysPerWeek: picks.length as OnboardingAnswers['daysPerWeek'], trainingDays: picks };
   if (picks.length !== scheduleDays(plan).length) return { answers: next, plan: null };
-  return { answers: next, plan: replaceRuns(moveDays(plan, picks), next, today, sessions).plan };
+  const before = scheduleDays(plan).map((d) => d.dayOfWeek).sort((a, b) => a - b);
+  const moved = { ...moveDays(plan, picks), ...(picks.some((d) => !before.includes(d)) ? { daysSetOn: today.toISOString() } : {}) };
+  return { answers: next, plan: replaceRuns(moved, next, today, sessions).plan };
 }
 
 // ---------- The coach's note when the rules placed the runs ----------
