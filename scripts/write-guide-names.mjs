@@ -9,6 +9,9 @@
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+// The guides load their pictures with require, which only the app's bundler
+// understands. The names don't need them, so stand in for it here.
+globalThis.require = () => 0;
 const { GUIDE_TITLES_BY_NEED } = await import('../src/lib/exercise-guides.ts');
 
 const list = (titles) => titles.map((t) => `    ${JSON.stringify(t)},\n`).join('');

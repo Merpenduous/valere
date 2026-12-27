@@ -6,7 +6,7 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test:prompts": "npm run build && node --test test/prompt.test.mjs test/guide-names.test.mjs test/history.test.mjs test/val.test.mjs",
+    "test:prompts": "npm run build && node --test test/prompt.test.mjs test/guide-names.test.mjs test/history.test.mjs test/val.test.mjs test/nudge-push.test.mjs",
     "test:rules": "firebase emulators:exec --only firestore --project demo-valere \"node --test test/rules.test.mjs\"",
     "deploy": "npm run build && firebase deploy --only functions"
   },

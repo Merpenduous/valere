@@ -3,6 +3,7 @@ import './local-storage';
 import { httpsCallable } from 'firebase/functions';
 
 import { firebase } from './firebase';
+import { stopReminders } from './reminder-sync';
 import type { Store } from './store';
 
 /**
@@ -14,6 +15,8 @@ export async function deleteAccountAndData(store: Store): Promise<void> {
   if (store.social && firebase) {
     await httpsCallable(firebase.functions, 'deleteAccount')({});
   }
+  // First, so nothing sets a reminder again while the rest is cleared away.
+  await stopReminders(store.userId);
   // Anything Valere kept on this phone, signed in or not.
   const keys: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {

@@ -6,6 +6,7 @@ import { Button, Card, Chip, CoachCard, ErrorText, Loading, ProgressBar, Screen,
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
+import { notificationsAvailable } from '@/lib/notifications';
 import {
   answersFrom,
   badBirthYear,
@@ -28,6 +29,7 @@ import {
 } from '@/lib/onboarding-steps';
 import { blackoutsOf, DAY_NAMES } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
+import { loadReminders } from '@/lib/reminders';
 import { runLabel } from '@/lib/run-program';
 import type { Equipment, Experience, Limitation, Profile, WeeklyPlan } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -437,6 +439,9 @@ function Building({ phase, basis }: { phase: Phase; basis: string[] }) {
 
 /** The plan is saved: show the first workout, so the app opens on something known. */
 function PlanReady({ plan, again }: { plan: WeeklyPlan; again: boolean }) {
+  const store = useStore();
+  // An offer, not a step: "Go to Today" is there all along. Not made to someone who has reminders already.
+  const { data: offer } = useFocusData(async () => ({ remind: notificationsAvailable() && !loadReminders(store.userId).on }));
   const first = firstWorkout(plan, new Date());
   return (
     <Screen footer={<Button label="Go to Today" onPress={() => router.replace('/')} />}>
@@ -466,6 +471,13 @@ function PlanReady({ plan, again }: { plan: WeeklyPlan; again: boolean }) {
         </Card>
       ) : null}
       <Tip>Every move has a how-to guide. Your whole week is on the Plan tab, and you can swap any exercise there.</Tip>
+      {offer?.remind ? (
+        <Card>
+          <Text style={type.heading}>Want a reminder on your training days?</Text>
+          <Text style={type.small}>You pick the time. It’s optional, and it’s always under You.</Text>
+          <Button label="Set a reminder" variant="outline" onPress={() => router.push('/reminders')} />
+        </Card>
+      ) : null}
     </Screen>
   );
 }

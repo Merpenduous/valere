@@ -6,8 +6,10 @@ import { Button, Card, Chip, CoachCard, ErrorText, Loading, ProgressBar, Screen,
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
 import { sessionSummary } from '@/lib/cardio';
+import { notificationsAvailable } from '@/lib/notifications';
 import { GOALS, hasReason, toggleGoal } from '@/lib/onboarding-steps';
 import { computeStats, nextMilestone, type ProgressStats, type RecentWeeks, recentWeeksLabel } from '@/lib/progress';
+import { loadReminderLog, loadReminders, remindersPaused, saveReminders } from '@/lib/reminders';
 import { formatDuration, sleepSummary, type SleepEntry } from '@/lib/sleep';
 import { listSleep } from '@/lib/sleep-store';
 import type { OnboardingAnswers, WorkoutSession } from '@/lib/types';
@@ -31,7 +33,7 @@ export default function YouScreen() {
       listSleep(store).catch(() => [] as SleepEntry[]),
       store.getProfile().catch(() => null),
     ]);
-    return { sessions, plan, sleep, profile };
+    return { sessions, plan, sleep, profile, reminders: loadReminders(store.userId), reminderLog: loadReminderLog(store.userId) };
   });
 
   if (loading && !data) return <Loading />;
@@ -41,6 +43,8 @@ export default function YouScreen() {
   const stats = data ? computeStats(data.sessions, now) : null;
   const week = data ? weekCountLabel(weekCount(data.plan, data.sessions, now)) : null;
   const name = data?.profile?.displayName.trim();
+  const canRemind = notificationsAvailable();
+  const paused = canRemind && data !== null && remindersPaused(data.reminders, data.reminderLog, data.sessions, now);
 
   return (
     <Screen footer={<Button label="Done" variant="ghost" onPress={() => router.back()} />}>
@@ -56,6 +60,22 @@ export default function YouScreen() {
           <ErrorText>{error}</ErrorText>
           <Button label="Try again" variant="outline" onPress={reload} />
         </Card>
+      ) : null}
+
+      {/* Said once, here only, and never as something they did wrong. */}
+      {paused ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Reminders paused. Turn them back on?"
+          onPress={() => {
+            saveReminders(store.userId, { ...loadReminders(store.userId), on: true, since: new Date().toISOString() });
+            reload();
+          }}
+          style={({ pressed }) => [styles.paused, pressed && { opacity: 0.6 }]}>
+          <Text style={type.body}>
+            Reminders paused. <Text style={styles.pausedLink}>Turn them back on?</Text>
+          </Text>
+        </Pressable>
       ) : null}
 
       {answers ? <ReasonCard answers={answers} onSaved={reload} /> : null}
@@ -81,6 +101,9 @@ export default function YouScreen() {
             sub="Val uses these to pick your weights and how fast to add more."
             onPress={() => router.push('/about-you')}
           />
+        ) : null}
+        {canRemind ? (
+          <LinkRow title="Reminders" sub="Set a time on your training days, and a backup for when one falls through." onPress={() => router.push('/reminders')} />
         ) : null}
         <LinkRow
           title="Your data"
@@ -308,6 +331,8 @@ function LinkRow({ title, sub, onPress }: { title: string; sub: string; onPress:
 }
 
 const styles = StyleSheet.create({
+  paused: { minHeight: 44, justifyContent: 'center' },
+  pausedLink: { color: colors.blue, fontWeight: '700' },
   headRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.md },
   shrink: { flexShrink: 1 },
   tiles: { flexDirection: 'row', gap: space.sm },

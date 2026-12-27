@@ -3,6 +3,7 @@
 // not part of this, they have their own rules in run-plan and run-program.
 import './local-storage';
 
+import { storeChanged } from './changes';
 import { COMEBACK_DAYS } from './coach';
 import { dateInWeek, daysBetween, readTime, weekdayOf } from './days';
 import { blackoutsOf, mondayOf } from './plan';
@@ -107,6 +108,11 @@ export function liftDaysMissed({ plan, sessions, now, answers }: Omit<Input, 'sk
   return { offered, missed: open.filter((d) => !covered.has(d.id)) };
 }
 
+/** Every lifting day earlier this week that nothing finished covers, earliest first. Skipped ones are still in it. */
+export function missedDays(input: Omit<Input, 'skipped'>): PlanDay[] {
+  return liftDaysMissed(input).missed;
+}
+
 /**
  * The missed workout to offer today, or null. A lifting day earlier this week
  * is missed when nothing finished was logged for it. Only the latest one is
@@ -147,5 +153,6 @@ export function skipDay(userId: string, dayId: string, now: Date, current: Skipp
   } catch {
     // A device that can't save it shows the card again next time.
   }
+  storeChanged('choices');
   return next;
 }

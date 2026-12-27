@@ -1,6 +1,7 @@
 // "Time to train" nudges between people in the same group, and planning a
-// workout together. A nudge is only seen when the other person opens Valere:
-// there are no push notifications, and the screens say so.
+// workout together. A nudge is always there when the other person opens
+// Valere. Their phone alerts them as well only if they turned that on (see
+// push-token), and nobody is told who did, so the screens promise only the first.
 import './local-storage';
 
 import { daysBetween, readTime, weekdayOf } from './days';

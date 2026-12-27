@@ -62,6 +62,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     [
+      'expo-notifications',
+      {
+        // Android draws this in one color, so it has to be the white-on-clear crest, not the app icon.
+        icon: './assets/images/android-icon-monochrome.png',
+        color: '#2F5BFF',
+      },
+    ],
+    [
       '@react-native-google-signin/google-signin',
       // The plugin needs a URL scheme to build for iOS; a placeholder keeps Android/web builds working.
       { iosUrlScheme: googleIosUrlScheme ?? 'com.googleusercontent.apps.REPLACE_ME' },

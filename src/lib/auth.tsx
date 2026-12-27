@@ -13,6 +13,8 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { Platform } from 'react-native';
 
 import { firebase } from './firebase';
+import { forgetPushToken } from './push-token';
+import { stopReminders } from './reminder-sync';
 import { FirestoreStore, LocalStore, type Store } from './store';
 
 type AuthState = {
@@ -124,6 +126,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
 
     async signOut() {
+      // Before the sign-in ends, while the account can still be written to.
+      if (store) await stopReminders(store.userId);
+      if (store?.social) await forgetPushToken(store.userId);
       setDemo(false);
       if (!firebase) return;
       if (googleConfigured) {
