@@ -504,6 +504,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
+    // A wrapping row packs its lines at the top unless told otherwise, which left the words high in the box.
+    alignContent: 'center',
     columnGap: space.md,
     paddingHorizontal: space.md,
     paddingVertical: 6,
