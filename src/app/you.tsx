@@ -75,6 +75,7 @@ export default function YouScreen() {
 
       <Card>
         <Text style={type.heading}>Settings</Text>
+        <LinkRow title="Gym barcode" sub="Scan your gym keytag once, then check in with your phone." onPress={() => router.push('/gym-barcode')} />
         {answers ? (
           <LinkRow
             title="Your age and experience"

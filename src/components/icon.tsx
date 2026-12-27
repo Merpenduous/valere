@@ -20,6 +20,7 @@ const ICONS = {
   back: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
   swap: { ios: 'arrow.triangle.2.circlepath', android: 'refresh', web: 'refresh' },
   camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
+  barcode: { ios: 'barcode', android: 'barcode', web: 'barcode' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
   info: { ios: 'info.circle', android: 'info', web: 'info' },
 } satisfies Record<string, SymbolName>;

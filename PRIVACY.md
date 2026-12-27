@@ -1,6 +1,6 @@
 # Valere privacy policy
 
-_Last updated: November 29, 2026_
+_Last updated: December 26, 2026_
 
 Valere ("the app") is a workout and health tracker published by Bluegrass Digital ("we"). This policy explains what the app stores, why, who can see it, and how to delete it. The short version: your data is used only to run the app for you. We do not sell it, we do not use it for advertising, and the app has no ads and no third-party analytics or tracking.
 
@@ -17,6 +17,8 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 - *Sleep*: for each night, bedtime, wake time, minutes asleep, whether it came from your phone or you typed it, brief overnight phone checks, and an optional 1 to 5 "how rested" rating. On Android, if you turn it on and grant Usage Access in Settings, the app reads when your screen turned off and when you first unlocked your phone, on the phone, to suggest your sleep window. It does not read which apps you used, and the raw screen events never leave your phone; only the night's summary is saved. On iPhone, sleep is entered by hand.
 
 **Gym equipment photos.** When you scan a machine, the photo is sent to our server and to our AI provider to identify it, then discarded. It is not stored. We keep a daily count of scans to prevent abuse.
+
+**Your gym barcode.** If you scan your gym keytag, the photo is read on your phone and is not sent to us or to our AI provider. Valere deletes its own copies of the photo straight away; a photo you picked from your library stays in your library. The barcode, which works like a membership card, is kept only on your phone. It is not uploaded, not shown to your groups and not included in the backup file you can export, though a backup your phone makes of itself may include it. You can replace or remove it at any time. Signing out hides it from the next person to sign in, and deleting your account erases it.
 
 **Feedback.** Bug reports and ideas you submit, with your display name, platform and app version, are visible to other Valere users so they can vote on them.
 
@@ -41,7 +43,7 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 
 ## Keeping and deleting your data
 
-We keep your data while you have an account. You can delete any single workout or reading in the app. **Delete my account and data** (on the You page, under Your data) permanently erases your account and everything stored under it, including all workouts, plans, coaching basics, sleep and body readings, and removes you from all your groups. Feedback you posted stays visible without your name unless you delete it first.
+We keep your data while you have an account. You can delete any single workout or reading in the app. **Delete my account and data** (on the You page, under Your data) permanently erases your account and everything stored under it, including all workouts, plans, coaching basics, sleep and body readings, and the gym barcode on the phone you delete from, and removes you from all your groups. Feedback you posted stays visible without your name unless you delete it first.
 
 You can also export a copy of your workouts from the same place at any time.
 

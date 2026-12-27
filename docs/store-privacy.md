@@ -25,6 +25,7 @@ Notes:
 - "Shared" is No for all: transfers to service providers (Firebase, Anthropic) acting on our behalf are not "sharing" under Play's definition.
 - Showing data to other users the person chose to share with (group members, per group and per kind: progress, full workouts, health) is user-initiated in-app sharing, which Play does not count as "sharing" either. Health is off by default and needs a confirm to turn on.
 - Health info = biometrics (weight, body fat, heart rate, blood pressure, measurements, etc.) and sleep. Fitness info = workouts and cardio.
+- The gym barcode is not collected: the keytag photo is read on the phone, and the barcode stays there. It is not in the table for that reason.
 - "Collected ephemerally" can be ticked for Photos (equipment scan photos are processed in memory and discarded).
 
 ## Google Play: Health apps declaration

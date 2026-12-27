@@ -3,6 +3,7 @@ import { type ReactNode, useEffect, useState } from 'react';
 import { AppState, Text } from 'react-native';
 
 import { DayCard } from '@/components/day-card';
+import { AddGymBarcode, GymBarcodeLink } from '@/components/gym-barcode-link';
 import { ComebackCard, FirstDayCard, MissedCard, NudgeCard } from '@/components/today-cards';
 import { Button, Card, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { type } from '@/constants/theme';
@@ -67,6 +68,7 @@ export default function TodayScreen() {
       <Screen tab={{ label: 'Today', icon: 'workout' }}>
         <Text style={type.small}>{dateLabel}</Text>
         <Text style={type.display}>Today</Text>
+        <GymBarcodeLink />
         <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
         <Button label="Set up my plan" onPress={() => router.push('/onboarding')} />
       </Screen>
@@ -142,6 +144,7 @@ export default function TodayScreen() {
       <Text style={type.display} accessibilityRole="header">
         Today
       </Text>
+      <GymBarcodeLink />
 
       {nudges && toMe.length ? (
         <NudgeCard
@@ -170,6 +173,7 @@ export default function TodayScreen() {
         onPress={() => router.navigate('/plan')}
         style={{ minHeight: 44 }}
       />
+      <AddGymBarcode />
     </Screen>
   );
 }

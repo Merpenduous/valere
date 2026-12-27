@@ -1,18 +1,43 @@
 import { Redirect } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
 import { StyleSheet, Text, View, type ColorValue } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { GymBarcodeLink } from '@/components/gym-barcode-link';
 import { Icon, type IconName } from '@/components/icon';
-import { Loading } from '@/components/ui';
-import { colors } from '@/constants/theme';
+import { Button, Loading, Screen } from '@/components/ui';
+import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { useFocusData } from '@/lib/use-async';
 
 export default function TabsLayout() {
   const store = useStore();
-  const { data: profile, loading } = useFocusData(() => store.getProfile());
+  const { data: profile, error, loading, reload } = useFocusData(() => store.getProfile());
 
-  if (loading) return <Loading />;
+  if (loading) {
+    // With no signal this can take a while, and the gym barcode doesn't need one.
+    return (
+      <View style={styles.wait}>
+        <Loading />
+        <SafeAreaView edges={['bottom']} style={styles.waitLink}>
+          <GymBarcodeLink />
+        </SafeAreaView>
+      </View>
+    );
+  }
+  // Not being able to load is not the same as having no plan: don't send anyone back through setup over a lost signal.
+  if (error && !profile) {
+    return (
+      <Screen>
+        <Text style={type.display} accessibilityRole="header">
+          Can’t load your plan
+        </Text>
+        <GymBarcodeLink />
+        <Text style={type.body}>Valere couldn’t fetch it. Check your signal and try again. Nothing you’ve logged is lost.</Text>
+        <Button label="Try again" onPress={reload} />
+      </Screen>
+    );
+  }
   if (!profile?.answers) return <Redirect href="/onboarding" />;
 
   return (
@@ -59,6 +84,8 @@ function TabIcon({ name, focused, color }: { name: IconName; focused: boolean; c
 }
 
 const styles = StyleSheet.create({
+  wait: { flex: 1, backgroundColor: colors.bg },
+  waitLink: { position: 'absolute', left: space.xl, right: space.xl, bottom: space.xxl },
   pill: { width: 56, height: 28, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
   pillActive: { backgroundColor: colors.crestSoft },
   label: { fontSize: 11, fontWeight: '600' },
