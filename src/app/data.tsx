@@ -91,7 +91,7 @@ export default function DataScreen() {
       store.social ? 'Delete your account?' : 'Erase everything on this phone?',
       store.social
         ? 'Your account and everything in it are erased: workouts, plans, sleep, body measurements and feedback. You leave all your groups. This can’t be undone. Export a backup first if you want one.'
-        : 'Your workouts, plan, sleep and body measurements on this phone are erased. This can’t be undone.',
+        : 'Your workouts, plan, sleep, body measurements and gym barcode on this phone are erased. This can’t be undone.',
       store.social ? 'Delete account' : 'Erase',
     );
     if (!ok) return;
@@ -272,8 +272,8 @@ export default function DataScreen() {
       <ErrorText>{fail}</ErrorText>
 
       <Tip>
-        The backup brings everything back on a new phone or account. The spreadsheet is for looking at your numbers, and it
-        imports back too.
+        The backup brings everything back on a new phone or account, except your gym barcode: it stays on this phone, so scan
+        your keytag again on a new one. The spreadsheet is for looking at your numbers, and it imports back too.
       </Tip>
 
       <Card>
