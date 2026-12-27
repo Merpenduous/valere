@@ -345,7 +345,10 @@ function ExerciseCard({ item, flow, first, history, coach, answers, forName, onT
         {ex.cue}
       </Text>
       <View style={styles.links}>
-        <HowToLink name={ex.name} cue={ex.cue} />
+        {/* The pill pins itself to the top of whatever holds it. Its own holder lets the row line it up with the link beside it. */}
+        <View>
+          <HowToLink name={ex.name} cue={ex.cue} />
+        </View>
         {/* Val would answer for the person signed in, so it is not offered while logging for someone else. */}
         {forName ? null : <AskLink exercise={ex.name} />}
       </View>
