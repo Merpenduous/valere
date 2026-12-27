@@ -777,6 +777,9 @@ function readBackup(text: string, userId: string, now: Date): ImportResult {
           effort: x.effort ?? null,
         })),
       cardio: (s.cardio ?? []).filter((c) => c && typeof c.durationSec === 'number').map(cleanEntry),
+      // Left out when missing, as in older backups.
+      ...(s.feel === 'good' || s.feel === 'ok' || s.feel === 'bad' ? { feel: s.feel } : {}),
+      ...(s.short === true ? { short: true } : {}),
     });
   }
   const plan = data.plan == null ? null : cleanBackupPlan(data.plan);
@@ -859,8 +862,11 @@ export function cleanBackupPlan(raw: unknown): WeeklyPlan | null {
     if (Array.isArray(d.cardio)) day.cardio = cardio;
     days.push(day);
   }
+  // When the workouts were first on the calendar. Older backups don't say, and a time that can't be read is left out.
+  const started = typeof raw.startedOn === 'string' && raw.startedOn.length <= 40 ? new Date(raw.startedOn) : null;
   const plan: WeeklyPlan = {
     weekStart: raw.weekStart,
+    ...(started && !Number.isNaN(started.getTime()) ? { startedOn: started.toISOString() } : {}),
     rationale: raw.rationale.slice(0, PLAN_MAX_RATIONALE),
     days,
     source: raw.source === 'ai' ? 'ai' : 'rules',

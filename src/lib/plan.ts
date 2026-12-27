@@ -339,6 +339,7 @@ export function buildRulePlan(answers: OnboardingAnswers, today = new Date()): W
   const gym = machines.length ? ` It uses the gear you scanned: ${machines.slice(0, 3).join(', ')}.` : '';
   return {
     weekStart: mondayOf(today),
+    startedOn: today.toISOString(),
     source: 'rules',
     days,
     rationale:
@@ -398,7 +399,8 @@ const SLOT_HINTS: [RegExp, Slot][] = [
   [/plank|dead bug|bird dog|carry|crunch|hollow|core/i, 'core'],
 ];
 
-function slotOf(name: string, scanned?: ScannedEquipment[]): Slot | null {
+/** The movement a named exercise trains, or null when it can't be told. */
+export function slotOf(name: string, scanned?: ScannedEquipment[]): Slot | null {
   const lower = name.toLowerCase();
   for (const item of scanned ?? []) {
     const hit = item.exercises.find((e) => e.name.toLowerCase() === lower);
@@ -451,6 +453,43 @@ export function alternativeFor(
     }
   }
   return null;
+}
+
+/**
+ * Up to `max` similar moves to choose from, in the order repeated swaps would
+ * give them. Empty when there is nothing that fits.
+ */
+export function alternativesFor(
+  current: PlanExercise,
+  day: PlanDay,
+  answers: SwapAnswers,
+  max = 3,
+): PlanExercise[] {
+  const out: PlanExercise[] = [];
+  while (out.length < max) {
+    // Each one found joins the day, so the next call moves on past it.
+    const next = alternativeFor(current, { ...day, exercises: [...day.exercises, ...out] }, answers);
+    if (!next) break;
+    out.push(next);
+  }
+  return out;
+}
+
+/** What similar moves are chosen by. */
+export type SwapAnswers = Pick<OnboardingAnswers, 'equipment' | 'limitations' | 'scannedEquipment'>;
+
+/**
+ * What to choose swaps by in the middle of a workout. Without the person's own
+ * answers (a group mate's are private) their shared sore spots still rule out
+ * moves that hurt, and they are taken to be in a gym, since they pick from a
+ * few themselves. With neither, null: better no offer than one that hurts.
+ */
+export function swapAnswersFrom(
+  answers: SwapAnswers | null | undefined,
+  coach: { limitations?: Limitation[] } | null | undefined,
+): SwapAnswers | null {
+  if (answers) return { equipment: answers.equipment ?? 'gym', limitations: answers.limitations ?? [], scannedEquipment: answers.scannedEquipment };
+  return coach?.limitations ? { equipment: 'gym', limitations: coach.limitations } : null;
 }
 
 /** The plan with one exercise in one day replaced. */

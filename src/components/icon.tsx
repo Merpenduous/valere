@@ -9,6 +9,7 @@ const ICONS = {
   workout: { ios: 'dumbbell.fill', android: 'fitness_center', web: 'fitness_center' },
   progress: { ios: 'chart.bar.fill', android: 'bar_chart', web: 'bar_chart' },
   partners: { ios: 'person.2.fill', android: 'group', web: 'group' },
+  you: { ios: 'person.crop.circle.fill', android: 'account_circle', web: 'account_circle' },
   home: { ios: 'house.fill', android: 'home', web: 'home' },
   check: { ios: 'checkmark', android: 'check', web: 'check' },
   play: { ios: 'play.fill', android: 'play_arrow', web: 'play_arrow' },
@@ -19,6 +20,7 @@ const ICONS = {
   back: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
   swap: { ios: 'arrow.triangle.2.circlepath', android: 'refresh', web: 'refresh' },
   camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
+  barcode: { ios: 'barcode', android: 'barcode', web: 'barcode' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
   info: { ios: 'info.circle', android: 'info', web: 'info' },
 } satisfies Record<string, SymbolName>;

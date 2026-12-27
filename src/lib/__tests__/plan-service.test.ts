@@ -23,6 +23,8 @@ jest.mock('../firebase', () => ({ firebase: { functions: { region: 'test' } }, b
 // Monday 16 November 2026.
 const TODAY = new Date(2026, 10, 16, 9, 0);
 const WEEK = '2026-11-16';
+/** Every new plan says when its workouts were first on the calendar. */
+const STARTED = TODAY.toISOString();
 
 const lifter: OnboardingAnswers = { goals: ['health'], goalNote: 'Feel stronger', experience: 'new', birthYear: 1990, daysPerWeek: 3, minutes: 45, equipment: 'gym', limitations: [] };
 /** This week: 0 easy, 1 tempo, 2 long, 3 easy. */
@@ -122,7 +124,7 @@ describe('a plan for a runner from the AI coach', () => {
     mockCall.mockResolvedValue(reply([lift(0), runDay(1, [mark(0)]), lift(2, [mark(3)]), lift(4, [mark(1)]), runDay(5, [mark(2)])]));
     const plan = await generatePlan(runnerAnswers, true);
     const lifts = { ...reply([lift(0), lift(2), lift(4)]).data.plan } as unknown as WeeklyPlan;
-    expect(plan).toEqual(runsReplaceCardio(replaceRuns(lifts, runnerAnswers, TODAY, []).plan));
+    expect(plan).toEqual({ ...runsReplaceCardio(replaceRuns(lifts, runnerAnswers, TODAY, []).plan), startedOn: STARTED });
     expect(plan.days.filter((d) => d.exercises.length > 0).map((d) => d.title)).toEqual(['Coach day 0', 'Coach day 2', 'Coach day 4']);
     expect(runsOf(plan)).toHaveLength(4);
   });
@@ -131,7 +133,7 @@ describe('a plan for a runner from the AI coach', () => {
     mockCall.mockResolvedValue(reply([lift(0, [walk()]), lift(2), lift(4)]));
     const plan = await generatePlan(runnerAnswers, true);
     const lifts = { ...reply([lift(0, [walk()]), lift(2), lift(4)]).data.plan } as unknown as WeeklyPlan;
-    expect(plan).toEqual(runsReplaceCardio(replaceRuns(lifts, runnerAnswers, TODAY, []).plan));
+    expect(plan).toEqual({ ...runsReplaceCardio(replaceRuns(lifts, runnerAnswers, TODAY, []).plan), startedOn: STARTED });
   });
 
   it.each([
@@ -154,14 +156,27 @@ describe('a plan for a runner from the AI coach', () => {
   });
 });
 
+describe('when a plan started', () => {
+  it('is now for every new plan, whatever the coach sends back', async () => {
+    for (const picked of [lifter, runnerAnswers]) {
+      mockCall.mockResolvedValue({ data: { plan: { ...(reply([lift(0), lift(2), lift(4)]).data.plan), startedOn: '2020-01-01T00:00:00.000Z' } } });
+      expect((await generatePlan(picked, true)).startedOn).toBe(STARTED);
+      expect((await generatePlan(picked, false)).startedOn).toBe(STARTED);
+    }
+    mockCall.mockResolvedValue({ data: { plan: { ...(reply(goodDays()).data.plan), startedOn: 'x' } } });
+    expect((await generatePlan(runnerAnswers, true)).startedOn).toBe(STARTED);
+  });
+});
+
 describe('a plan for someone who does not run', () => {
-  /** generatePlan for a lifter exactly as it was before the coach placed runs. */
+  /** generatePlan for a lifter exactly as it was before the coach placed runs, but for the day the plan started. */
   function before(picked: OnboardingAnswers, raw: { days?: unknown } | undefined): WeeklyPlan {
     const answers = withSchedule(picked);
     const days = raw?.days as { exercises?: unknown; cardio?: unknown }[] | undefined;
     const plan = {
       ...(raw ?? {}),
       weekStart: WEEK,
+      startedOn: STARTED,
       days: Array.isArray(days) ? days.map((d) => ({ ...d, exercises: d.exercises ?? [], cardio: cleanPlanCardio(d.cardio) })) : [],
     } as unknown as WeeklyPlan;
     return applySchedule(plan, answers);

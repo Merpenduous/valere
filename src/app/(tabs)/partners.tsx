@@ -7,6 +7,7 @@ import { SharingSwitches } from '@/components/sharing-switches';
 import { Avatar, Button, Card, CoachCard, ErrorText, Loading, ProgressBar, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
+import { couldUseNudge, nudgedToday, rememberNudged, trainTogetherMessage } from '@/lib/nudges';
 import { confirmSharing } from '@/lib/sharing';
 import { DEFAULT_SHARING, type Group, type SharingKey } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -86,9 +87,6 @@ export default function PartnersScreen() {
           }}
         />
       )}
-      <Button label="Send feedback or vote on ideas" variant="outline" onPress={() => router.push('/feedback')} />
-      <Button label="Your data: export or delete account" variant="ghost" onPress={() => router.push('/data')} />
-      <Button label="Sign out" variant="ghost" onPress={signOut} />
     </Screen>
   );
 }
@@ -157,7 +155,26 @@ function StartOrJoin({ first, onDone }: { first: boolean; onDone: (groupId: stri
 }
 
 function TrainTogetherCard({ group }: { group: Group }) {
+  const store = useStore();
+  const [planning, setPlanning] = useState(false);
   if (group.members.length < 2) return null;
+
+  // Names the person's own next training day. The words can be changed in the share sheet before they go.
+  async function planTogether() {
+    setPlanning(true);
+    try {
+      const plan = await store.getPlan().catch(() => null);
+      const now = new Date();
+      const last = group.members.find((m) => m.userId === store.userId)?.lastWorkoutAt;
+      const trainedToday = !!last && new Date(last).toDateString() === now.toDateString();
+      await Share.share({ message: trainTogetherMessage(plan, now, trainedToday) });
+    } catch {
+      // The share sheet could not open, or was closed. Nothing was sent.
+    } finally {
+      setPlanning(false);
+    }
+  }
+
   return (
     <Card highlight>
       <Text style={type.heading}>Training together today?</Text>
@@ -165,6 +182,14 @@ function TrainTogetherCard({ group }: { group: Group }) {
         Log everyone’s sets from this phone. Pick an exercise and each person’s weights and reps save to their own history.
       </Text>
       <Button label="Log a group workout" onPress={() => router.push('/group-log')} />
+      <Button
+        label="Plan a workout together"
+        variant="ghost"
+        loading={planning}
+        accessibilityHint="Opens a message you can send, with your next training day in it."
+        onPress={planTogether}
+        style={{ minHeight: 44 }}
+      />
     </Card>
   );
 }
@@ -235,10 +260,27 @@ function GroupView({
   onLeft: () => void;
 }) {
   const store = useStore();
-  const [nudged, setNudged] = useState<Set<string>>(new Set());
+  // Re-read on every focus, so it is right on a new day and after sending one from Today.
+  const { data: local, setData: setLocal } = useFocusData(async () => ({ now: new Date(), nudged: nudgedToday(store.userId, new Date()) }));
+  const [nudging, setNudging] = useState<string | null>(null);
+  const [nudgeFailed, setNudgeFailed] = useState<string | null>(null);
   const counted = group.members.filter((m) => m.sharing.progress || m.sharing.workouts);
   const total = counted.reduce((n, m) => n + m.workoutsThisWeek, 0);
   const planned = counted.reduce((n, m) => n + m.plannedThisWeek, 0);
+
+  async function nudge(userId: string) {
+    setNudging(userId);
+    setNudgeFailed(null);
+    try {
+      await store.nudge(group.id, userId);
+      const now = new Date();
+      setLocal({ now, nudged: rememberNudged(store.userId, userId, now) });
+    } catch {
+      setNudgeFailed(userId);
+    } finally {
+      setNudging(null);
+    }
+  }
 
   return (
     <>
@@ -258,13 +300,14 @@ function GroupView({
         {group.members.map((m, i) => {
           const me = m.userId === store.userId;
           const shows = me || m.sharing.progress || m.sharing.workouts;
-          const behind = !me && shows && m.workoutsThisWeek < Math.ceil(m.plannedThisWeek / 2);
+          const wasNudged = local?.nudged.includes(m.userId) ?? false;
+          const canNudge = !me && shows && local !== null && (wasNudged || couldUseNudge(m, local.now));
           // Logging from their own plan needs their plan, so it takes workouts sharing too.
           const logFromPlan = !me && m.canLogFor && m.sharing.workouts;
           return (
             <View key={m.userId} style={styles.member}>
               <Avatar name={m.displayName} index={i} />
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={[type.body, { fontWeight: '700' }]}>{me ? 'You' : m.displayName}</Text>
                 {shows ? (
                   <>
@@ -276,6 +319,8 @@ function GroupView({
                 ) : (
                   <Text style={type.small}>Keeps progress private</Text>
                 )}
+                {wasNudged && canNudge && !logFromPlan ? <Text style={type.small}>They’ll see it when they open Valere.</Text> : null}
+                {nudgeFailed === m.userId ? <ErrorText>Could not send that. Try again.</ErrorText> : null}
               </View>
               {logFromPlan ? (
                 <Button
@@ -286,16 +331,17 @@ function GroupView({
                     router.push({ pathname: '/group/log/[userId]', params: { userId: m.userId, name: m.displayName } })
                   }
                 />
-              ) : behind ? (
+              ) : canNudge && wasNudged ? (
+                <Text style={type.small}>Nudged today</Text>
+              ) : canNudge ? (
                 <Button
-                  label={nudged.has(m.userId) ? 'Nudged' : 'Nudge'}
-                  variant={nudged.has(m.userId) ? 'ghost' : 'outline'}
-                  disabled={nudged.has(m.userId)}
+                  label="Nudge"
+                  variant="outline"
+                  loading={nudging === m.userId}
+                  disabled={nudging !== null}
+                  accessibilityHint={`Tells ${m.displayName} it’s time to train. They’ll see it when they open Valere.`}
                   style={{ minHeight: 44, paddingHorizontal: 12 }}
-                  onPress={async () => {
-                    await store.nudge(group.id, m.userId);
-                    setNudged((s) => new Set(s).add(m.userId));
-                  }}
+                  onPress={() => nudge(m.userId)}
                 />
               ) : null}
             </View>

@@ -13,6 +13,7 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 import { Platform } from 'react-native';
 
 import { firebase } from './firebase';
+import { rememberOwner } from './gym-barcode';
 import { FirestoreStore, LocalStore, type Store } from './store';
 
 type AuthState = {
@@ -58,6 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!firebase) return;
     return onAuthStateChanged(firebase.auth, (u) => {
+      rememberOwner(u?.uid ?? null);
       setUser(u);
       setReady(true);
     });

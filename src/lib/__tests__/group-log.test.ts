@@ -73,11 +73,13 @@ const history: WorkoutSession[] = [
 
 describe('startingRows', () => {
   it('starts from the person’s last weight and reps, or one step up once it’s due', () => {
-    const rows = startingRows(history, 'Bench press');
-    expect(rows).toHaveLength(3);
-    // Held at 95 until enough days pass since Nov 25, then Val adds 5.
-    expect([95, 100]).toContain(rows[0].weightLb);
-    expect(rows.every((r) => r.reps === 8 && !r.done && r.weightLb === rows[0].weightLb)).toBe(true);
+    const on = (day: string) => startingRows(history, 'Bench press', undefined, null, new Date(`${day}T12:00:00Z`));
+    // Held at 95 until enough days pass since Nov 25, then Val adds 5. After weeks away the first workout back is lighter.
+    for (const [day, weight] of [['2026-11-27', 95], ['2026-12-02', 100], ['2026-12-26', 85]] as const) {
+      const rows = on(day);
+      expect(rows).toHaveLength(3);
+      expect(rows.every((r) => r.reps === 8 && !r.done && r.weightLb === weight)).toBe(true);
+    }
   });
   it('uses the person’s age when it’s shared', () => {
     const plan = { name: 'Goblet squat', sets: 3, reps: 10, startWeightLb: 20, cue: '' };
@@ -228,7 +230,9 @@ describe('choosing who does each exercise', () => {
       }).entries['Bench press'].ben[0].weightLb;
     // Ben last benched 95 on 25 November. Four days on, the same weight again; once enough days have passed, the next step up.
     expect(start(new Date('2026-11-29T12:00:00Z'))).toBe(95);
-    expect(start(new Date('2026-12-06T12:00:00Z'))).toBe(100);
+    expect(start(new Date('2026-12-03T12:00:00Z'))).toBe(100);
+    // Eleven days on he has had a break, so it holds.
+    expect(start(new Date('2026-12-06T12:00:00Z'))).toBe(95);
     expect(startingRows(history, 'Bench press', { name: 'Bench press', sets: 2, reps: 8, startWeightLb: 45, cue: '' }, null, new Date('2026-11-29T12:00:00Z'))[0].weightLb).toBe(95);
   });
   it('a person switched off an exercise has none of its sets saved, and switching back keeps them', () => {

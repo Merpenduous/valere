@@ -9,12 +9,14 @@ Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Fire
 | Screen | What it does |
 | --- | --- |
 | Sign in | Sign in with Apple (iPhone) and Google. “Try it without an account” keeps everything on the device. |
-| Onboarding | Goals, experience, days per week, time per workout, equipment, and injuries to work around. |
+| Onboarding | One question at a time: goals, experience, where you train, days, time per workout, injuries to work around, and an optional name and birth year. Then Val builds the plan and shows the first workout. |
 | Plan | Val, the AI coach, writes a week of full-body sessions and explains why. Ask for a fresh plan any time. |
 | Workout | The core screen: last time's numbers, a suggested weight, steppers for weight and reps, a rest timer, and a “How hard was that?” check-in that sets next time's weight. |
-| Progress | Workouts, weekly streak, volume change, a strength chart per exercise, personal records and milestones. |
+| Progress | How each exercise is going over time: pick one and see its chart, latest, best and change. |
 | Partners | One kind of group for gym buddies or family, invite by code. Each member picks per group what to share: weekly progress (on by default), letting others log for them, full workouts and plan, and health data (both off until they confirm). A grid shows who shares what. |
-| Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the Plan screen or Partners. |
+| You | Opened from the top of every tab. Why you started, your totals (this week, how many of your last 4 weeks you trained, the next milestone), workout history, sleep and body measurements, your age and experience, import, export and delete, and sign out. |
+| Gym barcode | Scan the barcode on a gym keytag once and show it big at check-in. Read and kept only on the phone, and works with no signal. Opened from Today once one is saved, or from You. |
+| Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the feedback button at the top of any screen, or from You. |
 
 ## Run it
 

@@ -5,8 +5,9 @@ import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-
 import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
+import { SetList } from '@/components/set-list';
 import { Avatar, Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
-import { newSessionId, Stepper } from '@/components/workout-logger';
+import { EFFORTS, newSessionId } from '@/components/workout-logger';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type CoachProfile, type Suggestion, suggestLoad } from '@/lib/coach';
@@ -35,6 +36,7 @@ import { lastSetsFor } from '@/lib/progress';
 import { todaysDay } from '@/lib/plan';
 import type { Effort, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
+import { withReps, withWeight } from '@/lib/workout-flow';
 
 const STEP_LB = 5;
 
@@ -512,12 +514,13 @@ function GroupLogger({
           {draft.people.map((p, i) =>
             isOn(draft, exercise, p.userId) ? (
               <PersonCard
-                key={p.userId}
+                key={`${exercise}-${p.userId}`}
                 person={p}
                 index={i}
                 isMe={p.userId === me}
                 rows={draft.entries[exercise]?.[p.userId] ?? []}
                 last={lastSetsFor(histories[p.userId] ?? [], exercise)}
+                timed={planEx?.timed}
                 suggestion={suggestFor(p.userId)}
                 effort={draft.efforts?.[exercise]?.[p.userId] ?? null}
                 onEffort={(e) => patch((d) => setEffort(d, exercise, p.userId, e))}
@@ -578,6 +581,7 @@ function PersonCard({
   isMe,
   rows,
   last,
+  timed,
   suggestion,
   effort,
   onEffort,
@@ -589,6 +593,8 @@ function PersonCard({
   isMe: boolean;
   rows: GroupRow[];
   last: WorkoutSession['sets'];
+  /** A hold, counted in seconds. */
+  timed?: boolean;
   suggestion: Suggestion;
   effort: Effort | null;
   onEffort(e: Effort): void;
@@ -596,7 +602,6 @@ function PersonCard({
   onChange(fn: (rows: GroupRow[]) => GroupRow[]): void;
 }) {
   const first = person.name.split(' ')[0];
-  const update = (j: number, p: Partial<GroupRow>) => onChange((rs) => rs.map((r, k) => (k === j ? { ...r, ...p } : r)));
   return (
     <Card>
       <View style={styles.person}>
@@ -611,55 +616,16 @@ function PersonCard({
       <Tip>
         {suggestion.reason} {suggestion.plan}
       </Tip>
-      <View style={styles.row}>
-        <Text style={[styles.colSet, type.label]}>SET</Text>
-        <Text style={[styles.colNum, type.label]}>LB</Text>
-        <Text style={[styles.colNum, type.label]}>REPS</Text>
-        <Text style={[styles.colDone, type.label]}>DONE</Text>
-      </View>
-      {rows.map((r, j) => {
-        const prev = last[j];
-        const step = r.weightLb > 0 && r.weightLb < 15 ? 2.5 : STEP_LB;
-        return (
-          <View key={j} style={[styles.setBox, r.done && { backgroundColor: colors.greenSoft }]}>
-            <View style={styles.row}>
-              <Text style={[styles.colSet, styles.big]}>{j + 1}</Text>
-              <View style={styles.colNum}>
-                <Stepper
-                  value={r.weightLb}
-                  display={r.weightLb > 0 ? undefined : 'BW'}
-                  label={`${first} set ${j + 1} weight`}
-                  onMinus={() => update(j, { weightLb: Math.max(0, r.weightLb - step) })}
-                  onPlus={() => update(j, { weightLb: r.weightLb + step })}
-                />
-              </View>
-              <View style={styles.colNum}>
-                <Stepper
-                  value={r.reps}
-                  label={`${first} set ${j + 1} reps`}
-                  onMinus={() => update(j, { reps: Math.max(0, r.reps - 1) })}
-                  onPlus={() => update(j, { reps: r.reps + 1 })}
-                />
-              </View>
-              <View style={styles.colDone}>
-                <Pressable
-                  accessibilityRole="checkbox"
-                  accessibilityState={{ checked: r.done }}
-                  accessibilityLabel={`${first} set ${j + 1} done`}
-                  onPress={() => update(j, { done: !r.done })}
-                  style={[styles.check, r.done ? styles.checkOn : styles.checkOff]}>
-                  <Icon name="check" color={r.done ? '#FFFFFF' : colors.placeholder} size={20} />
-                </Pressable>
-              </View>
-            </View>
-            {prev ? (
-              <Text style={[type.small, styles.last]}>
-                Last time: {prev.weightLb === null ? 'BW' : `${prev.weightLb} lb`} × {prev.reps}
-              </Text>
-            ) : null}
-          </View>
-        );
-      })}
+      <SetList
+        rows={rows}
+        last={last}
+        timed={timed}
+        who={first}
+        step={(w) => (w > 0 && w < 15 ? 2.5 : STEP_LB)}
+        onWeight={(j, w) => onChange((rs) => withWeight(rs, j, w))}
+        onReps={(j, n) => onChange((rs) => withReps(rs, j, n))}
+        onToggle={(j) => onChange((rs) => rs.map((r, k) => (k === j ? { ...r, done: !r.done } : r)))}
+      />
       <Button
         label="+ Add set"
         variant="ghost"
@@ -686,12 +652,6 @@ function PersonCard({
   );
 }
 
-const EFFORTS: { id: Effort; label: string }[] = [
-  { id: 'easy', label: 'Easy' },
-  { id: 'right', label: 'Just right' },
-  { id: 'hard', label: 'Hard' },
-];
-
 const styles = StyleSheet.create({
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.sm },
   banner: {
@@ -714,13 +674,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     color: colors.ink,
   },
-  setBox: { paddingVertical: 6, borderRadius: 12, gap: 2 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  colSet: { width: 28, textAlign: 'center' },
-  colNum: { flex: 1, alignItems: 'center', textAlign: 'center' },
-  colDone: { width: 44, alignItems: 'center', textAlign: 'center' },
-  last: { marginLeft: 28 + space.sm },
-  big: { fontSize: 16, fontWeight: '700', color: colors.ink, minWidth: 26, textAlign: 'center' },
   check: { width: 44, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   checkOn: { backgroundColor: colors.green },
   checkOff: { backgroundColor: colors.card, borderWidth: 2, borderColor: colors.line },

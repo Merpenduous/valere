@@ -6,30 +6,83 @@ export type WeeklyPoint = { weekStart: string; value: number };
 
 export type ProgressStats = {
   workouts: number;
-  streakWeeks: number;
-  volumeChangePct: number | null;
+  /** How many of the last few weeks had a workout in them. Null before the first workout. */
+  recent: RecentWeeks | null;
   records: PersonalRecord[];
 };
 
 const finished = (s: WorkoutSession) => s.finishedAt !== null;
 
-export function sessionVolume(s: WorkoutSession): number {
-  return s.sets.reduce((sum, set) => sum + (set.weightLb ?? 0) * set.reps, 0);
+// ---------- Weeks trained ----------
+
+/** How many weeks back "your last 4 weeks" looks. */
+export const RECENT_WEEKS = 4;
+
+export type RecentWeeks = {
+  /** Weeks in the window with at least one finished workout. */
+  trained: number;
+  /** Weeks in the window: 4, or fewer for someone in their first weeks. */
+  of: number;
+  /** The window starts at their very first workout. */
+  first: boolean;
+  /** This week has a workout in it, so it is part of the window. */
+  thisWeek: boolean;
+  /** The window week by week, oldest first. */
+  weeks: { weekStart: string; trained: boolean }[];
+};
+
+/**
+ * "3 of your last 4 weeks": a missed week lowers it by one and never wipes
+ * out the rest. This week joins only once there is a workout in it, so nobody
+ * loses ground on a Monday morning. Weeks before the very first workout are
+ * not held against anyone either. A short workout counts like any other.
+ */
+export function recentWeeks(sessions: WorkoutSession[], now: Date): RecentWeeks | null {
+  const thisMonday = mondayOf(now);
+  const trained = new Set(
+    sessions
+      .filter((s) => finished(s) && !Number.isNaN(new Date(s.startedAt).getTime()))
+      .map((s) => mondayOf(new Date(s.startedAt)))
+      // A workout dated ahead of today (a phone with the wrong clock) says nothing about the weeks so far.
+      .filter((week) => week <= thisMonday),
+  );
+  if (!trained.size) return null;
+  const firstWeek = [...trained].sort()[0];
+  const thisWeek = trained.has(thisMonday);
+  const weeks: RecentWeeks['weeks'] = [];
+  for (let back = thisWeek ? 0 : 1; weeks.length < RECENT_WEEKS; back++) {
+    const weekStart = mondayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 7 * back));
+    if (weekStart < firstWeek) break;
+    weeks.unshift({ weekStart, trained: trained.has(weekStart) });
+  }
+  return {
+    trained: weeks.filter((w) => w.trained).length,
+    of: weeks.length,
+    first: weeks.length < RECENT_WEEKS,
+    thisWeek,
+    weeks,
+  };
 }
 
-/** Consecutive weeks, ending this week or last week, with at least one finished workout. */
-export function streakWeeks(sessions: WorkoutSession[], now = new Date()): number {
-  const weeks = new Set(sessions.filter(finished).map((s) => mondayOf(new Date(s.startedAt))));
-  let cursor = new Date(now);
-  // A streak isn't broken just because this week's workout hasn't happened yet.
-  if (!weeks.has(mondayOf(cursor))) cursor.setDate(cursor.getDate() - 7);
-  let count = 0;
-  while (weeks.has(mondayOf(cursor))) {
-    count += 1;
-    cursor = new Date(cursor);
-    cursor.setDate(cursor.getDate() - 7);
+/** The one line shown for it. After a long time away it looks ahead instead of saying "0 of 4". */
+export function recentWeeksLabel(r: RecentWeeks): string {
+  if (r.trained === 0) return 'Ready when you are';
+  if (r.first) return r.of === 1 ? 'Your first week' : `${r.trained} of your first ${r.of} weeks`;
+  return `${r.trained} of your last ${r.of} weeks`;
+}
+
+// ---------- Milestones ----------
+
+const MILESTONES = [1, 5, 12, 25, 50, 100];
+
+/** The workout count to aim for next and the one before it. Past 100 there is one every 50. */
+export function nextMilestone(workouts: number): { next: number; previous: number } {
+  const next = MILESTONES.find((m) => m > workouts);
+  if (next === undefined) {
+    const previous = Math.floor(workouts / 50) * 50;
+    return { next: previous + 50, previous };
   }
-  return count;
+  return { next, previous: MILESTONES[MILESTONES.indexOf(next) - 1] ?? 0 };
 }
 
 /** Best set per exercise: heaviest weight, then most reps at that weight. */
@@ -63,20 +116,7 @@ export function weeklyTopWeight(sessions: WorkoutSession[], exercise: string): W
 
 export function computeStats(sessions: WorkoutSession[], now = new Date()): ProgressStats {
   const done = sessions.filter(finished);
-  const thisWeek = mondayOf(now);
-  const lastWeekDate = new Date(now);
-  lastWeekDate.setDate(lastWeekDate.getDate() - 7);
-  const lastWeek = mondayOf(lastWeekDate);
-  const vol = (wk: string) =>
-    done.filter((s) => mondayOf(new Date(s.startedAt)) === wk).reduce((sum, s) => sum + sessionVolume(s), 0);
-  const prev = vol(lastWeek);
-  const cur = vol(thisWeek);
-  return {
-    workouts: done.length,
-    streakWeeks: streakWeeks(done, now),
-    volumeChangePct: prev > 0 ? Math.round(((cur - prev) / prev) * 100) : null,
-    records: personalRecords(done),
-  };
+  return { workouts: done.length, recent: recentWeeks(done, now), records: personalRecords(done) };
 }
 
 /** The most recent finished sets for an exercise, used to show "last time" in the logger. */

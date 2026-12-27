@@ -188,7 +188,7 @@ describe('S8: the plan in a backup file', () => {
     const r = parseImport(backupText(hostile, [session]), me);
     expect(r.planSkipped).toBe(false);
     expect(isValidPlan(r.plan)).toBe(true);
-    expect(Object.keys(r.plan!).sort()).toEqual(['days', 'rationale', 'source', 'weekStart']);
+    expect(Object.keys(r.plan!).sort()).toEqual(['days', 'rationale', 'source', 'startedOn', 'weekStart']);
     expect(r.plan!.rationale.length).toBeLessThanOrEqual(4000);
     expect(r.plan!.days).toEqual([day]);
     expect(JSON.stringify(r.plan).length).toBeLessThan(20_000);
