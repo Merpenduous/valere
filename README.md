@@ -10,7 +10,7 @@ Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Fire
 | --- | --- |
 | Sign in | Sign in with Apple (iPhone) and Google. “Try it without an account” keeps everything on the device. |
 | Onboarding | One question at a time: goals, experience, where you train, days, time per workout, injuries to work around, and an optional name and birth year. Then Val builds the plan and shows the first workout. |
-| Plan | Val, the AI coach, writes a week of full-body sessions and explains why. Ask for a fresh plan any time. |
+| Plan | Val, the AI coach, writes a week of full-body sessions and explains why. Ask for a fresh plan any time. Changing how many days you train, or asking for a fresh plan, asks before your workouts are replaced. Save a plan with a name and use it again later (Saved plans; only you can see them). |
 | Workout | The core screen: last time's numbers, a suggested weight, steppers for weight and reps, a rest timer, and a “How hard was that?” check-in that sets next time's weight. |
 | Progress | How each exercise is going over time: pick one and see its chart, latest, best and change. |
 | Partners | One kind of group for gym buddies or family, invite by code. Each member picks per group what to share: weekly progress (on by default), letting others log for them, full workouts and plan, and health data (both off until they confirm). A grid shows who shares what. |

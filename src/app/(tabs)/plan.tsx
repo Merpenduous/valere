@@ -4,15 +4,17 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
+import { type PlanChoice, PlanQuestion } from '@/components/plan-question';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioLabel } from '@/lib/cardio';
+import { fitLines, keepWorkouts, savePlanChange } from '@/lib/keep-plan';
 import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
-import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, withBlackouts, withLiftDays } from '@/lib/run-plan';
+import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, withBlackouts } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
-import type { OnboardingAnswers, PlanDay } from '@/lib/types';
+import type { OnboardingAnswers, PlanDay, WeeklyPlan } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 import { runDraftDayId } from '@/lib/run-draft';
 import { pausedDays } from '@/lib/workout-draft';
@@ -40,7 +42,8 @@ export default function PlanScreen() {
     const week = await ensureRunWeek(store, new Date(), { profile, plan, sessions }).catch(() => null);
     return { plan: week ? week.plan : plan, sessions, profile: week ? week.profile : profile };
   });
-  const [rebuilding, setRebuilding] = useState(false);
+  // Asked before anything takes the place of the workouts on the plan. Null when nothing is being asked.
+  const [asking, setAsking] = useState<'days' | 'fresh' | null>(null);
   const [swapping, setSwapping] = useState<string | null>(null);
   // What the last swap did, shown under its day. `swapped` is the move that came in, so its guide is one tap away.
   const [swapNote, setSwapNote] = useState<{ dayId: string; text: string; swapped?: { name: string; cue: string } } | null>(null);
@@ -102,6 +105,8 @@ export default function PlanScreen() {
   const stillPlanned = liftDays.map((d) => d.dayOfWeek).filter((d) => blocked.has(d));
   const runNote = runWeekNote(plan, answers, now, sessions);
 
+  const saveAs = { displayName: data?.profile?.displayName ?? '', answers };
+
   async function saveAnswers(next: OnboardingAnswers) {
     await store.saveProfile(data?.profile?.displayName ?? '', next);
   }
@@ -143,14 +148,17 @@ export default function PlanScreen() {
 
   async function saveDays() {
     if (!plan || !picks || !answers || picks.length < 2 || picks.length > 5) return;
+    // More or fewer days than workouts: what happens to the workouts is the person's call. Nothing is saved until they choose.
+    if (picks.length !== liftDays.length) {
+      setDayNote(null);
+      setAsking('days');
+      return;
+    }
     setSavingDays(true);
     setDayNote(null);
     try {
-      // Same number of days: keep the workouts and move them. A new count needs new workouts.
-      // Only the lifting days move; a runner's runs are then placed around them again.
-      const edit = withLiftDays(plan, answers, picks, new Date(), sessions);
-      await saveAnswers(edit.answers);
-      await store.savePlan(edit.plan ?? (await generatePlan(edit.answers, store.social, sessions)));
+      // Same number of days: the workouts move. A runner's runs are then placed around them again.
+      await savePlanChange(store, saveAs, keepWorkouts(plan, answers, picks, new Date(), sessions));
       setPicks(null);
       await reload();
     } catch {
@@ -160,15 +168,39 @@ export default function PlanScreen() {
     }
   }
 
-  async function rebuild() {
-    if (!answers) return;
-    setRebuilding(true);
-    try {
-      await store.savePlan(await generatePlan(answers, store.social, sessions));
-      await reload();
-    } finally {
-      setRebuilding(false);
-    }
+  /** New workouts from Val for these answers. They are built before anything is saved. */
+  async function buildNew(next: OnboardingAnswers) {
+    const fresh = await generatePlan(next, store.social, sessions);
+    await savePlanChange(store, saveAs, { answers: next, plan: fresh });
+    setAsking(null);
+    setPicks(null);
+    await reload();
+  }
+
+  const buildChoice = (next: OnboardingAnswers): PlanChoice => ({
+    label: 'Build new workouts',
+    lines: [`Val writes ${next.daysPerWeek} new workouts. They replace the ones you have, and any exercises you swapped.`],
+    working: 'Val is writing your workouts. This can take a minute.',
+    run: () => buildNew(next),
+  });
+
+  /** The choices for a new number of days: keep the workouts (the easy one), or have new ones built. */
+  function dayChoices(current: WeeklyPlan, from: OnboardingAnswers, days: number[]): PlanChoice[] {
+    const kept = keepWorkouts(current, from, days, new Date(), sessions);
+    return [
+      {
+        label: 'Keep my workouts',
+        lines: [...fitLines(kept.fit), ...(from.runner ? ['Your runs are placed around them.'] : [])],
+        working: 'Putting your workouts on your days.',
+        run: async () => {
+          await savePlanChange(store, saveAs, keepWorkouts(current, from, days, new Date(), sessions));
+          setAsking(null);
+          setPicks(null);
+          await reload();
+        },
+      },
+      buildChoice(kept.answers),
+    ];
   }
 
   async function swap(day: PlanDay, index: number) {
@@ -266,7 +298,7 @@ export default function PlanScreen() {
               ? `Pick up to 5 days (${picks.length} picked).`
               : picks.length === liftDays.length
                 ? `${picks.length} days. Your workouts move to the days you picked.`
-                : `${picks.length} days. Val will build new workouts for ${picks.length} days a week.`}
+                : `${picks.length} days. You have ${liftDays.length} ${liftDays.length === 1 ? 'workout' : 'workouts'}, so you choose what happens to ${liftDays.length === 1 ? 'it' : 'them'} next.`}
           {answers?.runner ? ' These are your lifting days. Your runs are placed around them.' : ''}
         </Text>
       ) : answers ? (
@@ -312,6 +344,12 @@ export default function PlanScreen() {
       {runNote ? <Tip>{runNote}</Tip> : null}
 
       <CoachCard title={plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
+      <Button
+        label="Saved plans"
+        variant="outline"
+        accessibilityHint="Save the plan you have now, or use one you saved before."
+        onPress={() => router.push('/saved-plans')}
+      />
 
       {plan.days.map((day) => {
         const isNext = today?.day.id === day.id;
@@ -445,7 +483,30 @@ export default function PlanScreen() {
         accessibilityHint={answers?.runner ? 'Change or stop your running program.' : 'Add a running program around your lifting days.'}
         onPress={() => router.push('/runner')}
       />
-      <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
+      {answers ? <Button label="Ask Val for a fresh plan" variant="outline" onPress={() => setAsking('fresh')} /> : null}
+
+      {asking === 'days' && picks && answers ? (
+        <PlanQuestion
+          title="Keep your workouts?"
+          intro={`You picked ${picks.length} days, and your plan has ${liftDays.length} ${liftDays.length === 1 ? 'workout' : 'workouts'}. Nothing changes until you choose.`}
+          current={plan}
+          limitations={answers.limitations}
+          choices={dayChoices(plan, answers, picks)}
+          cancel="Cancel"
+          onClose={() => setAsking(null)}
+        />
+      ) : null}
+      {asking === 'fresh' && answers ? (
+        <PlanQuestion
+          title="Replace your workouts?"
+          intro="A fresh plan takes the place of the one you have now."
+          current={plan}
+          limitations={answers.limitations}
+          choices={[buildChoice(answers)]}
+          cancel="Keep the plan I have"
+          onClose={() => setAsking(null)}
+        />
+      ) : null}
     </Screen>
   );
 }
