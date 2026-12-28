@@ -64,6 +64,7 @@ function RootNavigator() {
         <Stack.Screen name="family/new" options={{ gestureEnabled: false }} />
         <Stack.Screen name="family/post" />
         <Stack.Screen name="family/people" />
+        <Stack.Screen name="family/keys" />
         <Stack.Screen name="family/rules" options={{ presentation: 'modal' }} />
         <Stack.Screen name="equipment" />
         <Stack.Screen name="gym-barcode" />

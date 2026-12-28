@@ -1,38 +1,46 @@
 import { expect, it, jest } from '@jest/globals';
 
-import { LIMITS, QUESTIONS, REACTIONS, REPORT_REASONS } from '../family';
+import { LIMITS, REPORT_REASONS } from '../family';
+import { lockedSize } from '../family-cipher';
+
+jest.mock('expo-crypto', () => jest.requireActual('./fixtures/phone-crypto'));
 
 // The app, the database rules, the file rules and the server each hold these
-// limits. A change to one that misses another would fail on people's phones.
+// limits and formats. A change to one that misses another would fail on
+// people's phones.
 type Fs = { readFileSync(path: string, encoding: 'utf8'): string };
 declare const __dirname: string;
 const read = (p: string) => jest.requireActual<Fs>('node:fs').readFileSync(`${__dirname}/../../../${p}`, 'utf8');
 const firestore = read('firestore.rules');
 const storage = read('storage.rules');
 const server = read('functions/src/family.ts');
-const list = (ids: { id: string }[]) => ids.map((r) => `'${r.id}'`).join(', ');
+const opener = read('functions/src/family-open.ts');
+const crypto = read('src/lib/family-crypto.ts');
+const cipher = read('src/lib/family-cipher.ts');
 const MB = 1024 * 1024;
 
-it('the same reactions everywhere', () => {
-  expect(firestore).toContain(`in [${list(REACTIONS)}]`);
-  expect(server).toContain(`const REACTIONS = [${list(REACTIONS)}]`);
-});
-
 it('the same reasons for a report', () => {
-  expect(server).toContain(`const REASONS = [${list(REPORT_REASONS)}]`);
+  expect(server).toContain(`const REASONS = [${REPORT_REASONS.map((r) => `'${r.id}'`).join(', ')}]`);
 });
 
 it('the same limits', () => {
-  expect(firestore).toContain(`text.size() <= ${LIMITS.text}`);
-  expect(firestore).toContain(`text.size() <= ${LIMITS.comment}`);
-  expect(firestore).toContain(`list.size() <= ${LIMITS.photos}`);
-  expect(firestore).toContain(`m.seconds <= ${LIMITS.videoSeconds}`);
   expect(firestore).toContain(`name.size() <= ${LIMITS.familyName}`);
-  expect(storage).toContain(`size <= ${LIMITS.photoBytes / MB} * 1024 * 1024`);
-  expect(storage).toContain(`size <= ${LIMITS.videoBytes / MB} * 1024 * 1024`);
   expect(storage).toContain(`< ${LIMITS.familyBytes / MB / 1024} * 1024 * 1024 * 1024`);
   expect(server).toContain(`shortText(value, ${LIMITS.nickname})`);
   expect(server).toContain(`shortText(req.data?.name, ${LIMITS.familyName})`);
-  const longest = Math.max(...QUESTIONS.map((q) => q.length));
-  expect(Number(/question\.size\(\) <= (\d+)/.exec(firestore)?.[1])).toBeGreaterThanOrEqual(longest);
+});
+
+it('the largest video and picture still fit once encrypted', () => {
+  const [video, photo] = [...storage.matchAll(/size <= (\d+) \* 1024 \* 1024\)/g)].map((m) => Number(m[1]) * MB);
+  expect(lockedSize(LIMITS.videoBytes)).toBeLessThanOrEqual(video);
+  expect(lockedSize(LIMITS.photoBytes)).toBeLessThanOrEqual(photo);
+});
+
+it('a report is opened the way a phone locks things', () => {
+  // The words that tie a post to its place, and a piece of a file to its number.
+  expect(crypto).toContain("`${p.commentId ? 'comment' : 'post'}|${where(p)}|${p.authorId}|${p.epoch}`");
+  expect(opener).toContain("`${at.commentId ? 'comment' : 'post'}|${where}|${at.authorId}|${at.epoch}`");
+  expect(cipher).toContain("`file|${at}|${n}|${last ? 'last' : 'more'}`");
+  expect(opener).toContain("`file|${context}|${n++}|${last ? 'last' : 'more'}`");
+  for (const f of [cipher, opener]) expect(f).toContain('PIECE = 1024 * 1024;');
 });

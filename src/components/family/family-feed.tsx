@@ -11,6 +11,7 @@ import { markSeen, takePosted } from '@/lib/family-seen';
 import { familyStoreFor, PAGE } from '@/lib/family-store';
 import { useFocusData } from '@/lib/use-async';
 
+import { LockedFamily } from './locked-family';
 import { indexOf, PostCard } from './post-card';
 import { big } from './text';
 
@@ -38,7 +39,14 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
     const posted = takePosted(store.userId);
     const family = families.find((f) => f.id === (posted ?? picked)) ?? families[0] ?? null;
     if (!family) return { families, family: null, page: null, hidden: NOTHING_HIDDEN, posted: false, now: new Date() };
-    const [page, hidden] = await Promise.all([store.listPosts(family.id, want.current), store.hidden()]);
+    if (!(await store.unlock(family))) return { families, family, page: null, hidden: NOTHING_HIDDEN, posted: false, now: new Date() };
+    const [first, hidden] = await Promise.all([store.listPosts(family.id, want.current), store.hidden()]);
+    let page = first;
+    if (page.posts.some((p) => p.locked && p.epoch > family.keyEpoch)) {
+      // The family's key changed between the two reads. Once more with the new one.
+      await store.unlock(await store.get(family.id));
+      page = await store.listPosts(family.id, want.current);
+    }
     markSeen(store.userId, family.id, page.posts[0]?.at);
     loadedAt.current = Date.now();
     return { families, family, page, hidden, posted: posted === family.id, now: new Date() };
@@ -88,6 +96,14 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
     },
   };
 
+  if (data?.family && !data.page) {
+    return (
+      <Screen tab={tab} refresh={refresh}>
+        <Switcher families={data.families} on={data.family.id} onPick={setPicked} />
+        <LockedFamily key={data.family.id} store={store} family={data.family} onOpened={reload} />
+      </Screen>
+    );
+  }
   if (!data?.family || !data.page) {
     return (
       <Screen tab={tab} refresh={refresh}>
@@ -130,17 +146,7 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
 
   return (
     <Screen tab={tab} refresh={refresh}>
-      {families.length > 1 ? (
-        <View style={styles.seg} accessibilityRole="tablist">
-          {families.map((f) => (
-            <Pressable key={f.id} accessibilityRole="tab" accessibilityState={{ selected: f.id === family.id }} onPress={() => setPicked(f.id)} style={[styles.segBtn, f.id === family.id && styles.segOn]}>
-              <Text style={[styles.segText, { color: f.id === family.id ? colors.ink : colors.muted }]} numberOfLines={1}>
-                {f.name}
-              </Text>
-            </Pressable>
-          ))}
-        </View>
-      ) : null}
+      <Switcher families={families} on={family.id} onPick={setPicked} />
 
       <Pressable
         accessibilityRole="button"
@@ -203,6 +209,22 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
         </Card>
       ) : null}
     </Screen>
+  );
+}
+
+/** For someone in more than one family. */
+function Switcher({ families, on, onPick }: { families: Family[]; on: string; onPick: (id: string) => void }) {
+  if (families.length < 2) return null;
+  return (
+    <View style={styles.seg} accessibilityRole="tablist">
+      {families.map((f) => (
+        <Pressable key={f.id} accessibilityRole="tab" accessibilityState={{ selected: f.id === on }} onPress={() => onPick(f.id)} style={[styles.segBtn, f.id === on && styles.segOn]}>
+          <Text style={[styles.segText, { color: f.id === on ? colors.ink : colors.muted }]} numberOfLines={1}>
+            {f.name}
+          </Text>
+        </Pressable>
+      ))}
+    </View>
   );
 }
 
@@ -270,7 +292,7 @@ function Welcome() {
       <Card>
         <Text style={big.name}>Only your family sees it</Text>
         <Text style={big.small}>
-          You choose who’s in. Your workouts, weight and health stay out of it, and joining shares nothing about them. It’s separate from your groups on Partners.
+          You choose who’s in. Posts, pictures and videos are locked on your phone and opened on theirs, so not even Valere can read them. Your workouts, weight and health stay out of it, and joining shares nothing about them. It’s separate from your groups on Partners.
         </Text>
       </Card>
     </>

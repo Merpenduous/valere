@@ -13,6 +13,7 @@ import {
   LIMITS,
   mediaPath,
   questionOfTheWeek,
+  readBody,
   QUESTIONS,
   reactionCount,
   REACTIONS,
@@ -20,7 +21,6 @@ import {
   showCode,
   tapReaction,
   toFamily,
-  toPost,
   visiblePosts,
   whenPosted,
   whoReacted,
@@ -48,6 +48,7 @@ const post = (over: Partial<FamilyPost> = {}): FamilyPost => ({
   at: '2026-12-28T15:00:00.000Z',
   comments: [],
   commentCount: 0,
+  epoch: 1,
   ...over,
 });
 
@@ -70,10 +71,12 @@ describe('a family', () => {
 
 describe('posts', () => {
   it('drops what the app does not understand and keeps the rest', () => {
-    const p = toPost('p', { authorId: 'nana', text: 'Hi', media: [{ kind: 'hologram' }, { kind: 'photo', path: 'https://example.com/x.jpg' }, { kind: 'photo', path: 'families/A/nana/p/0.jpg', width: 1, height: 1 }], reactions: { ray: 'love', mom: 'zzz' } }, 'now');
-    expect(p.media).toHaveLength(1);
-    expect(p.reactions).toEqual({ ray: 'love' });
-    expect(toPost('p', {}, 'now')).toMatchObject({ text: '', media: [], reactions: {}, question: null });
+    const at = { familyId: 'A', authorId: 'nana', postId: 'p' };
+    const p = readBody({ text: 'Hi', media: [{ type: 'hologram', key: 'k' }, { type: 'jpg' }, { type: 'mov', key: 'k', width: 9e9, height: 'tall', seconds: 900, path: 'https://example.com/x.jpg' }] }, at);
+    // Where a file is comes from which post it is in, never from what the post says.
+    expect(p.media).toEqual([{ kind: 'video', type: 'mov', key: 'k', path: 'families/A/nana/p/2.bin', at: 'A/p/2', width: 1000, height: 1000, seconds: 60 }]);
+    expect(readBody({ text: 'x'.repeat(9999), question: 7 }, at)).toMatchObject({ text: 'x'.repeat(LIMITS.text), question: null, media: [] });
+    for (const odd of [null, 'words', [], { media: 'x' }]) expect(readBody(odd, at)).toEqual({ text: '', question: null, media: [] });
   });
   it('one tap reacts, another emoji changes it, the same again takes it back', () => {
     const a = tapReaction(post(), 'mom', 'love');
@@ -92,8 +95,8 @@ describe('posts', () => {
   });
   it('hides blocked people everywhere, and posts you reported', () => {
     const comments = [
-      { id: '1', authorId: 'ray', text: 'x', at: '' },
-      { id: '2', authorId: 'mom', text: 'y', at: '' },
+      { id: '1', authorId: 'ray', text: 'x', at: '', epoch: 1 },
+      { id: '2', authorId: 'mom', text: 'y', at: '', epoch: 1 },
     ];
     const list = [post({ id: 'a', authorId: 'ray' }), post({ id: 'b', comments, commentCount: 6, reactions: { ray: 'love', mom: 'hug' } }), post({ id: 'c' })];
     const seen = visiblePosts(list, { blocked: ['ray'], posts: ['c'] });
@@ -118,13 +121,18 @@ describe('posts', () => {
 
 describe('invites', () => {
   it('codes read and type easily', () => {
-    expect(showCode('ABCD2345')).toBe('ABCD-2345');
-    expect(showCode('ABC')).toBe('ABC');
-    expect(cleanCode(' abcd - 2345 extra')).toBe('ABCD2345');
+    expect(showCode('ABCD2345EFGH6789')).toBe('ABCD-2345-EFGH-6789');
+    expect([showCode('ABC'), showCode('ABCDE'), showCode('')]).toEqual(['ABC', 'ABCD-E', '']);
+    expect(cleanCode(' abcd - 2345 efgh-6789 and more')).toBe('ABCD2345EFGH6789');
+    // As it looks after each key press.
+    expect(cleanCode('ABCD-2')).toBe('ABCD2');
   });
   it('the message says who, how, the code and until when', () => {
-    const m = inviteMessage(alders, 'mom', 'ABCD2345', new Date(2027, 0, 4, 12).toISOString());
-    for (const s of ['Mom', 'The Alders', 'ABCD-2345', 'Join my family', 'January 4']) expect(m).toContain(s);
+    const m = inviteMessage(alders, 'mom', 'ABCD2345EFGH6789', new Date(2027, 0, 4, 12).toISOString());
+    for (const s of ['Mom', 'The Alders', 'ABCD-2345-EFGH-6789', 'Join my family', 'January 4']) expect(m).toContain(s);
+    // Pasting the whole message works, whatever the family is called.
+    expect(cleanCode(m)).toBe('ABCD2345EFGH6789');
+    expect(cleanCode(inviteMessage({ ...alders, name: 'THE BIG 2027 CLAN' }, 'mom', 'WXYZ2345EFGH6789', new Date().toISOString()))).toBe('WXYZ2345EFGH6789');
   });
 });
 
@@ -144,7 +152,7 @@ describe('the question of the week', () => {
 
 describe('pictures and videos', () => {
   it('a file sits in its author’s folder for its post', () => {
-    expect(mediaPath('A', 'nana', 'p', 2, 'jpg')).toBe('families/A/nana/p/2.jpg');
+    expect(mediaPath('A', 'nana', 'p', 2)).toBe('families/A/nana/p/2.bin');
   });
   it('videos are up to a minute and 150 MB', () => {
     expect(checkVideo({ durationMs: 24300, bytes: 1000 })).toEqual({ seconds: 24 });

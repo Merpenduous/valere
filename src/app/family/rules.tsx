@@ -29,13 +29,13 @@ export default function FamilyRules() {
       <Card>
         <Text style={big.name}>If something’s wrong</Text>
         <Text style={big.body}>
-          Tap the three dots on any post to report it or block the person. We look at what’s reported, and remove posts and people that break these rules. An organizer can also delete a post or remove someone.
+          Tap the three dots on any post to report it or block the person. Reporting sends us a copy of that one post, because we can’t see it otherwise. We look at what’s reported, and remove posts and people that break these rules. An organizer can also delete a post or remove someone.
         </Text>
       </Card>
       <Card>
         <Text style={big.name}>Who can see what you post</Text>
         <Text style={big.body}>
-          The people in this family, and nobody else using Valere. They can save a copy, so share what you’d be happy for them to keep. If you report something, the people who run Valere can see it too.
+          The people in this family, and nobody else. What you post is locked on your phone and opened on theirs, so the people who run Valere can’t read it either. They can see who is in the family, and when someone posts. Your family can save a copy, so share what you’d be happy for them to keep.
         </Text>
       </Card>
     </Screen>

@@ -1,13 +1,14 @@
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { StyleSheet, Text, TextInput } from 'react-native';
+import { Text, TextInput } from 'react-native';
 
 import { Agree } from '@/components/family/agree';
+import { CodeInput } from '@/components/family/code-input';
 import { big } from '@/components/family/text';
 import { Button, CoachCard, ErrorText, Screen } from '@/components/ui';
 import { colors, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
-import { cleanCode, LIMITS, showCode } from '@/lib/family';
+import { CODE_LENGTH, LIMITS } from '@/lib/family';
 import { enterFamily } from '@/lib/family-enter';
 import { familyStoreFor } from '@/lib/family-store';
 
@@ -48,7 +49,7 @@ export default function JoinFamily() {
       footer={
         <>
           <ErrorText>{error}</ErrorText>
-          <Button label="Join" disabled={code.length !== 8 || !name.trim() || !agreed} loading={busy} onPress={join} />
+          <Button label="Join" disabled={code.length !== CODE_LENGTH || !name.trim() || !agreed} loading={busy} onPress={join} />
           <Button label="Not now" variant="ghost" onPress={() => router.back()} />
         </>
       }>
@@ -56,21 +57,11 @@ export default function JoinFamily() {
         Join my family
       </Text>
 
-      <Text style={big.name} nativeID="familyCode">
+      <Text style={big.name}>
         The code you were sent
       </Text>
-      <TextInput
-        accessibilityLabelledBy="familyCode"
-        accessibilityLabel="The code you were sent"
-        value={showCode(code)}
-        onChangeText={(t) => setCode(cleanCode(t))}
-        autoCapitalize="characters"
-        autoCorrect={false}
-        autoComplete="off"
-        placeholder="ABCD-2345"
-        placeholderTextColor={colors.placeholder}
-        style={[big.input, styles.code]}
-      />
+      <CodeInput label="The code you were sent" code={code} onChange={setCode} />
+      <Text style={big.small}>You can paste the whole message. Valere finds the code in it.</Text>
 
       <Text style={big.name} nativeID="familyName">
         What does your family call you?
@@ -90,7 +81,3 @@ export default function JoinFamily() {
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  code: { fontSize: 26, fontWeight: '700', letterSpacing: 3 },
-});

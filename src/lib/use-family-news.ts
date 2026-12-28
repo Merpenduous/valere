@@ -15,7 +15,10 @@ export function useFamilyNews(main: Store): boolean {
     const store = familyStoreFor(main);
     if (!store) return;
     try {
-      setNews(hasNews(main.userId, await store.latest(await store.list())));
+      const families = await store.list();
+      setNews(hasNews(main.userId, await store.latest(families)));
+      // Someone has gone, and any phone still in can change the family's key. The sooner one does, the sooner people can post.
+      for (const f of families.filter((x) => x.rekey)) await store.unlock(f);
     } catch {
       // No signal: leave the dot as it was.
     }

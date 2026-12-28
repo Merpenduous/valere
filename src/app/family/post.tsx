@@ -25,7 +25,9 @@ export default function FamilyPostScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const { data, error, loading, reload, setData } = useFocusData(async () => {
     if (!store) return null;
-    const [family, post, hidden] = await Promise.all([store.get(familyId), store.getPost(familyId, postId), store.hidden()]);
+    const family = await store.get(familyId);
+    await store.unlock(family);
+    const [post, hidden] = await Promise.all([store.getPost(familyId, postId), store.hidden()]);
     return { family, post, hidden, now: new Date() };
   });
 
@@ -86,7 +88,7 @@ export default function FamilyPostScreen() {
       }>
       <PostCard store={store} family={family} post={post} now={now} onChange={(p) => setData({ ...data, post: { ...data.post!, reactions: p.reactions } })} onGone={() => router.back()} />
       {post.comments.map((c) => (
-        <Comment key={c.id} comment={c} name={c.authorId === store.userId ? 'You' : (family.names[c.authorId] ?? 'Someone')} when={whenPosted(c.at, now)} color={indexOf(family, c.authorId)} deletable={canDelete(c.authorId, family, store.userId)} mine={c.authorId === store.userId} onDelete={() => store.deleteComment(familyId, postId, c.id).then(reload)} onReport={(reason) => store.report(familyId, { postId, commentId: c.id }, reason)} onBlock={() => store.setBlocked(c.authorId, true).then(reload)} />
+        <Comment key={c.id} comment={c} name={c.authorId === store.userId ? 'You' : (family.names[c.authorId] ?? 'Someone')} when={whenPosted(c.at, now)} color={indexOf(family, c.authorId)} deletable={canDelete(c.authorId, family, store.userId)} mine={c.authorId === store.userId} onDelete={() => store.deleteComment(familyId, postId, c.id).then(reload)} onReport={(reason) => store.report(familyId, { post, comment: c }, reason)} onBlock={() => store.setBlocked(c.authorId, true).then(reload)} />
       ))}
       {!post.comments.length ? <Text style={[big.small, styles.empty]}>Nobody has written back yet.</Text> : null}
     </Screen>
@@ -127,7 +129,7 @@ function Comment({ comment, name, when, color, mine, deletable, onDelete, onRepo
           {name} <Text style={big.small}>· {when}</Text>
         </Text>
         <Text style={big.body} selectable>
-          {comment.text}
+          {comment.locked ? 'This phone can’t open this reply.' : comment.text}
         </Text>
         {note ? <Text style={big.small}>{note}</Text> : null}
       </View>
@@ -137,7 +139,7 @@ function Comment({ comment, name, when, color, mine, deletable, onDelete, onRepo
       {menu ? (
         <Sheet title={menu === 'report' ? 'What’s wrong with this reply?' : mine ? 'Your reply' : `${name}’s reply`} onClose={() => setMenu(null)}>
           {menu === 'report' ? (
-            <ReportChoices onReport={(reason) => act(() => onReport(reason), 'Reported. Thank you.')} />
+            <ReportChoices what="reply" onReport={(reason) => act(() => onReport(reason), 'Reported. Thank you.')} />
           ) : (
             <>
               {deletable ? (
@@ -152,7 +154,7 @@ function Comment({ comment, name, when, color, mine, deletable, onDelete, onRepo
               ) : null}
               {mine ? null : (
                 <>
-                  <SheetRow label="Report this reply" sub="Tells the people who run Valere." onPress={() => setMenu('report')} />
+                  <SheetRow label="Report this reply" sub="Sends a copy to the people who run Valere." onPress={() => setMenu('report')} />
                   <SheetRow label={`Block ${name}`} sub={`You won’t see anything ${name} posts. They aren’t told.`} onPress={() => act(onBlock)} />
                 </>
               )}

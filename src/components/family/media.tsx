@@ -7,27 +7,29 @@ import { Icon } from '@/components/icon';
 import { Button, ProgressBar } from '@/components/ui';
 import { colors, radius, space } from '@/constants/theme';
 import { clock, type FamilyMedia } from '@/lib/family';
-import { mediaHeaders, mediaUrl, playVideo, shareMedia } from '@/lib/family-files';
+import { openPicture, playVideo, shareMedia } from '@/lib/family-files';
 
 import { big } from './text';
 
-/** Opens a picture with the reader's own sign-in. A sign-in lasts an hour, so one that has run out is renewed once. */
-function PrivateImage({ path, label, style, contentFit = 'cover' }: { path: string; label: string; style?: StyleProp<ImageStyle>; contentFit?: 'cover' | 'contain' }) {
-  const [headers, setHeaders] = useState<Record<string, string> | null>(null);
-  const [state, setState] = useState<'first' | 'renewed' | 'failed'>('first');
+/** Fetches a picture, opens it on this phone and shows it. */
+function PrivateImage({ picture, label, style, contentFit = 'cover' }: { picture: FamilyMedia; label: string; style?: StyleProp<ImageStyle>; contentFit?: 'cover' | 'contain' }) {
+  const [uri, setUri] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let live = true;
-    mediaHeaders().then(
-      (h) => live && setHeaders(h),
-      () => live && setState('failed'),
+    openPicture(picture).then(
+      (u) => live && setUri(u),
+      () => live && setFailed(true),
     );
     return () => {
       live = false;
     };
-  }, []);
+    // A post read again makes new objects for the same picture.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [picture.path]);
 
-  if (state === 'failed') {
+  if (failed) {
     return (
       <View style={[style, styles.missing]} accessible accessibilityLabel={`${label}. Could not be loaded.`}>
         <Icon name="photos" color={colors.muted} size={28} />
@@ -35,24 +37,7 @@ function PrivateImage({ path, label, style, contentFit = 'cover' }: { path: stri
       </View>
     );
   }
-  return (
-    <Image
-      source={headers ? { uri: mediaUrl(path), headers, cacheKey: path } : null}
-      accessibilityLabel={label}
-      contentFit={contentFit}
-      cachePolicy="disk"
-      transition={150}
-      style={style}
-      onError={() => {
-        if (state !== 'first') {
-          setState('failed');
-          return;
-        }
-        setState('renewed');
-        mediaHeaders(true).then(setHeaders, () => setState('failed'));
-      }}
-    />
-  );
+  return <Image source={uri ? { uri } : null} accessibilityLabel={label} contentFit={contentFit} cachePolicy="memory" transition={150} style={style} onError={() => setFailed(true)} />;
 }
 
 /** A post's pictures or video, as large as the card allows. */
@@ -68,7 +53,7 @@ export function PostMedia({ media, by }: { media: FamilyMedia[]; by: string }) {
     <View style={styles.grid}>
       {media.map((m, i) => (
         <Pressable key={m.path} accessibilityRole="imagebutton" accessibilityLabel={`${label(i)}. Tap to see it larger.`} onPress={() => setOpen(i)} style={one ? styles.one : styles.quarter}>
-          <PrivateImage path={m.path} label={label(i)} style={[styles.photo, { aspectRatio: one ? ratio : 1 }]} />
+          <PrivateImage picture={m} label={label(i)} style={[styles.photo, { aspectRatio: one ? ratio : 1 }]} />
         </Pressable>
       ))}
       {open !== null ? <Viewer media={media} start={open} label={label} onClose={() => setOpen(null)} /> : null}
@@ -85,7 +70,7 @@ function Viewer({ media, start, label, onClose }: { media: FamilyMedia[]; start:
     setSaving(true);
     setFailed(false);
     try {
-      await shareMedia(media[at].path);
+      await shareMedia(media[at]);
     } catch {
       setFailed(true);
     } finally {
@@ -96,7 +81,7 @@ function Viewer({ media, start, label, onClose }: { media: FamilyMedia[]; start:
   return (
     <Modal animationType="fade" onRequestClose={onClose} statusBarTranslucent>
       <SafeAreaView style={styles.viewer}>
-        <PrivateImage key={media[at].path} path={media[at].path} label={label(at)} style={styles.full} contentFit="contain" />
+        <PrivateImage key={media[at].path} picture={media[at]} label={label(at)} style={styles.full} contentFit="contain" />
         {failed ? <Text style={[big.small, styles.onDark]}>That didn’t work. Check your signal and try again.</Text> : null}
         {media.length > 1 ? (
           <View style={styles.viewerRow}>
@@ -127,7 +112,7 @@ function VideoTile({ video, by }: { video: FamilyMedia; by: string }) {
     setPart(0);
     setFailed(false);
     try {
-      await playVideo(video.path, setPart);
+      await playVideo(video, setPart);
     } catch {
       setFailed(true);
     } finally {

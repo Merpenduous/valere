@@ -91,6 +91,12 @@ export function PostCard({ store, family, post, now, onChange, onGone, onOpen }:
         </Text>
       ) : null}
       <PostMedia media={post.media} by={mine ? 'you' : name} />
+      {post.locked ? (
+        <View style={styles.locked}>
+          <Icon name="lock" color={colors.muted} size={20} />
+          <Text style={[big.small, styles.flex]}>This phone can’t open this post.</Text>
+        </View>
+      ) : null}
 
       <View style={styles.reactions}>
         {REACTIONS.map((r) => {
@@ -117,7 +123,7 @@ export function PostCard({ store, family, post, now, onChange, onGone, onOpen }:
         <>
           {post.comments.slice(-2).map((c) => (
             <Text key={c.id} style={styles.preview} numberOfLines={3}>
-              <Text style={{ fontWeight: '700' }}>{c.authorId === me ? 'You' : (family.names[c.authorId] ?? 'Someone')}</Text> {c.text}
+              <Text style={{ fontWeight: '700' }}>{c.authorId === me ? 'You' : (family.names[c.authorId] ?? 'Someone')}</Text> {c.locked ? 'This phone can’t open this reply.' : c.text}
             </Text>
           ))}
           <Button
@@ -134,13 +140,13 @@ export function PostCard({ store, family, post, now, onChange, onGone, onOpen }:
       {menu ? (
         <Sheet title={menu === 'report' ? 'What’s wrong with this post?' : mine ? 'Your post' : `${name}’s post`} onClose={() => setMenu(null)}>
           {menu === 'report' ? (
-            <ReportChoices onReport={(reason) => act(() => store.report(family.id, { postId: post.id }, reason))} />
+            <ReportChoices what="post" onReport={(reason) => act(() => store.report(family.id, { post }, reason))} />
           ) : (
             <>
               {canDelete(post.authorId, family, me) ? <SheetRow label="Delete this post" danger onPress={remove} /> : null}
               {mine ? null : (
                 <>
-                  <SheetRow label="Report this post" sub="Tells the people who run Valere, and hides it from you." onPress={() => setMenu('report')} />
+                  <SheetRow label="Report this post" sub="Sends a copy to the people who run Valere, and hides it from you." onPress={() => setMenu('report')} />
                   <SheetRow
                     label={`Block ${name}`}
                     sub={`You won’t see anything ${name} posts. They aren’t told. You can undo this under People.`}
@@ -156,12 +162,15 @@ export function PostCard({ store, family, post, now, onChange, onGone, onOpen }:
   );
 }
 
-/** What to report, inside a Sheet. */
-export function ReportChoices({ onReport }: { onReport: (reason: ReportReason) => void }) {
+/** What to report, inside a Sheet. Says what leaves the family: this is the one time anything does. */
+export function ReportChoices({ what, onReport }: { what: 'post' | 'reply' | 'person'; onReport: (reason: ReportReason) => void }) {
   return (
     <>
       <Text style={big.small}>
-        The people who run Valere will see what you report and who sent it. Your family isn’t told. If someone is in danger right now, call your local emergency number first.
+        {what === 'person'
+          ? 'Your family’s posts are locked, so the people who run Valere can’t read them. They’ll see who you’re reporting, why, and that it was you. To show them something, report that post instead.'
+          : `Your family’s posts are locked, so the people who run Valere can’t read them. Reporting sends them a copy of this one ${what}${what === 'post' ? ', with its pictures or video' : ''}. They’ll see who wrote it and that you sent it.`}{' '}
+        Your family isn’t told. If someone is in danger right now, call your local emergency number first.
       </Text>
       {REPORT_REASONS.map((r) => (
         <SheetRow key={r.id} label={r.label} onPress={() => onReport(r.id)} />
@@ -192,6 +201,7 @@ const styles = StyleSheet.create({
   reactionOn: { borderColor: colors.blue, backgroundColor: colors.blueSoft },
   emoji: { fontSize: 21 },
   count: { fontSize: 15, fontWeight: '700', color: colors.ink },
+  locked: { flexDirection: 'row', alignItems: 'center', gap: space.sm, backgroundColor: colors.bg, borderRadius: 14, padding: space.md },
   preview: { ...big.small, color: colors.ink },
   reply: { minHeight: 48 },
 });

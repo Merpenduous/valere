@@ -18,14 +18,17 @@ import { useFocusData } from '@/lib/use-async';
 export default function FamilyPeople() {
   const main = useStore();
   const [store] = useState(() => familyStoreFor(main));
+  // Undefined while it is being fetched or made.
+  const [invite, setInvite] = useState<Invite | null | undefined>(undefined);
   // `fresh`: straight from starting the family, so there is no family screen behind this one yet.
   const { familyId, fresh } = useLocalSearchParams<{ familyId: string; fresh?: string }>();
   const { data, error, loading, reload } = useFocusData(async () => {
     if (!store) return null;
     const [family, hidden] = await Promise.all([store.get(familyId), store.hidden()]);
     const organizer = family.people.some((p) => p.userId === store.userId && p.organizer);
-    const invite = organizer ? await store.invite(familyId).catch(() => null) : null;
-    return { family, hidden, organizer, invite };
+    // The code comes on its own, so making a new one never holds up the page.
+    if (organizer) store.invite(family).then(setInvite, () => setInvite(null));
+    return { family, hidden, organizer };
   });
   const [open, setOpen] = useState<FamilyPerson | null>(null);
   const [sheet, setSheet] = useState<'person' | 'remove' | 'report' | 'leave' | 'name' | 'family' | null>(null);
@@ -42,7 +45,7 @@ export default function FamilyPeople() {
       </Screen>
     );
   }
-  const { family, hidden, organizer, invite } = data;
+  const { family, hidden, organizer } = data;
   const me = store.userId;
   const full = roomLeft(family);
 
@@ -88,7 +91,7 @@ export default function FamilyPeople() {
       {full ? <Tip>{full}</Tip> : null}
 
       {organizer ? (
-        <InviteCard store={store} family={family} invite={invite} onNew={() => act(() => store.invite(familyId, true), 'New code made. The old one no longer works.')} />
+        <InviteCard store={store} family={family} invite={invite} onNew={() => act(async () => setInvite(await store.invite(family, true)), 'New code made. The old one no longer works.')} />
       ) : (
         <Text style={big.small}>To invite someone, ask {family.people.filter((p) => p.organizer).map((p) => p.name).join(' or ')}.</Text>
       )}
@@ -118,6 +121,7 @@ export default function FamilyPeople() {
       </Card>
 
       {organizer ? <Button label="Change the family’s name" variant="ghost" disabled={busy} onPress={() => setSheet('family')} /> : null}
+      <Button label="Your phones" variant="ghost" accessibilityHint="Add another phone, shut out a lost one, or make a spare key." onPress={() => router.push({ pathname: '/family/keys', params: { familyId } })} />
       <Button label="Family rules" variant="ghost" onPress={() => router.push('/family/rules')} />
       <Button label={`Leave ${family.name}`} variant="ghost" loading={busy} onPress={() => setSheet('leave')} />
 
@@ -132,10 +136,10 @@ export default function FamilyPeople() {
       {open && (sheet === 'person' || sheet === 'remove' || sheet === 'report') ? (
         <Sheet title={sheet === 'person' ? who : sheet === 'remove' ? `Remove ${who}?` : `What’s wrong with ${who}?`} onClose={() => setSheet(null)}>
           {sheet === 'report' ? (
-            <ReportChoices onReport={(reason) => act(() => store.report(familyId, { userId: open.userId }, reason), 'Reported. Thank you.')} />
+            <ReportChoices what="person" onReport={(reason) => act(() => store.report(familyId, { userId: open.userId }, reason), 'Reported. Thank you.')} />
           ) : sheet === 'remove' ? (
             <>
-              <Text style={big.small}>They can’t see or post anything here from this moment, and the invite code they had stops working.</Text>
+              <Text style={big.small}>They can’t see or post anything here from this moment, invite codes stop working, and the family gets a new key.</Text>
               <SheetRow label="Remove, and keep their posts" onPress={() => act(() => store.remove(familyId, open.userId, false), `${who} was removed.`)} />
               <SheetRow label="Remove, and delete everything they posted" sub="Their posts, pictures, replies and reactions. This can’t be undone." danger onPress={() => act(() => store.remove(familyId, open.userId, true), `${who} and their posts were removed.`)} />
             </>
@@ -189,13 +193,21 @@ export default function FamilyPeople() {
   );
 }
 
-function InviteCard({ store, family, invite, onNew }: { store: FamilyStore; family: Family; invite: Invite | null; onNew: () => void }) {
+function InviteCard({ store, family, invite, onNew }: { store: FamilyStore; family: Family; invite: Invite | null | undefined; onNew: () => void }) {
+  if (invite === undefined) {
+    return (
+      <Card highlight>
+        <Text style={big.name}>Invite your family</Text>
+        <Text style={big.small}>Making a code…</Text>
+      </Card>
+    );
+  }
   if (!invite) return <Button label="Make an invite code" variant="outline" onPress={onNew} />;
   const until = new Date(invite.expiresAt).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
   return (
     <Card highlight>
       <Text style={big.name}>Invite your family</Text>
-      <Text style={big.small}>Send this code to family only. Anyone who has it can join and see your pictures. It works until {until}.</Text>
+      <Text style={big.small}>Send this code to family only. It opens everything here, old posts too, and Valere never sees it. It works until {until}.</Text>
       <Text style={styles.code} selectable accessibilityLabel={`Invite code ${invite.code.split('').join(' ')}`}>
         {showCode(invite.code)}
       </Text>
@@ -219,5 +231,5 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   person: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 68, paddingVertical: 8 },
   line: { borderTopWidth: 1, borderTopColor: colors.line },
-  code: { fontSize: 34, fontWeight: '800', letterSpacing: 3, color: colors.ink, textAlign: 'center', paddingVertical: space.sm },
+  code: { fontSize: 23, fontWeight: '800', letterSpacing: 1, color: colors.ink, textAlign: 'center', paddingVertical: space.sm },
 });

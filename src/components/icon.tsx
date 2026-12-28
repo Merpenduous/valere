@@ -28,6 +28,7 @@ const ICONS = {
   write: { ios: 'pencil', android: 'edit', web: 'edit' },
   comment: { ios: 'bubble.left.fill', android: 'chat_bubble', web: 'chat_bubble' },
   more: { ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' },
+  lock: { ios: 'lock.fill', android: 'lock', web: 'lock' },
   info: { ios: 'info.circle', android: 'info', web: 'info' },
 } satisfies Record<string, SymbolName>;
 

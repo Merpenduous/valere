@@ -1,3 +1,4 @@
+import * as Device from 'expo-device';
 import {
   arrayRemove,
   arrayUnion,
@@ -21,17 +22,23 @@ import {
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 
+import { lockItem, lockReaction, itemKey, newKey, type Place, reactionEpoch, toText, unlockItem, unlockReaction } from './family-crypto';
+import { FamilyError, FamilyKeys, type KeyServer, type MyPhone, type PhoneDoc } from './family-keys';
 import {
   type Family,
   type FamilyComment,
   type FamilyHidden,
-  type FamilyMedia,
   type FamilyPost,
+  fileContext,
+  isReaction,
+  LIMITS,
+  LOCKED_BODY,
   mediaPath,
+  type PostBody,
   type ReactionId,
+  readBody,
   type ReportReason,
   toFamily,
-  toPost,
 } from './family';
 import { type Backend, firebase } from './firebase';
 import { clearFamilyFiles, uploadFile } from './family-files';
@@ -42,11 +49,12 @@ import type { Store } from './store';
 /**
  * The family space's storage. Signed in only: a family needs an account.
  *
- *   families/{id}                            name, members, organizers, nicknames
- *   families/{id}/organizer/invite           the invite code, for organizers
- *   families/{id}/posts/{id}, comments/{id}  what people post
+ *   families/{id}                            name, members, organizers, nicknames, which key is in use
+ *   families/{id}/organizer/invite           the invite code, encrypted, for organizers
+ *   families/{id}/phones/{id}, keys/{n}      how the family's key gets to each phone (lib/family-keys)
+ *   families/{id}/posts/{id}, comments/{id}  what people post, encrypted (lib/family-crypto)
  *   users/{uid}/private/family               whom you blocked and what you hid (yours alone)
- *   Cloud Storage families/{id}/{uid}/{post} pictures and videos
+ *   Cloud Storage families/{id}/{uid}/{post} pictures and videos, encrypted (lib/family-cipher)
  *
  * Who is in a family changes only through Cloud Functions (functions/src/family.ts).
  *
@@ -73,6 +81,7 @@ const iso = (v: unknown) => (v instanceof Timestamp ? v.toDate().toISOString() :
 
 /** Words for an error, from the server when it wrote some. */
 function friendly(e: unknown): Error {
+  if (e instanceof FamilyError) return e;
   const err = e as { code?: string; message?: string };
   const code = err.code?.replace(/^(functions|firestore)\//, '');
   // The server's own sentences are written for people. A bare code (an old server, a lost signal) is not.
@@ -81,27 +90,68 @@ function friendly(e: unknown): Error {
   return new Error('That didn’t work. Check your signal and try again.');
 }
 
+const isRefused = (e: unknown) => (e as { code?: string })?.code === 'permission-denied';
+
 export class FamilyStore {
+  private keys: FamilyKeys;
+
   constructor(
     private fb: Backend,
     readonly userId: string,
-  ) {}
+  ) {
+    const phoneDoc = (f: string, id: string) => doc(fb.db, 'families', f, 'phones', id);
+    const server: KeyServer = {
+      family: async (id) => {
+        const snap = await getDocFromServer(doc(fb.db, 'families', id));
+        if (!snap.exists()) throw new FamilyError('That family could not be found.');
+        return toFamily(id, snap.data());
+      },
+      mine: async () => (await this.families()).map((f) => f.id),
+      phone: async (f, id) => ((await getDocFromServer(phoneDoc(f, id))).data() as PhoneDoc | undefined) ?? null,
+      phones: async (f) => Object.fromEntries((await getDocsFromServer(collection(fb.db, 'families', f, 'phones'))).docs.map((d) => [d.id, d.data() as PhoneDoc])),
+      chain: async (f) => Object.fromEntries((await getDocsFromServer(collection(fb.db, 'families', f, 'keys'))).docs.map((d) => [Number(d.id), String(d.data().previous)])),
+      call: (name, data) => this.rawCall(name, data),
+    };
+    this.keys = new FamilyKeys(server, userId, Device.modelName ?? 'A phone');
+  }
 
-  private async call<T>(name: string, data: Record<string, unknown>, timeout = 70_000): Promise<T> {
+  private async rawCall<T>(name: string, data: Record<string, unknown>, timeout = 70_000): Promise<T> {
+    return (await httpsCallable<Record<string, unknown>, T>(this.fb.functions, name, { timeout })(data)).data;
+  }
+
+  private async call<T>(name: string, data: Record<string, unknown>, timeout?: number): Promise<T> {
+    return this.say(() => this.rawCall<T>(name, data, timeout));
+  }
+
+  /** Turns any error into words for the person. */
+  private async say<T>(what: () => Promise<T>): Promise<T> {
     try {
-      return (await httpsCallable<Record<string, unknown>, T>(this.fb.functions, name, { timeout })(data)).data;
+      return await what();
     } catch (e) {
       throw friendly(e);
     }
   }
 
   /** One write that either lands now or fails now. */
-  private async write(what: (tx: Transaction) => void): Promise<void> {
-    try {
-      await runTransaction(this.fb.db, async (tx) => what(tx), { maxAttempts: 2 });
-    } catch (e) {
-      throw friendly(e);
-    }
+  private write(what: (tx: Transaction) => void): Promise<void> {
+    return this.say(() => runTransaction(this.fb.db, async (tx) => what(tx), { maxAttempts: 2 }));
+  }
+
+  /** The same, for something locked with the family's newest key, which may change while this runs. */
+  private writeLocked(familyId: string, what: (tx: Transaction, epoch: number, key: Uint8Array) => void): Promise<void> {
+    return this.say(async () => {
+      for (let i = 1; ; i++) {
+        const family = toFamily(familyId, (await getDocFromServer(doc(this.fb.db, 'families', familyId))).data() ?? {});
+        const { epoch, key } = await this.keys.ready(family);
+        try {
+          await runTransaction(this.fb.db, async (tx) => what(tx, epoch, key), { maxAttempts: 2 });
+          return;
+        } catch (e) {
+          // The server only takes the newest key. If that is why it said no, once more with that one.
+          if (!isRefused(e) || i > 1) throw e;
+        }
+      }
+    });
   }
 
   private get privateDoc() {
@@ -114,13 +164,32 @@ export class FamilyStore {
 
   // ---------- Families ----------
 
-  async list(): Promise<Family[]> {
-    try {
-      const snap = await getDocsFromServer(query(collection(this.fb.db, 'families'), where('memberIds', 'array-contains', this.userId)));
-      return snap.docs.map((d) => toFamily(d.id, d.data())).sort((a, b) => a.name.localeCompare(b.name));
-    } catch (e) {
-      throw friendly(e);
-    }
+  private async families(): Promise<Family[]> {
+    const snap = await getDocsFromServer(query(collection(this.fb.db, 'families'), where('memberIds', 'array-contains', this.userId)));
+    return snap.docs.map((d) => toFamily(d.id, d.data())).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  list(): Promise<Family[]> {
+    return this.say(async () => {
+      const list = await this.families();
+      // Out of a family: its keys and its pictures leave this phone too.
+      if (this.keys.keepOnly(list.map((f) => f.id))) clearFamilyFiles();
+      return list;
+    });
+  }
+
+  /**
+   * Gets this phone ready to read a family: fetches its newest key, and if
+   * someone has gone since, changes it. False when this phone has no key and
+   * needs a code.
+   */
+  unlock(family: Family): Promise<boolean> {
+    return this.say(async () => {
+      if (!(await this.keys.catchUp(family))) return false;
+      // In the background as far as the reader is concerned. Posting tries again, and says if it can't.
+      if (family.rekey) await this.keys.change(family.id).catch(() => undefined);
+      return true;
+    });
   }
 
   async get(familyId: string): Promise<Family> {
@@ -133,17 +202,27 @@ export class FamilyStore {
 
   /** `agreed`: the person ticked the family rules, and that they are 13 or older. */
   create(name: string, nickname: string, agreed: boolean) {
-    return this.call<{ familyId: string }>('createFamily', { name, nickname, agreed });
+    const familyId = doc(collection(this.fb.db, 'families')).id;
+    return this.say(() => this.keys.start(familyId, (phone) => this.rawCall<{ familyId: string }>('createFamily', { familyId, name, nickname, agreed, phone })));
   }
+  /** Joins with an invite code. Someone already in the family gets its key on this phone. */
   join(code: string, nickname: string, agreed: boolean) {
-    return this.call<{ familyId: string }>('joinFamily', { code, nickname, agreed });
+    return this.say(() => this.keys.useCode(code, { nickname, agreed }));
+  }
+  /** Any code that opens a family this person is already in: an invite, one from another phone, or the spare key. */
+  useCode(code: string) {
+    return this.say(() => this.keys.useCode(code, null));
   }
   async leave(familyId: string, deletePosts: boolean) {
     await this.call('leaveFamily', { familyId, deletePosts }, LONG_CALL_MS);
+    this.keys.forget(familyId);
     clearFamilyFiles();
   }
   async remove(familyId: string, userId: string, deletePosts: boolean) {
     await this.call('removeFromFamily', { familyId, userId, deletePosts }, LONG_CALL_MS);
+    // They are shut out already. This makes the key they knew useless for anything posted from now on.
+    // If it can't be done now, nobody can post until some phone in the family has done it.
+    await this.keys.change(familyId).catch(() => undefined);
   }
   async setOrganizer(familyId: string, userId: string, on: boolean) {
     await this.call('setFamilyOrganizer', { familyId, userId, on });
@@ -155,20 +234,35 @@ export class FamilyStore {
     await this.write((tx) => tx.update(doc(this.fb.db, 'families', familyId), { name }));
   }
 
-  /** The current invite, for organizers. Makes a new one when the old has run out, or when asked. */
-  async invite(familyId: string, fresh = false): Promise<Invite> {
-    const ref = doc(this.fb.db, 'families', familyId, 'organizer', 'invite');
-    const read = async (): Promise<Invite | null> => {
-      const x = (await getDocFromServer(ref)).data();
-      return x ? { code: x.code as string, expiresAt: iso(x.expiresAt) } : null;
-    };
-    const now = fresh ? null : await read();
-    // Not one that dies while it's in the mail.
-    if (now && Date.parse(now.expiresAt) > Date.now() + 24 * 60 * 60 * 1000) return now;
-    await this.call('newFamilyInvite', { familyId });
-    const made = await read();
-    if (!made) throw new Error('Could not make a code. Try again.');
-    return made;
+  /** The current invite, for organizers. Makes a new one when there is none, when the old one is running out, or when asked. */
+  invite(family: Family, fresh = false): Promise<Invite> {
+    return this.say(async () => {
+      if (!fresh) {
+        const x = (await getDocFromServer(doc(this.fb.db, 'families', family.id, 'organizer', 'invite'))).data();
+        const code = x && this.keys.readInvite(family.id, String(x.shown), Number(x.epoch));
+        const expiresAt = iso(x?.expiresAt);
+        // Not one that dies while it's in the mail.
+        if (code && Date.parse(expiresAt) > Date.now() + 24 * 60 * 60 * 1000) return { code, expiresAt };
+      }
+      return this.keys.makeInvite(family);
+    });
+  }
+
+  // ---------- This person's phones, and the spare key ----------
+
+  phones(familyId: string): Promise<{ mine: MyPhone[]; spare: boolean }> {
+    return this.say(() => this.keys.phones(familyId));
+  }
+  /** A code, good for a day, that opens the family on another phone of yours and lets nobody else in. */
+  codeForMyPhone(family: Family) {
+    return this.say(() => this.keys.makeInvite(family, true));
+  }
+  /** Shuts out a phone of yours that is lost or gone, by changing the family's key. */
+  dropPhone(familyId: string, phoneId: string) {
+    return this.say(() => this.keys.change(familyId, [phoneId]));
+  }
+  makeSpare(family: Family): Promise<string> {
+    return this.say(() => this.keys.makeSpare(family));
   }
 
   // ---------- Posts ----------
@@ -180,7 +274,7 @@ export class FamilyStore {
       const posts = await Promise.all(
         snap.docs.map(async (d) => {
           const { comments, count: commentCount } = await this.preview(familyId, d.id);
-          return { ...this.toPost(d), comments, commentCount };
+          return { ...this.toPost(familyId, d), comments, commentCount };
         }),
       );
       return { posts, more: snap.size === count };
@@ -189,22 +283,40 @@ export class FamilyStore {
     }
   }
 
-  private toPost(d: QueryDocumentSnapshot) {
-    // "estimate" gives a post you just sent a time before the server has set it.
-    const x = d.data({ serverTimestamps: 'estimate' });
-    return toPost(d.id, x, iso(x.createdAt));
+  /** Opens something locked, or null: a key this phone hasn't got, or something that was tampered with. */
+  private open<T>(place: Place, what: (key: Uint8Array) => T): T | null {
+    const key = this.keys.key(place.familyId, place.epoch);
+    try {
+      return key && what(key);
+    } catch {
+      return null;
+    }
   }
 
-  private toComment(d: QueryDocumentSnapshot): FamilyComment {
+  private toPost(familyId: string, d: QueryDocumentSnapshot): Omit<FamilyPost, 'comments' | 'commentCount'> {
+    // "estimate" gives a post you just sent a time before the server has set it.
+    const x = d.data({ serverTimestamps: 'estimate' });
+    const place: Place = { familyId, postId: d.id, authorId: String(x.authorId ?? ''), epoch: Number(x.epoch) };
+    const body = this.open(place, (key) => readBody(unlockItem(key, String(x.body), place), place));
+    const reactions = Object.entries((x.reactions ?? {}) as Record<string, unknown>).flatMap(([uid, box]) => {
+      const r = this.open({ ...place, epoch: reactionEpoch(String(box)) }, (key) => unlockReaction(key, String(box), familyId, d.id, uid));
+      return isReaction(r) ? [[uid, r] as const] : [];
+    });
+    return { id: d.id, authorId: place.authorId, epoch: place.epoch, at: iso(x.createdAt), reactions: Object.fromEntries(reactions), ...(body ?? { ...LOCKED_BODY, media: [] }) };
+  }
+
+  private toComment(familyId: string, postId: string, d: QueryDocumentSnapshot): FamilyComment {
     const x: DocumentData = d.data({ serverTimestamps: 'estimate' });
-    return { id: d.id, authorId: String(x.authorId), text: String(x.text ?? ''), at: iso(x.createdAt) };
+    const place: Place = { familyId, postId, commentId: d.id, authorId: String(x.authorId), epoch: Number(x.epoch) };
+    const text = this.open(place, (key) => String((unlockItem(key, String(x.body), place) as { text?: unknown }).text ?? '').slice(0, LIMITS.comment));
+    return { id: d.id, authorId: place.authorId, epoch: place.epoch, at: iso(x.createdAt), text: text ?? '', ...(text === null ? { locked: true } : {}) };
   }
 
   /** The latest few comments and how many there are. A post still shows if these can't be read. */
   private async preview(familyId: string, postId: string): Promise<{ comments: FamilyComment[]; count: number }> {
     const col = collection(this.posts(familyId), postId, 'comments');
     const snap = await getDocsFromServer(query(col, orderBy('createdAt', 'desc'), limit(PREVIEW))).catch(() => null);
-    const comments = (snap?.docs ?? []).map((d) => this.toComment(d)).reverse();
+    const comments = (snap?.docs ?? []).map((d) => this.toComment(familyId, postId, d)).reverse();
     if (comments.length < PREVIEW) return { comments, count: comments.length };
     const all = await getCountFromServer(col).catch(() => null);
     return { comments, count: all?.data().count ?? comments.length };
@@ -218,8 +330,8 @@ export class FamilyStore {
         getDocsFromServer(query(collection(this.posts(familyId), postId, 'comments'), orderBy('createdAt', 'desc'), limit(MAX_COMMENTS))),
       ]);
       if (!d.exists()) return null;
-      const list = comments.docs.map((c) => this.toComment(c)).reverse();
-      return { ...this.toPost(d), comments: list, commentCount: list.length };
+      const list = comments.docs.map((c) => this.toComment(familyId, postId, c)).reverse();
+      return { ...this.toPost(familyId, d as QueryDocumentSnapshot), comments: list, commentCount: list.length };
     } catch (e) {
       throw friendly(e);
     }
@@ -238,7 +350,8 @@ export class FamilyStore {
 
   /**
    * Sends the files, then the post, so nobody sees a post whose pictures are
-   * still on their way. Files whose post never goes out are deleted by the
+   * still on their way. Each file is encrypted on this phone first, with a key
+   * that goes inside the post. Files whose post never goes out are deleted by the
    * server within a day or two; nobody can see them meanwhile.
    */
   async post(
@@ -248,21 +361,21 @@ export class FamilyStore {
   ): Promise<void> {
     const ref = doc(this.posts(familyId));
     const total = p.media.reduce((n, m) => n + m.bytes, 0) || 1;
-    const media: FamilyMedia[] = [];
+    const media: NonNullable<PostBody['media']> = [];
     let before = 0;
     for (const [i, m] of p.media.entries()) {
-      const path = mediaPath(familyId, this.userId, ref.id, i, m.ext);
-      await uploadFile(path, m, (bytes) => onProgress?.(Math.min(1, (before + bytes) / total)), signal);
+      const key = toText(newKey());
+      await uploadFile(mediaPath(familyId, this.userId, ref.id, i), m, { key, at: fileContext(familyId, ref.id, i) }, (bytes) => onProgress?.(Math.min(1, (before + bytes) / total)), signal);
       signal?.throwIfAborted?.();
       before += m.bytes;
-      media.push({ kind: m.kind, path, width: m.width, height: m.height, ...(m.kind === 'video' ? { seconds: m.seconds ?? 0 } : {}) });
+      media.push({ type: m.ext, key, width: m.width, height: m.height, ...(m.kind === 'video' ? { seconds: m.seconds ?? 0 } : {}) });
     }
-    await this.write((tx) =>
+    const body: PostBody = { text: p.text.trim(), ...(p.question ? { question: p.question } : {}), ...(media.length ? { media } : {}) };
+    await this.writeLocked(familyId, (tx, epoch, key) =>
       tx.set(ref, {
         authorId: this.userId,
-        text: p.text.trim(),
-        ...(p.question ? { question: p.question } : {}),
-        media,
+        epoch,
+        body: lockItem(key, body, { familyId, postId: ref.id, authorId: this.userId, epoch }),
         reactions: {},
         createdAt: serverTimestamp(),
       }),
@@ -275,12 +388,18 @@ export class FamilyStore {
   }
 
   async react(familyId: string, postId: string, reaction: ReactionId | null) {
-    await this.write((tx) => tx.update(doc(this.posts(familyId), postId), new FieldPath('reactions', this.userId), reaction ?? deleteField()));
+    const ref = doc(this.posts(familyId), postId);
+    const mine = new FieldPath('reactions', this.userId);
+    if (!reaction) await this.write((tx) => tx.update(ref, mine, deleteField()));
+    else await this.writeLocked(familyId, (tx, epoch, key) => tx.update(ref, mine, lockReaction(key, reaction, familyId, postId, this.userId, epoch)));
   }
 
   async comment(familyId: string, postId: string, text: string) {
     const ref = doc(collection(this.posts(familyId), postId, 'comments'));
-    await this.write((tx) => tx.set(ref, { authorId: this.userId, text: text.trim(), createdAt: serverTimestamp() }));
+    await this.writeLocked(familyId, (tx, epoch, key) => {
+      const body = lockItem(key, { text: text.trim() }, { familyId, postId, commentId: ref.id, authorId: this.userId, epoch });
+      tx.set(ref, { authorId: this.userId, epoch, body, createdAt: serverTimestamp() });
+    });
   }
 
   async deleteComment(familyId: string, postId: string, commentId: string) {
@@ -310,9 +429,21 @@ export class FamilyStore {
     await this.setPrivate({ blocked: on ? arrayUnion(userId) : arrayRemove(userId) });
   }
 
-  /** Tells the people who run Valere. A reported post is also hidden from you. */
-  async report(familyId: string, about: { postId?: string; commentId?: string; userId?: string }, reason: ReportReason) {
-    await this.call('reportInFamily', { familyId, ...about, reason });
-    if (about.postId && !about.commentId) await this.setPrivate({ hiddenPosts: arrayUnion(about.postId) });
+  /**
+   * Tells the people who run Valere. They can't read what families post, so
+   * the key to this one post or reply goes along, and opens nothing else. A
+   * reported post is also hidden from you.
+   */
+  async report(familyId: string, about: { post: FamilyPost; comment?: FamilyComment } | { userId: string }, reason: ReportReason) {
+    if ('userId' in about) {
+      await this.call('reportInFamily', { familyId, userId: about.userId, reason });
+      return;
+    }
+    const { post, comment } = about;
+    const it = comment ?? post;
+    const place: Place = { familyId, postId: post.id, ...(comment ? { commentId: comment.id } : {}), authorId: it.authorId, epoch: it.epoch };
+    const key = this.open(place, (family) => toText(itemKey(family, place)));
+    await this.call('reportInFamily', { familyId, postId: post.id, ...(comment ? { commentId: comment.id } : {}), ...(key ? { itemKey: key } : {}), reason }, 310_000);
+    if (!comment) await this.setPrivate({ hiddenPosts: arrayUnion(post.id) });
   }
 }

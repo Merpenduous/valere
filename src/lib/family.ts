@@ -43,19 +43,29 @@ export type Family = {
   /** Everyone's nickname, including people who left but whose posts are still there. */
   names: Record<string, string>;
   mediaBytes: number;
+  /** Which of the family's keys is in use, and whether it has to change because someone went. See lib/family-keys. */
+  memberIds: string[];
+  keyEpoch: number;
+  rekey: boolean;
 };
 
 export type FamilyMedia = {
   kind: 'photo' | 'video';
-  /** Where the file is kept. Opened with the reader's own sign-in, never a public link. */
+  /** Where the encrypted file is kept. Fetched with the reader's own sign-in, never a public link. */
   path: string;
+  /** Opens that file and no other. Comes from inside the encrypted post. */
+  key: string;
+  /** Which file of which post it is, which opening it checks. */
+  at: string;
+  type: 'jpg' | 'mp4' | 'mov';
   width: number;
   height: number;
   /** Videos only. */
   seconds?: number;
 };
 
-export type FamilyComment = { id: string; authorId: string; text: string; at: string };
+/** `locked`: this phone couldn't open it. Its author and time still show. */
+export type FamilyComment = { id: string; authorId: string; text: string; at: string; epoch: number; locked?: boolean };
 export type FamilyPost = {
   id: string;
   authorId: string;
@@ -68,6 +78,8 @@ export type FamilyPost = {
   /** The latest few, oldest first, for the feed. */
   comments: FamilyComment[];
   commentCount: number;
+  epoch: number;
+  locked?: boolean;
 };
 
 /** What a person hides for themselves. Nobody else is told. */
@@ -82,6 +94,8 @@ type FamilyDoc = {
   organizerIds?: string[];
   people?: Record<string, { name?: string; joinedAt?: string }>;
   mediaBytes?: number;
+  keyEpoch?: number;
+  rekey?: boolean;
 };
 
 export function toFamily(id: string, d: FamilyDoc): Family {
@@ -94,27 +108,51 @@ export function toFamily(id: string, d: FamilyDoc): Family {
     joinedAt: people[userId]?.joinedAt ?? null,
   }));
   list.sort((a, b) => Number(b.organizer) - Number(a.organizer) || (a.joinedAt ?? '').localeCompare(b.joinedAt ?? ''));
-  return { id, name: d.name || 'Our family', people: list, names, mediaBytes: d.mediaBytes ?? 0 };
+  return { id, name: d.name || 'Our family', people: list, names, mediaBytes: d.mediaBytes ?? 0, memberIds: d.memberIds ?? [], keyEpoch: d.keyEpoch ?? 1, rekey: d.rekey === true };
 }
 
-const isReaction = (x: unknown): x is ReactionId => REACTIONS.some((r) => r.id === x);
+export const isReaction = (x: unknown): x is ReactionId => REACTIONS.some((r) => r.id === x);
 
-/** Keeps only what the app understands, so a post from a newer version still shows. */
-export function toPost(id: string, d: Record<string, unknown>, at: string): Omit<FamilyPost, 'comments' | 'commentCount'> {
-  const media = (Array.isArray(d.media) ? d.media : []).filter(
-    (m): m is FamilyMedia => (m?.kind === 'photo' || m?.kind === 'video') && typeof m.path === 'string' && m.path.startsWith('families/'),
-  );
-  const reactions = Object.fromEntries(Object.entries((d.reactions ?? {}) as Record<string, unknown>).filter(([, r]) => isReaction(r)));
+/** What a post holds before it is locked and after it is opened. */
+export type PostBody = { text: string; question?: string; media?: { type: FamilyMedia['type']; key: string; width: number; height: number; seconds?: number }[] };
+
+const TYPES = ['jpg', 'mp4', 'mov'];
+const size = (x: unknown) => (typeof x === 'number' && x >= 1 && x <= 20000 ? Math.round(x) : 1000);
+
+/**
+ * A post's insides, once opened. The server can't check these, so this does:
+ * it keeps only what the app understands, and works out where the files are
+ * instead of being told.
+ */
+export function readBody(raw: unknown, p: { familyId: string; authorId: string; postId: string }): Pick<FamilyPost, 'text' | 'question' | 'media'> {
+  const d = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const media = (Array.isArray(d.media) ? d.media : [])
+    .slice(0, LIMITS.photos)
+    .flatMap((m, i): FamilyMedia[] => {
+      if (!TYPES.includes(m?.type) || typeof m.key !== 'string') return [];
+      const video = m.type !== 'jpg';
+      return [
+        {
+          kind: video ? 'video' : 'photo',
+          type: m.type,
+          key: m.key,
+          path: mediaPath(p.familyId, p.authorId, p.postId, i),
+          at: fileContext(p.familyId, p.postId, i),
+          width: size(m.width),
+          height: size(m.height),
+          ...(video ? { seconds: typeof m.seconds === 'number' ? Math.min(LIMITS.videoSeconds, Math.max(0, Math.round(m.seconds))) : 0 } : {}),
+        },
+      ];
+    });
   return {
-    id,
-    authorId: String(d.authorId ?? ''),
-    text: typeof d.text === 'string' ? d.text : '',
-    question: typeof d.question === 'string' && d.question ? d.question : null,
+    text: typeof d.text === 'string' ? d.text.slice(0, LIMITS.text) : '',
+    question: typeof d.question === 'string' && d.question ? d.question.slice(0, 160) : null,
     media,
-    reactions: reactions as Record<string, ReactionId>,
-    at,
   };
 }
+
+/** A post this phone can't open: the author, the time, and nothing else. */
+export const LOCKED_BODY = { text: '', question: null, media: [], locked: true } as const;
 
 // ---------- What each person sees ----------
 
@@ -179,14 +217,17 @@ export function whenPosted(iso: string, now: Date): string {
 
 // ---------- Invites ----------
 
-/** "ABCD-2345": easier to read out and to type. */
+export const CODE_LENGTH = 16;
+
+/** "ABCD-2345-EFGH-6789": easier to read out and to type. */
 export function showCode(code: string): string {
-  return code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+  return code.match(/.{1,4}/g)?.join('-') ?? '';
 }
 
-/** What someone typed, as the code itself. */
+/** What someone typed, as the code itself. The whole invite message can be pasted in: the code is found in it. */
 export function cleanCode(typed: string): string {
-  return typed.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+  const whole = /(?:^|[^A-Z0-9])((?:[A-Z0-9]{4}[-\u2010-\u2015 ]){3}[A-Z0-9]{4})(?![A-Z0-9])/.exec(typed);
+  return (whole?.[1] ?? typed).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LENGTH);
 }
 
 export function inviteMessage(family: Family, me: string, code: string, expiresAt: string): string {
@@ -196,7 +237,7 @@ export function inviteMessage(family: Family, me: string, code: string, expiresA
     '',
     '1. Get the Valere app and sign in.',
     '2. Tap “Join my family”.',
-    `3. Enter this code: ${showCode(code)}`,
+    `3. Paste this message, or type the code: ${showCode(code)}`,
     '',
     `The code works until ${until}. It’s only for family, so please don’t pass it on.`,
   ].join('\n');
@@ -256,9 +297,13 @@ export function questionOfTheWeek(now: Date): string {
 
 // ---------- Pictures and videos ----------
 
-export function mediaPath(familyId: string, userId: string, postId: string, index: number, ext: 'jpg' | 'mp4' | 'mov'): string {
-  return `families/${familyId}/${userId}/${postId}/${index}.${ext}`;
+/** Always ".bin": whether it is a picture or a video is nobody else's business. */
+export function mediaPath(familyId: string, userId: string, postId: string, index: number): string {
+  return `families/${familyId}/${userId}/${postId}/${index}.bin`;
 }
+
+/** Which file of which post: tied into the file when it is encrypted. */
+export const fileContext = (familyId: string, postId: string, index: number) => `${familyId}/${postId}/${index}`;
 
 /** "0:24". */
 export function clock(seconds: number): string {
