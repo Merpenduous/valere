@@ -20,13 +20,15 @@ export async function uploadFile(path: string, m: PickedMedia, onProgress: (byte
     headers: { ...(await mediaHeaders()), 'Content-Type': m.contentType },
     body,
     signal,
+  }).catch(() => {
+    throw new Error(sendError(0, m.kind));
   });
   if (!res.ok) throw new Error(sendError(res.status, m.kind));
   onProgress(m.bytes);
 }
 
 export function sendError(status: number, kind: PickedMedia['kind']): string {
-  return `Your ${kind === 'video' ? 'video' : 'picture'} didn’t send (${status}). Nothing was posted.`;
+  return `Your ${kind === 'video' ? 'video' : 'picture'} didn’t send${status ? ` (${status})` : ''}. Check your signal and try again. Nothing was posted.`;
 }
 
 async function openInTab(path: string): Promise<void> {
