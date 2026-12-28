@@ -121,9 +121,10 @@ export function computeStats(sessions: WorkoutSession[], now = new Date()): Prog
 
 /** The most recent finished sets for an exercise, used to show "last time" in the logger. */
 export function lastSetsFor(sessions: WorkoutSession[], exercise: string): WorkoutSession['sets'] {
+  const key = exercise.trim().toLowerCase();
   const sorted = sessions.filter(finished).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   for (const s of sorted) {
-    const sets = s.sets.filter((x) => x.exercise === exercise);
+    const sets = s.sets.filter((x) => x.exercise.trim().toLowerCase() === key);
     if (sets.length) return sets.sort((a, b) => a.setIndex - b.setIndex);
   }
   return [];

@@ -6,7 +6,10 @@ import { Button, ErrorText } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { keepCopy, savedAs, savedPlansFor } from '@/lib/saved-plans';
-import type { Limitation, WeeklyPlan } from '@/lib/types';
+import { savePlanChange } from '@/lib/keep-plan';
+import { generatePlan } from '@/lib/plan-service';
+import type { Store } from '@/lib/store';
+import type { Limitation, OnboardingAnswers, Profile, WeeklyPlan, WorkoutSession } from '@/lib/types';
 
 export type PlanChoice = {
   label: string;
@@ -17,6 +20,26 @@ export type PlanChoice = {
   /** Does it, and saves it. Nothing has been saved before this is called, but for the copy the person asked for. */
   run: () => Promise<void>;
 };
+
+/** New workouts from Val for these answers. They are built before anything is saved. */
+export function buildChoice(
+  store: Store,
+  profile: Pick<Profile, 'displayName' | 'answers'>,
+  next: OnboardingAnswers,
+  sessions: WorkoutSession[],
+  onSaved: () => Promise<void>,
+): PlanChoice {
+  return {
+    label: 'Build new workouts',
+    lines: [`Val writes ${next.daysPerWeek} new workouts. They replace the ones you have, and any exercises you swapped.`],
+    working: 'Val is writing your workouts. This can take a minute.',
+    run: async () => {
+      const plan = await generatePlan(next, store.social, sessions);
+      await savePlanChange(store, profile, { answers: next, plan });
+      await onSaved();
+    },
+  };
+}
 
 /**
  * Asked before anything replaces someone's workouts. The first choice is the

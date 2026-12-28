@@ -6,7 +6,9 @@ import './local-storage';
 
 import { type CardioForm, cardioTitle, formFromPlan, fromForm } from './cardio';
 import { type CoachProfile, suggestLoad } from './coach';
+import { lastSetsFor } from './progress';
 import type { CardioEntry, Effort, Group, LoggedSet, PlanCardio, PlanExercise, WorkoutSession } from './types';
+import { type Load, newRows } from './workout-flow';
 
 /** weightLb 0 means bodyweight. */
 export type GroupRow = { weightLb: number; reps: number; done: boolean };
@@ -63,9 +65,8 @@ export function partnerCandidates(groups: Group[], me: string): (GroupPerson & {
 }
 
 /**
- * Starting rows for one person on an exercise: Val's suggestion from their history, age and effort, else the plan's.
- * `now` is the moment the suggestion is for (how long since they last did the lift decides whether the weight goes up).
- * Left out, it is the time on the phone.
+ * Starting rows for one person on an exercise: what they did last time, set by set. With no last time, Val's weight
+ * for their age and effort, else the plan's. `now` is the moment it is for; left out, it is the time on the phone.
  */
 export function startingRows(
   history: WorkoutSession[],
@@ -74,16 +75,11 @@ export function startingRows(
   profile: CoachProfile | null = null,
   now?: Date,
 ): GroupRow[] {
-  const s = suggestLoad(
-    history,
-    exercise,
-    plan ?? null,
-    profile,
-    now,
-  );
-  const sets = plan?.sets ?? DEFAULT_SETS;
-  if (!plan && s.change === 'start') s.reps = DEFAULT_REPS;
-  return Array.from({ length: Math.max(1, sets) }, () => ({ weightLb: s.weightLb ?? 0, reps: s.reps, done: false }));
+  const last = lastSetsFor(history, exercise);
+  const load: Load = last.length
+    ? { ...last[last.length - 1], sets: last }
+    : { weightLb: suggestLoad(history, exercise, plan ?? null, profile, now).weightLb, reps: plan?.reps ?? DEFAULT_REPS };
+  return newRows(Math.max(1, plan?.sets ?? DEFAULT_SETS), load).map((r) => ({ ...r, weightLb: r.weightLb ?? 0 }));
 }
 
 /** Record how one person's last set on an exercise felt. */

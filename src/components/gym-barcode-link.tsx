@@ -3,7 +3,6 @@ import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { Icon } from '@/components/icon';
-import { Button } from '@/components/ui';
 import { colors, radius, space } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { loadGymBarcode } from '@/lib/gym-barcode';
@@ -16,8 +15,8 @@ export function useHasBarcode(): boolean {
   return has;
 }
 
-/** One tap to the big barcode. Nothing at all until one is saved. `compact` sits beside a heading. */
-export function GymBarcodeLink({ compact }: { compact?: boolean }) {
+/** One tap to the big barcode. Nothing at all until one is saved. */
+export function GymBarcodeLink() {
   if (!useHasBarcode()) return null;
   return (
     <Pressable
@@ -25,24 +24,10 @@ export function GymBarcodeLink({ compact }: { compact?: boolean }) {
       accessibilityLabel="Show my gym barcode"
       accessibilityHint="Opens it big, ready to scan at the front desk."
       onPress={() => router.push('/gym-barcode')}
-      style={({ pressed }) => [styles.link, compact && styles.compact, pressed && { opacity: 0.85 }]}>
+      style={({ pressed }) => [styles.link, pressed && { opacity: 0.85 }]}>
       <Icon name="barcode" color={colors.blue} size={22} />
-      <Text style={styles.text}>{compact ? 'Gym barcode' : 'Show my gym barcode'}</Text>
+      <Text style={styles.text}>Show my gym barcode</Text>
     </Pressable>
-  );
-}
-
-/** The way to add one, at the foot of Today. Gone once there is one. */
-export function AddGymBarcode() {
-  if (useHasBarcode()) return null;
-  return (
-    <Button
-      label="Add my gym barcode"
-      variant="ghost"
-      accessibilityHint="Scan your gym keytag, so you can check in with your phone."
-      onPress={() => router.push('/gym-barcode')}
-      style={{ minHeight: 44 }}
-    />
   );
 }
 
@@ -57,6 +42,5 @@ const styles = StyleSheet.create({
     gap: space.sm,
     backgroundColor: colors.blueSoft,
   },
-  compact: { paddingHorizontal: space.md, borderRadius: 24 },
   text: { flexShrink: 1, fontSize: 15, fontWeight: '700', color: colors.blue },
 });

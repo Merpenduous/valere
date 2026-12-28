@@ -10,7 +10,7 @@ import './local-storage';
 import { type CardioForm, fromForm } from './cardio';
 import type { CardioEntry, PlanDay, WorkoutSession } from './types';
 import { dayDraftKey, loadDraft, saveDraft, type WorkoutDraftV2 } from './workout-draft';
-import { type FlowItem, type LoadFor, loggedSets, type SetRow, setsDone, startFlow, type WorkoutFlow } from './workout-flow';
+import { type FlowItem, type LoadFor, loggedSets, newRows, type SetRow, setsDone, startFlow, type WorkoutFlow } from './workout-flow';
 
 /** What is on the phone for one person and one workout. */
 export type DayLog = {
@@ -216,8 +216,7 @@ export function flowFor(yours: WorkoutFlow, loadFor: LoadFor): WorkoutFlow {
     const name = exercise.name.trim().toLowerCase();
     if (seen.has(name)) continue;
     seen.add(name);
-    const load = loadFor(exercise);
-    items.push({ exercise, slot, effort: null, rows: Array.from({ length: Math.max(1, exercise.sets) }, () => ({ weightLb: load.weightLb, reps: load.reps, done: false })) });
+    items.push({ exercise, slot, effort: null, rows: newRows(Math.max(1, exercise.sets), loadFor(exercise)) });
   }
   return { planNames: yours.planNames, items, index: 0, short: false };
 }
@@ -295,6 +294,14 @@ export function theirsToSave(log: DayLog, loggedBy: string, finishedAt: string):
   if (!sets.length && !cardio.length) return null;
   const session: WorkoutSession = { id: log.sessionId, userId: log.userId, loggedBy, planDayId: null, title: log.title, startedAt: log.startedAt, finishedAt, sets, cardio };
   return { session, name: log.name, change: false, log };
+}
+
+/**
+ * What this phone has saved for someone, for when their history isn't shared
+ * with you. The numbers are the ones you put in, so last time's can be filled in.
+ */
+export function savedFor(logs: DayLog[], userId: string, loggedBy: string): WorkoutSession[] {
+  return logs.flatMap((l) => (l.userId === userId && !l.unsaved ? (theirsToSave(l, loggedBy, l.savedAt)?.session ?? []) : []));
 }
 
 /** Someone's sets and cardio in a few words: "2 sets", "1 set and cardio". */

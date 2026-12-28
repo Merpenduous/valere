@@ -1,15 +1,13 @@
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AppState, StyleSheet, Text, View } from 'react-native';
+import { AppState, Text, View } from 'react-native';
 
 import { DayList } from '@/components/day-list';
 import { DayPager } from '@/components/day-pager';
-import { AddGymBarcode, GymBarcodeLink } from '@/components/gym-barcode-link';
-import { PickWorkout } from '@/components/pick-workout';
 import { TodayBody } from '@/components/today-body';
 import { ComebackCard, FirstDayCard, MissedCard, NothingTodayCard, NudgeCard } from '@/components/today-cards';
 import { Button, Card, ErrorText, Loading, Screen, Tip } from '@/components/ui';
-import { space, type } from '@/constants/theme';
+import { type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type ExtraDay, loadExtraDays, setExtraDay } from '@/lib/extra-day';
 import { saveLeftovers } from '@/lib/leftovers';
@@ -19,7 +17,7 @@ import { DAY_NAMES, mondayOf } from '@/lib/plan';
 import { runDraftDayId } from '@/lib/run-draft';
 import { type DayParts, dayParts, ensureRunWeek, runWeekNote } from '@/lib/run-plan';
 import { dateKey } from '@/lib/sleep';
-import { choicesFor, type DayPage, dayDone, pageName, todayView } from '@/lib/today';
+import { type DayPage, dayDone, nextFor, pageName, todayView } from '@/lib/today';
 import { exercisesOpened, keepToday, keptToday, loadToday, type TodayData } from '@/lib/today-data';
 import type { PlanDay, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -93,7 +91,6 @@ export default function TodayScreen() {
   const [placed, setPlaced] = useState<ExtraDay[] | null>(null);
   // The page being looked at, by its date, so it stays put when the pages around it change.
   const [onDate, setOnDate] = useState<string | null>(null);
-  const [asking, setAsking] = useState(false);
   // The sets are on the phone, so they are drawn again at once on the way back from an exercise.
   const [, redraw] = useState(0);
   const { data: focused } = useFocusData(async () => Date.now());
@@ -126,14 +123,11 @@ export default function TodayScreen() {
   const plan = data?.plan;
   const now = data?.now ?? new Date();
   const head = (
-    <View style={styles.head}>
-      <View style={styles.headText}>
-        <Text style={type.small}>{now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</Text>
-        <Text style={type.display} accessibilityRole="header">
-          Today
-        </Text>
-      </View>
-      <GymBarcodeLink compact />
+    <View>
+      <Text style={type.small}>{now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</Text>
+      <Text style={type.display} accessibilityRole="header">
+        Today
+      </Text>
     </View>
   );
 
@@ -163,8 +157,7 @@ export default function TodayScreen() {
 
   function put(date: string, dayId: string | null) {
     setPlaced(setExtraDay(store.userId, date, dayId, extras));
-    setAsking(false);
-    setOnDate(dayId ? date : null);
+    setOnDate(null);
   }
   const putToday = (day: PlanDay | null) => (day ? () => put(today.date, day.id) : undefined);
 
@@ -208,7 +201,15 @@ export default function TodayScreen() {
       {view.firstDay ? <FirstDayCard /> : null}
       {today.day ? list(today, today.day) : null}
       {!today.day && !view.empty ? (
-        <NothingTodayCard quiet={view.comeback !== null} did={view.did} tomorrow={tomorrow?.day ?? null} onTomorrow={() => (tomorrow ? setOnDate(tomorrow.date) : setAsking(true))} />
+        <NothingTodayCard
+          quiet={view.comeback !== null}
+          did={view.did}
+          tomorrow={tomorrow}
+          next={tomorrow ? null : nextFor(view, plan, sessions, now, tomorrowDate)}
+          onAdd={(day) => put(tomorrowDate, day.id)}
+          onSee={() => setOnDate(tomorrowDate)}
+          onUndo={() => put(tomorrowDate, null)}
+        />
       ) : null}
       {view.empty ? (
         <Card>
@@ -250,29 +251,14 @@ export default function TodayScreen() {
             <Button
               label="Change my plan"
               variant="ghost"
-              accessibilityHint="Swap exercises, move days, or use another plan."
+              accessibilityHint="Swap exercises, or use another plan. Your workout days are under You."
               onPress={() => router.navigate('/plan')}
               style={{ minHeight: 44 }}
             />
-            <AddGymBarcode />
           </>
         }>
         {at === 0 ? todayPage : page.day ? list(page, page.day) : null}
       </DayPager>
-      {asking ? (
-        <PickWorkout
-          title="Are you working out tomorrow?"
-          choices={choicesFor(view, plan, sessions, now, tomorrowDate)}
-          onPick={(id) => put(tomorrowDate, id)}
-          onClose={() => setAsking(false)}
-        />
-      ) : null}
     </Screen>
   );
 }
-
-const styles = StyleSheet.create({
-  // The barcode drops under the heading when there is no room beside it.
-  head: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: space.sm },
-  headText: { flexShrink: 1 },
-});

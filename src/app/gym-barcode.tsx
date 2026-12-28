@@ -97,8 +97,9 @@ export default function GymBarcodeScreen() {
         <Card>
           <Text style={type.heading}>Saved on this phone</Text>
           <Text style={type.body}>{saved.kind === 'qr' ? 'QR code' : printedValue(saved)}</Text>
-          <Text style={type.small}>It shows for 10 seconds each time Valere starts, and you can open it from Today.</Text>
-          <Button label="Replace" variant="outline" accessibilityHint="Scan a different keytag. This one stays until you save the new one." onPress={() => setReplacing(true)} style={{ marginTop: space.sm }} />
+          <Text style={type.small}>It shows for 10 seconds each time Valere starts. You can also show it from here.</Text>
+          <Button label="Show it big" accessibilityHint="Ready to scan at the front desk." onPress={() => router.push('/gym-barcode')} style={{ marginTop: space.sm }} />
+          <Button label="Replace" variant="outline" accessibilityHint="Scan a different keytag. This one stays until you save the new one." onPress={() => setReplacing(true)} />
           <Button label="Remove" variant="ghost" accessibilityHint="Takes the barcode off this phone." onPress={remove} />
         </Card>
       </Screen>

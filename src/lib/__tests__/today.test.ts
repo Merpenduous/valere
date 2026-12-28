@@ -2,7 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import { firstDayGuide, STOP_LINE, warmUpLine } from '../first-day';
 import { weekParts } from '../run-plan';
-import { backAfterBreak, choicesFor, comebackWords, type DayPage, dayDone, pageName, todayView, whyLine } from '../today';
+import { backAfterBreak, comebackWords, type DayPage, dayDone, nextFor, pageName, todayView, whyLine } from '../today';
 import type { CardioEntry, PlanDay, WeeklyPlan, WorkoutSession } from '../types';
 
 jest.mock('../local-storage', () => ({}));
@@ -140,15 +140,18 @@ describe('a workout put on a day by hand', () => {
     expect(short(on(TUE, 20), done, plan(), put(TUE, 'day-2'))).toBe('day-2 (put here) | day-4, next-week day-0 | did day-2');
   });
 
-  it('offers the next workout first, then a missed one, then ones already done', () => {
-    const order = (now: Date, sessions: WorkoutSession[], date: string, p = plan()) => choicesFor(viewOf(now, sessions, p), p, sessions, now, date).map((c) => `${c.day.id}${c.note.startsWith('Done') ? ' done' : ''}`);
-    expect(order(on(THU), lastWeek, '2026-11-28')).toEqual(['day-4', 'day-0', 'day-2']);
-    expect(order(on(MON), mondayDone, '2026-11-24')).toEqual(['day-2', 'day-4', 'day-0 done']);
+  it('adds the next workout, then a missed one, then one already done', () => {
+    const next = (now: Date, sessions: WorkoutSession[], date: string, p = plan()) => nextFor(viewOf(now, sessions, p), p, sessions, now, date)?.id ?? null;
+    expect(next(on(THU), lastWeek, '2026-11-28')).toBe('day-4');
+    expect(next(on(MON), mondayDone, '2026-11-24')).toBe('day-2');
+    // Everything coming up is done: the one missed this week comes before those.
+    expect(next(on(FRI), [...lastWeek, did(on(WED), 'day-2'), did(on(FRI), 'day-4')], '2026-11-28')).toBe('day-0');
     // Sunday asks about a new week, where nothing is done yet.
-    expect(order(on(SAT), [...mondayDone, did(on(WED), 'day-2'), did(on(FRI), 'day-4')], '2026-11-30')).toEqual(['day-0', 'day-2', 'day-4']);
+    expect(next(on(SAT), [...mondayDone, did(on(WED), 'day-2'), did(on(FRI), 'day-4')], '2026-11-30')).toBe('day-0');
     // Runs are placed by the running program.
-    expect(order(on(THU), lastWeek, '2026-11-27', plan([lifts(MON), runOnly(SAT)]))).toEqual(['day-0']);
-    expect(order(on(THU), lastWeek, '2026-11-27', plan([runOnly(SAT)]))).toEqual(['day-5']);
+    expect(next(on(THU), lastWeek, '2026-11-27', plan([lifts(MON), runOnly(SAT)]))).toBe('day-0');
+    expect(next(on(THU), lastWeek, '2026-11-27', plan([runOnly(SAT)]))).toBe('day-5');
+    expect(next(on(THU), [], '2026-11-27', plan([]))).toBeNull();
   });
 });
 

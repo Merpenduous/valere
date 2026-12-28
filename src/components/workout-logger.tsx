@@ -5,11 +5,13 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { HowToLink } from '@/components/how-to-link';
 import { RestBar, WorkoutClock } from '@/components/rest-bar';
 import { SetList } from '@/components/set-list';
+import { SuggestedLoad } from '@/components/suggested-load';
 import { Button, Card, ErrorText, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { type CoachProfile, progressionFor, suggestLoad } from '@/lib/coach';
 import { confirmDestructive } from '@/lib/confirm';
 import { alternativesFor, type SwapAnswers } from '@/lib/plan';
+import { startWith } from '@/lib/last-time';
 import { lastSetsFor } from '@/lib/progress';
 import { addRest, type Rest, restSecondsFor, startRest, workoutSeconds } from '@/lib/rest-timer';
 import type { Effort, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
@@ -23,10 +25,10 @@ import {
   effortAsk,
   type FlowItem,
   goTo,
-  type LoadFor,
   loggedSets,
   planNowUses,
   setEffort,
+  setLoad,
   setReps,
   setsDone,
   setsLeft,
@@ -77,7 +79,7 @@ type Props = {
 
 export function WorkoutLogger(props: Props) {
   const { day, history, coach = null, answers = null, forName, userId, loggedBy, banner, onSave, onCancel, onKeepSwap } = props;
-  const loadFor: LoadFor = (e) => suggestLoad(history, e.name, e, coach);
+  const loadFor = startWith(history, coach);
 
   // An unfinished workout for this day, saved when the person backed out earlier.
   const [boot] = useState(() => {
@@ -260,6 +262,7 @@ export function WorkoutLogger(props: Props) {
         onToggle={toggle}
         onWeight={(at, w) => setFlow((f) => setWeight(f, at, w))}
         onReps={(at, n) => setFlow((f) => setReps(f, at, n))}
+        onLoad={(load) => setFlow((f) => setLoad(f, load))}
         onAddSet={() => setFlow(addSet)}
         onEffort={(e) => setFlow((f) => setEffort(f, e))}
         onSwap={swapTo}
@@ -316,6 +319,8 @@ type CardProps = {
   onToggle(at: number): void;
   onWeight(at: number, weightLb: number): void;
   onReps(at: number, reps: number): void;
+  /** Put Val's idea on the sets still to do. */
+  onLoad(load: { weightLb: number | null; reps: number }): void;
   onAddSet(): void;
   onEffort(effort: Effort): void;
   onSwap(next: PlanExercise): void;
@@ -325,7 +330,7 @@ type CardProps = {
 };
 
 /** The move being done: how to do it, its sets, and what to do when its machine is taken. */
-export function ExerciseCard({ item, flow, first, history, coach, answers, forName, setsFirst, onToggle, onWeight, onReps, onAddSet, onEffort, onSwap, onLater, onKeep }: CardProps) {
+export function ExerciseCard({ item, flow, first, history, coach, answers, forName, setsFirst, onToggle, onWeight, onReps, onLoad, onAddSet, onEffort, onSwap, onLater, onKeep }: CardProps) {
   const [swapping, setSwapping] = useState(false);
   const [keeping, setKeeping] = useState(false);
   const [keepError, setKeepError] = useState<string | null>(null);
@@ -416,6 +421,7 @@ export function ExerciseCard({ item, flow, first, history, coach, answers, forNa
   );
   const sets = (
     <>
+      <SuggestedLoad suggestion={suggestion} rows={item.rows} last={lastSetsFor(history, ex.name)} timed={ex.timed} who={forName} onUse={() => onLoad(suggestion)} />
       <SetList
         rows={item.rows}
         last={lastSetsFor(history, ex.name)}
@@ -480,7 +486,7 @@ function EffortAsk({ item, forName, onEffort }: { item: FlowItem; forName?: stri
           </Pressable>
         );
       })}
-      <Text style={type.small}>Val uses this to choose next time’s weight.</Text>
+      <Text style={type.small}>Val uses this to suggest next time’s weight.</Text>
     </View>
   );
 }

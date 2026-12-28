@@ -7,7 +7,6 @@ import { Button, Card, ErrorText } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { entrySummary, planCardioLabel } from '@/lib/cardio';
-import { suggestLoad } from '@/lib/coach';
 import { confirmDestructive } from '@/lib/confirm';
 import {
   allDayLogs,
@@ -25,6 +24,7 @@ import {
   type ToSave,
 } from '@/lib/day-log';
 import { warmUpLine } from '@/lib/first-day';
+import { startWith } from '@/lib/last-time';
 import { DAY_NAMES } from '@/lib/plan';
 import { type DayParts, hasRun, runIndex, runRoute, runRowLabel } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
@@ -67,7 +67,7 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
 
   const now = new Date();
   const isToday = page.ahead === 0;
-  const loadFor = (e: PlanDay['exercises'][number]) => suggestLoad(data.sessions, e.name, e, data.coach);
+  const loadFor = startWith(data.sessions, data.coach);
   // Read from the phone each time it is drawn, so coming back from an exercise shows what was ticked.
   const logs = isToday ? dayLogsFor(allDayLogs(me), day.id, dateKey(now)) : [];
   const mine = isToday ? mineFor(day, me, data.sessions, now, loadFor) : null;

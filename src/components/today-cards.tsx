@@ -9,7 +9,7 @@ import { useStore } from '@/lib/auth';
 import { type Nudge, nudgeTitle, rememberNudged } from '@/lib/nudges';
 import { DAY_NAMES } from '@/lib/plan';
 import { hasRun, runRoute } from '@/lib/run-plan';
-import { comebackWords } from '@/lib/today';
+import { comebackWords, type DayPage } from '@/lib/today';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 
 /** Start a day: its workout, or its run when a run is all there is. `short` opens the short version of the lifts. */
@@ -95,24 +95,47 @@ export function ComebackCard({ day, freshWeek, paused, answers, onToday }: Comeb
 type RestProps = {
   /** A workout of another day that was done today. */
   did: PlanDay | null;
-  /** Tomorrow's workout, when there is one. */
-  tomorrow: PlanDay | null;
-  /** Shows tomorrow's workout, or asks which one it should be. */
-  onTomorrow: () => void;
+  /** Tomorrow, when it has a workout, from the plan or added here. */
+  tomorrow: DayPage | null;
+  /** What one tap adds for tomorrow, when it has none. */
+  next: PlanDay | null;
+  onAdd: (day: PlanDay) => void;
+  onSee: () => void;
+  /** Takes the added one off again. */
+  onUndo: () => void;
   /** Another card on the screen has the main button. */
   quiet?: boolean;
 };
 
-/** A day with nothing on it: no workout, and one question. */
-export function NothingTodayCard({ did, tomorrow, onTomorrow, quiet }: RestProps) {
+/** A day with nothing on it: no workout, and one question. One tap says yes, and it can be taken back. */
+export function NothingTodayCard({ did, tomorrow, next, onAdd, onSee, onUndo, quiet }: RestProps) {
+  const added = tomorrow?.extra === true;
   return (
     <Card>
       <Text style={type.title}>{did ? 'Nice work today' : 'Nothing planned today'}</Text>
-      <Text style={type.body}>
-        {did ? `You did ${DAY_NAMES[did.dayOfWeek]}’s workout. ` : ''}
-        {tomorrow ? `Tomorrow is ${tomorrow.title}.` : did ? '' : 'Rest, stretch, or go for a walk.'}
-      </Text>
-      <Button label="Are you working out tomorrow?" variant={quiet ? 'outline' : 'primary'} accessibilityHint={tomorrow ? 'Shows tomorrow’s workout.' : 'Pick a workout for tomorrow.'} onPress={onTomorrow} style={{ marginTop: space.xs }} />
+      {did ? <Text style={type.body}>You did {DAY_NAMES[did.dayOfWeek]}’s workout.</Text> : tomorrow ? null : <Text style={type.body}>Rest, stretch, or go for a walk.</Text>}
+      {tomorrow?.day ? (
+        <>
+          <Text style={type.body} accessibilityLiveRegion="polite">
+            {added ? `${tomorrow.day.title} is on for tomorrow. Your weekly plan stays as it is.` : `Tomorrow is ${tomorrow.day.title}.`}
+          </Text>
+          <View style={styles.row}>
+            <Button label="See it" variant="outline" accessibilityHint="Shows tomorrow’s workout." onPress={onSee} style={styles.half} />
+            {added ? <Button label="Undo" variant="ghost" accessibilityHint="Takes it off tomorrow." onPress={onUndo} style={styles.half} /> : null}
+          </View>
+        </>
+      ) : next ? (
+        <>
+          <Button
+            label="Are you working out tomorrow?"
+            variant={quiet ? 'outline' : 'primary'}
+            accessibilityHint={`Adds ${next.title} for tomorrow only.`}
+            onPress={() => onAdd(next)}
+            style={{ marginTop: space.xs }}
+          />
+          <Text style={[type.small, { textAlign: 'center' }]}>Tap to add {next.title} for tomorrow only.</Text>
+        </>
+      ) : null}
     </Card>
   );
 }

@@ -23,7 +23,8 @@ type Props = {
 
 /**
  * The sets of one exercise. The set being done is open, with big buttons for
- * its weight and reps. The others are one line each: tap one to change it.
+ * its weight and reps, and a box to type either in. The others are one line
+ * each: tap one to change it.
  */
 export function SetList({ rows, last, timed, who, step, onWeight, onReps, onToggle }: Props) {
   // A set opened by hand. Otherwise the first one still to do is open.
@@ -137,6 +138,7 @@ function Stepper({
 }) {
   // What is being typed. Null when nobody is typing, so the box shows the real number.
   const [text, setText] = useState<string | null>(null);
+  const [typing, setTyping] = useState(false);
 
   function press(change: () => void) {
     setText(null);
@@ -152,6 +154,8 @@ function Stepper({
       <TextInput
         accessibilityLabel={label}
         accessibilityHint="Tap to type a number."
+        placeholder={typing ? '0' : undefined}
+        placeholderTextColor={colors.placeholder}
         value={text ?? display ?? String(value)}
         onChangeText={(t) => {
           setText(t);
@@ -159,13 +163,21 @@ function Stepper({
           const n = typedAmount(t, kind);
           if (n !== null) onChange(n);
         }}
-        onBlur={() => setText(null)}
+        onFocus={() => {
+          setTyping(true);
+          // A word such as "Bodyweight" gives way to an empty box, so what is typed isn't added to it.
+          if (display) setText('');
+        }}
+        onBlur={() => {
+          setTyping(false);
+          setText(null);
+        }}
         keyboardType={kind === 'weight' ? 'decimal-pad' : 'number-pad'}
         returnKeyType="done"
         selectTextOnFocus
         maxLength={10}
         maxFontSizeMultiplier={display && text === null ? 1 : 1.3}
-        style={[styles.number, display && text === null ? styles.word : null]}
+        style={[styles.number, typing && styles.numberOn, display && text === null ? styles.word : null]}
       />
       <Pressable accessibilityRole="button" accessibilityLabel={`More, ${label}`} onPress={() => press(onPlus)} style={styles.stepBtn}>
         <Text style={styles.stepText}>+</Text>
@@ -196,7 +208,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   stepText: { fontSize: 22, fontWeight: '700', color: colors.ink },
-  number: { width: 72, height: 44, padding: 0, textAlign: 'center', fontSize: 20, fontWeight: '700', color: colors.ink },
+  // A box with an edge, so it is plain that a number can be typed in it.
+  number: {
+    width: 76,
+    height: 44,
+    padding: 0,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: colors.disabled,
+    backgroundColor: colors.card,
+    textAlign: 'center',
+    fontSize: 20,
+    fontWeight: '700',
+    color: colors.ink,
+  },
+  numberOn: { borderColor: colors.blue },
   word: { fontSize: 11 },
   check: { width: 52, height: 44, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   checkOn: { backgroundColor: colors.green },

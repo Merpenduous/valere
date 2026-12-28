@@ -27,13 +27,18 @@ export type WorkoutFlow = {
   short: boolean;
 };
 
-/** What to start a move at: today's suggested weight and reps. */
-export type LoadFor = (exercise: PlanExercise) => { weightLb: number | null; reps: number };
+/** What to start a move at. `sets` are last time's, one by one; a set past the end of them starts like the last one. */
+export type Load = { weightLb: number | null; reps: number; sets?: { weightLb: number | null; reps: number }[] };
+export type LoadFor = (exercise: PlanExercise) => Load;
 
 const sameMove = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const isOpen = (item: FlowItem) => item.rows.some((r) => !r.done);
-const newRows = (n: number, load: { weightLb: number | null; reps: number }): SetRow[] =>
-  Array.from({ length: n }, () => ({ weightLb: load.weightLb, reps: load.reps, done: false }));
+/** `n` sets still to do. */
+export const newRows = (n: number, load: Load): SetRow[] =>
+  Array.from({ length: n }, (_, i) => {
+    const at = load.sets?.[i] ?? load;
+    return { weightLb: at.weightLb, reps: at.reps, done: false };
+  });
 
 export function startFlow(day: Pick<PlanDay, 'exercises'>, loadFor: LoadFor): WorkoutFlow {
   return {
@@ -52,12 +57,26 @@ export function startFlow(day: Pick<PlanDay, 'exercises'>, loadFor: LoadFor): Wo
 // ---------- Sets ----------
 
 /**
- * Change the weight on one set. The sets after it that are not done yet
- * follow, so a new weight is set once. Reps stay as they are: a set that
- * went short says nothing about the next one.
+ * Change the weight on one set. The sets right after it that had the same
+ * weight and are not done yet follow, so a new weight is set once. One that
+ * was heavier or lighter last time keeps its own, and so do the ones after it.
+ * Reps stay as they are: a set that went short says nothing about the next one.
  */
 export function withWeight<R extends { weightLb: number | null; done: boolean }>(rows: R[], at: number, weightLb: number): R[] {
-  return rows.map((r, i) => (i === at || (i > at && !r.done) ? { ...r, weightLb } : r));
+  const was = rows[at]?.weightLb;
+  let end = at + 1;
+  while (end < rows.length && (rows[end].done || rows[end].weightLb === was)) end++;
+  return rows.map((r, i) => (i === at || (i > at && i < end && !r.done) ? { ...r, weightLb } : r));
+}
+
+/** Put one weight and count on every set still to do. A move with a weight box keeps it: 0 when the idea is bodyweight. */
+export function withLoad<R extends { weightLb: number | null; reps: number; done: boolean }>(rows: R[], load: { weightLb: number | null; reps: number }): R[] {
+  return rows.map((r) => (r.done ? r : { ...r, weightLb: load.weightLb ?? (r.weightLb === null ? null : 0), reps: load.reps }));
+}
+
+/** Whether a set still to do has another weight or count than this. */
+export function differs(rows: { weightLb: number | null; reps: number; done: boolean }[], load: { weightLb: number | null; reps: number }): boolean {
+  return rows.some((r) => !r.done && ((r.weightLb ?? 0) !== (load.weightLb ?? 0) || r.reps !== load.reps));
 }
 
 export function withReps<R extends { reps: number }>(rows: R[], at: number, reps: number): R[] {
@@ -94,6 +113,11 @@ export function setWeight(flow: WorkoutFlow, at: number, weightLb: number): Work
 
 export function setReps(flow: WorkoutFlow, at: number, reps: number): WorkoutFlow {
   return changeRows(flow, (rows) => withReps(rows, at, reps));
+}
+
+/** Use Val's idea on the sets still to do. */
+export function setLoad(flow: WorkoutFlow, load: { weightLb: number | null; reps: number }): WorkoutFlow {
+  return changeRows(flow, (rows) => withLoad(rows, load));
 }
 
 /** Tick a set, or take the tick back. */

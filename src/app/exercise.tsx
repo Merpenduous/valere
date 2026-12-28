@@ -11,9 +11,10 @@ import { ExerciseCard, newSessionId } from '@/components/workout-logger';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type CardioForm, entrySummary, formFromPlan, fromForm, lastCardioOn, planCardioLabel } from '@/lib/cardio';
-import { type CoachProfile, suggestLoad } from '@/lib/coach';
-import { allDayLogs, cardioLogged, clearDayLog, type DayLog, dayLogsFor, findMove, flowFor, keepMine, type Mine, mineFor, saveDayLog } from '@/lib/day-log';
+import type { CoachProfile } from '@/lib/coach';
+import { allDayLogs, cardioLogged, clearDayLog, type DayLog, dayLogsFor, findMove, flowFor, keepMine, type Mine, mineFor, savedFor, saveDayLog } from '@/lib/day-log';
 import { keepSwap } from '@/lib/keep-plan';
+import { startWith } from '@/lib/last-time';
 import { swapAnswersFrom } from '@/lib/plan';
 import { addRest, type Rest, restSecondsFor, startRest } from '@/lib/rest-timer';
 import { dateKey } from '@/lib/sleep';
@@ -23,10 +24,11 @@ import type { PlanDay, WorkoutSession } from '@/lib/types';
 import {
   addSet,
   goTo,
-  type LoadFor,
+  newRows,
   planNowUses,
   setEffort,
   setLabel,
+  setLoad,
   setReps,
   setsLeft,
   setWeight,
@@ -89,13 +91,8 @@ function close() {
   else router.replace('/');
 }
 
-const loadWith =
-  (history: WorkoutSession[], coach: CoachProfile | null): LoadFor =>
-  (e) =>
-    suggestLoad(history, e.name, e, coach);
-
-/** What is known about someone being logged for. Their history is empty when they don't share it. */
-type Known = { history: WorkoutSession[]; coach: CoachProfile | null };
+/** What is known about someone being logged for. When they don't share their history it is what you logged for them on this phone, or empty. */
+type Known = { history: WorkoutSession[]; coach: CoachProfile | null; shared: boolean };
 
 /** The people to offer, looked up in the background so your own sets never wait for them. */
 function usePeople(store: Store) {
@@ -133,7 +130,7 @@ function Log({ store, data, day, start }: LogProps) {
   const people = usePeople(store);
   const [move, setMove] = useState(start);
   const [who, setWho] = useState(me);
-  const [mine, setMine] = useState<Mine>(() => mineFor(day, me, data.sessions, new Date(), loadWith(data.sessions, data.coach)));
+  const [mine, setMine] = useState<Mine>(() => mineFor(day, me, data.sessions, new Date(), startWith(data.sessions, data.coach)));
   const [logs, setLogs] = useState<Record<string, DayLog>>(() =>
     Object.fromEntries(dayLogsFor(allDayLogs(me), day.id, dateKey(new Date())).filter((l) => l.flow).map((l) => [l.userId, l])),
   );
@@ -146,7 +143,7 @@ function Log({ store, data, day, start }: LogProps) {
   const history = isMe ? data.sessions : (known[who]?.history ?? []);
   const coach = isMe ? data.coach : (known[who]?.coach ?? null);
   const answers = swapAnswersFrom(isMe ? data.profile?.answers : null, coach);
-  const loadFor = loadWith(history, coach);
+  const loadFor = startWith(history, coach);
   const whole = isMe ? mine.flow : logs[who]?.flow;
   const flow = whole ? goTo(whole, findMove(whole, move)) : null;
   const item = flow?.items[flow.index];
@@ -162,12 +159,13 @@ function Log({ store, data, day, start }: LogProps) {
     setWho(userId);
     if (userId === me || known[userId]) return;
     // They may share neither with you. You can still log for them, just without their past weights.
-    const [theirs, profile] = await Promise.all([store.listSessions(userId).catch(() => [] as WorkoutSession[]), store.getCoachProfile(userId).catch(() => null)]);
-    setKnown((k) => ({ ...k, [userId]: { history: theirs, coach: profile } }));
+    const [shared, profile] = await Promise.all([store.listSessions(userId).catch(() => [] as WorkoutSession[]), store.getCoachProfile(userId).catch(() => null)]);
+    const theirs = shared.length ? shared : savedFor(allDayLogs(me), userId, me);
+    setKnown((k) => ({ ...k, [userId]: { history: theirs, coach: profile, shared: shared.length > 0 } }));
     setLogs((all) => {
       if (all[userId]) return all;
       const log = newLog(day, userId, p?.name ?? 'Partner', new Date());
-      return { ...all, [userId]: { ...log, flow: flowFor(mine.flow, loadWith(theirs, profile)) } };
+      return { ...all, [userId]: { ...log, flow: flowFor(mine.flow, startWith(theirs, profile)) } };
     });
   }
 
@@ -233,7 +231,7 @@ function Log({ store, data, day, start }: LogProps) {
         <View style={styles.banner} accessibilityLiveRegion="polite">
           <Text style={styles.bannerText}>
             Logging for {person.name}.
-            {known[who] && !known[who].history.length ? ' Valere can’t see their past workouts, so check the weight suits them.' : ''}
+            {!known[who] || known[who].shared ? '' : known[who].history.length ? ' Filled in from the last time you logged for them here.' : ' Valere can’t see their past workouts, so check the weight suits them.'}
           </Text>
         </View>
       ) : null}
@@ -255,6 +253,7 @@ function Log({ store, data, day, start }: LogProps) {
           }}
           onWeight={(i, w) => change(setWeight(flow, i, w))}
           onReps={(i, n) => change(setReps(flow, i, n))}
+          onLoad={(load) => change(setLoad(flow, load))}
           onAddSet={() => change(addSet(flow))}
           onEffort={(e) => change(setEffort(flow, e))}
           onSwap={(other) => {
@@ -286,7 +285,7 @@ function Log({ store, data, day, start }: LogProps) {
 function Look({ data, day, move }: { data: TodayData; day: PlanDay; move: { name: string; slot: number } }) {
   const ex = day.exercises.find((e) => e.name === move.name) ?? day.exercises[move.slot] ?? day.exercises[0];
   if (!ex) return null;
-  const s = suggestLoad(data.sessions, ex.name, ex, data.coach);
+  const rows = newRows(Math.max(1, ex.sets), startWith(data.sessions, data.coach)(ex));
   return (
     <Screen footer={<Button label="Done" onPress={close} />}>
       <Text style={type.small}>{day.title}</Text>
@@ -301,10 +300,10 @@ function Look({ data, day, move }: { data: TodayData; day: PlanDay; move: { name
           </Text>
         ) : null}
         <HowToLink name={ex.name} cue={ex.cue} />
-        {Array.from({ length: Math.max(1, ex.sets) }, (_, i) => (
+        {rows.map((row, i) => (
           <View key={i} style={styles.line}>
             <Text style={type.heading}>Set {i + 1}</Text>
-            <Text style={[type.body, { flexShrink: 1 }]}>{setLabel({ weightLb: s.weightLb, reps: s.reps }, ex.timed)}</Text>
+            <Text style={[type.body, { flexShrink: 1 }]}>{setLabel(row, ex.timed)}</Text>
           </View>
         ))}
         <Text style={type.small}>Going by your workouts so far. It may change by then.</Text>
@@ -325,7 +324,7 @@ function CardioLog({ store, data, day, index, look }: CardioProps) {
   const [error, setError] = useState<string | null>(null);
   const [logs, setLogs] = useState<Record<string, DayLog>>(() => Object.fromEntries(dayLogsFor(allDayLogs(me), day.id, dateKey(new Date())).map((l) => [l.userId, l])));
   const [forms, setForms] = useState<Record<string, CardioForm>>({});
-  const [mine] = useState(() => mineFor(day, me, data.sessions, new Date(), loadWith(data.sessions, data.coach)));
+  const [mine] = useState(() => mineFor(day, me, data.sessions, new Date(), startWith(data.sessions, data.coach)));
 
   if (!planned) return null;
   const isMe = who === me;

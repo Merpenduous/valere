@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { useHasBarcode } from '@/components/gym-barcode-link';
+import { WorkoutDays } from '@/components/workout-days';
 import { Button, Card, Chip, CoachCard, ErrorText, Loading, ProgressBar, Screen, StatTile } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
@@ -16,9 +17,9 @@ import { useFocusData } from '@/lib/use-async';
 import { weekCount, weekCountLabel, withReason } from '@/lib/you';
 
 /**
- * You: why you train, all your training added up, every workout, your health,
+ * You: why you train, which days you work out, all your training added up, every workout, your health,
  * and the account's own controls. Opened from the top of every tab. How each
- * exercise is going lives on Progress; what changes the plan lives on Plan.
+ * exercise is going lives on Progress; what changes the workouts lives on Plans.
  */
 export default function YouScreen() {
   const store = useStore();
@@ -62,6 +63,10 @@ export default function YouScreen() {
 
       {answers ? <ReasonCard answers={answers} onSaved={reload} /> : null}
 
+      {answers && data?.plan ? (
+        <WorkoutDays plan={data.plan} answers={answers} displayName={data.profile?.displayName ?? ''} sessions={data.sessions} onSaved={reload} />
+      ) : null}
+
       {stats && week ? (
         stats.workouts === 0 ? (
           <CoachCard title="Your training adds up here">
@@ -79,13 +84,13 @@ export default function YouScreen() {
         <Text style={type.heading}>Settings</Text>
         <LinkRow
           title="Gym barcode"
-          sub={hasBarcode ? 'Replace or remove the one saved on this phone.' : 'Scan your gym keytag once, then check in with your phone.'}
+          sub={hasBarcode ? 'Show, replace or remove the one saved on this phone.' : 'Scan your gym keytag once, then check in with your phone.'}
           onPress={() => router.push({ pathname: '/gym-barcode', params: { manage: '1' } })}
         />
         {answers ? (
           <LinkRow
             title="Your age and experience"
-            sub="Val uses these to pick your weights and how fast to add more."
+            sub="Val uses these to suggest your weights and how fast to add more."
             onPress={() => router.push('/about-you')}
           />
         ) : null}

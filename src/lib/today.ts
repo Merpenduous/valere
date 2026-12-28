@@ -6,7 +6,7 @@ import { COMEBACK_DAYS } from './coach';
 import { daysBetween, readTime, weekdayOf } from './days';
 import type { ExtraDay } from './extra-day';
 import { missedDay, type SkippedDays } from './missed';
-import { DAY_NAMES, mondayOf } from './plan';
+import { mondayOf } from './plan';
 import { dayParts, hasRun } from './run-plan';
 import { dateKey } from './sleep';
 import type { Goal, OnboardingAnswers, PlanDay, WeeklyPlan, WorkoutSession } from './types';
@@ -143,23 +143,19 @@ export function pageName(page: DayPage): string {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
-/** A workout someone could do on a day with nothing on it. */
-export type Choice = { day: PlanDay; note: string };
-
 /**
- * The workouts to offer for `date`, the most useful first: the next one coming
- * up, then any missed this week, then the rest. Runs-only days are left out
- * when there is anything else, since runs are placed by the running program.
+ * The workout to put on `date`, a day with nothing on it: the next one coming
+ * up, then one missed this week, then the rest. One done already that week
+ * comes last. Runs are placed by the running program, so a day that is only a
+ * run is used when there is nothing else. Null when the plan is empty.
  */
-export function choicesFor(view: TodayView, plan: WeeklyPlan, sessions: WorkoutSession[], now: Date, date: string): Choice[] {
+export function nextFor(view: TodayView, plan: WeeklyPlan, sessions: WorkoutSession[], now: Date, date: string): PlanDay | null {
   const sameWeek = mondayOf(new Date(`${date}T12:00:00`)) === mondayOf(now);
   const coming = view.pages.filter((p) => p.ahead > 0 && p.day && !p.extra).map((p) => p.day!.id);
   const rank = (d: PlanDay) => (coming.includes(d.id) ? coming.indexOf(d.id) : 10 + d.dayOfWeek);
   const done = (d: PlanDay) => sameWeek && dayDone(d, sessions, now, plan);
   const lifting = plan.days.filter((d) => d.exercises.length > 0);
-  return [...(lifting.length ? lifting : plan.days)]
-    .sort((a, b) => Number(done(a)) - Number(done(b)) || rank(a) - rank(b))
-    .map((day) => ({ day, note: done(day) ? `Done this week` : `${DAY_NAMES[day.dayOfWeek]}’s workout` }));
+  return [...(lifting.length ? lifting : plan.days)].sort((a, b) => Number(done(a)) - Number(done(b)) || rank(a) - rank(b))[0] ?? null;
 }
 
 // ---------- The comeback card's words ----------
@@ -198,7 +194,7 @@ export function comebackWords(
       ...(why ? [why] : []),
       // Modest on purpose: one study had people regain in about five weeks what a ten-week break cost them.
       lifts
-        ? 'Strength usually comes back faster than it was first built. Val picks today’s weights with your time away in mind.'
+        ? 'Strength usually comes back faster than it was first built. Val suggests today’s weights with your time away in mind.'
         : 'Start easy and see how it feels.',
     ],
   };
