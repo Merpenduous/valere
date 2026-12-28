@@ -2,6 +2,7 @@ import { router, Stack, useFocusEffect } from 'expo-router';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, BackHandler, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { PlanQuestion } from '@/components/plan-question';
 import { Button, Card, Chip, CoachCard, ErrorText, Loading, ProgressBar, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
@@ -26,10 +27,11 @@ import {
   toggleLimit,
   toggleTrainingDay,
 } from '@/lib/onboarding-steps';
-import { blackoutsOf, DAY_NAMES } from '@/lib/plan';
+import { fitLines, keepWorkouts, savePlanChange } from '@/lib/keep-plan';
+import { blackoutsOf, DAY_NAMES, scheduleFor } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import { runLabel } from '@/lib/run-program';
-import type { Equipment, Experience, Limitation, Profile, WeeklyPlan } from '@/lib/types';
+import type { Equipment, Experience, Limitation, OnboardingAnswers, Profile, WeeklyPlan } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 const EXPERIENCE: { id: Experience; label: string; desc: string }[] = [
@@ -104,6 +106,8 @@ function Setup({ profile }: { profile: Profile | null }) {
   const [error, setError] = useState<string | null>(null);
   // The plan that was just built, once there is one to show.
   const [built, setBuilt] = useState<WeeklyPlan | null>(null);
+  // The plan someone setting up again already has, while they are asked what becomes of it.
+  const [existing, setExisting] = useState<WeeklyPlan | null>(null);
   const movedAt = useRef(0);
   // Set as soon as the plan is being built, so a second tap in the same moment doesn't build another.
   const building = useRef(false);
@@ -152,13 +156,43 @@ function Setup({ profile }: { profile: Profile | null }) {
     }, [phase, built, step, go]),
   );
 
-  async function finish() {
+  function done(plan: WeeklyPlan) {
+    if (draft.running) {
+      router.replace({ pathname: '/runner', params: { from: 'onboarding' } });
+      return;
+    }
+    setBuilt(plan);
+    setPhase(null);
+    AccessibilityInfo.announceForAccessibility('Your plan is ready.');
+  }
+
+  /** The new answers, with the workouts they already have put on the days they picked. */
+  async function keepMine(plan: WeeklyPlan, answers: OnboardingAnswers) {
+    const sessions = answers.runner ? await store.listSessions() : [];
+    const kept = keepWorkouts(plan, answers, scheduleFor(answers), new Date(), sessions);
+    // If the plan can't be saved, the answers go back to what they were.
+    await savePlanChange(store, { displayName: draft.name.trim(), answers: saved }, kept);
+    setExisting(null);
+    done(kept.plan);
+  }
+
+  /** `replace` once they have said new workouts may take the place of the ones they have. */
+  async function finish(replace = false) {
     if (building.current) return;
     building.current = true;
     setError(null);
     setPhase('saving');
     try {
       const answers = answersFrom(draft, saved);
+      if (!replace) {
+        const plan = await store.getPlan();
+        if (plan) {
+          building.current = false;
+          setPhase(null);
+          setExisting(plan);
+          return;
+        }
+      }
       await store.saveProfile(draft.name.trim(), answers);
       setPhase('building');
       // Only a running program looks at what was logged, to leave this week's finished runs where they were done.
@@ -166,13 +200,7 @@ function Setup({ profile }: { profile: Profile | null }) {
       const plan = await generatePlan(answers, store.social, sessions);
       setPhase('finishing');
       await store.savePlan(plan);
-      if (draft.running) {
-        router.replace({ pathname: '/runner', params: { from: 'onboarding' } });
-        return;
-      }
-      setBuilt(plan);
-      setPhase(null);
-      AccessibilityInfo.announceForAccessibility('Your plan is ready.');
+      done(plan);
     } catch (e) {
       // Back to the last step with every answer still there, so trying again is one tap.
       building.current = false;
@@ -378,7 +406,64 @@ function Setup({ profile }: { profile: Profile | null }) {
           </>
         ) : null}
       </Screen>
+      {existing ? (
+        <KeepOrBuild
+          plan={existing}
+          answers={answersFrom(draft, saved)}
+          limitations={saved?.limitations}
+          onKeep={(answers) => keepMine(existing, answers)}
+          onBuild={async () => {
+            setExisting(null);
+            await finish(true);
+          }}
+          onClose={() => setExisting(null)}
+        />
+      ) : null}
     </>
+  );
+}
+
+/** For someone who already has a plan: their workouts stay unless they say otherwise. */
+function KeepOrBuild({
+  plan,
+  answers,
+  limitations,
+  onKeep,
+  onBuild,
+  onClose,
+}: {
+  plan: WeeklyPlan;
+  answers: OnboardingAnswers;
+  /** The sore spots the plan was made round, which go with the copy. */
+  limitations?: Limitation[];
+  onKeep: (answers: OnboardingAnswers) => Promise<void>;
+  onBuild: () => Promise<void>;
+  onClose: () => void;
+}) {
+  const { fit } = keepWorkouts(plan, answers, scheduleFor(answers), new Date(), []);
+  return (
+    <PlanQuestion
+      title="Keep your workouts?"
+      intro="You already have a plan. Nothing changes until you choose."
+      current={plan}
+      limitations={limitations}
+      choices={[
+        {
+          label: 'Keep my workouts',
+          lines: [...fitLines(fit), 'Val uses your new answers the next time you ask for new workouts.'],
+          working: 'Saving your answers.',
+          run: () => onKeep(answers),
+        },
+        {
+          label: 'Build new workouts',
+          lines: ['Val writes new workouts from your answers. They replace the ones you have, and any exercises you swapped.'],
+          working: 'Val is writing your workouts.',
+          run: onBuild,
+        },
+      ]}
+      cancel="Go back"
+      onClose={onClose}
+    />
   );
 }
 

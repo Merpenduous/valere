@@ -1,7 +1,8 @@
 // Checks firestore.rules against the sharing promises in the app.
 // Run from functions/: npm run test:rules (starts the Firestore emulator).
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { addDoc, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { addDoc, collection, collectionGroup, deleteDoc, deleteField, doc, FieldPath, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
@@ -56,6 +57,18 @@ describe('your own data', () => {
   });
   it('onboarding answers stay private, even from family', async () => {
     await assertFails(getDoc(doc(ben(), 'users/ann/private/profile')));
+  });
+  it('saved plans are yours to add, rename and delete, and nobody else sees them, even in a group that sees your workouts', async () => {
+    const ref = doc(ann(), 'users/ann/private/savedPlans');
+    await assertSucceeds(setDoc(ref, { plans: { p1: { name: 'Winter', plan: { days: [] } } } }, { mergeFields: [new FieldPath('plans', 'p1')] }));
+    await assertSucceeds(setDoc(ref, { plans: { p2: { name: 'Summer', plan: { days: [] } } } }, { mergeFields: [new FieldPath('plans', 'p2')] }));
+    await assertSucceeds(updateDoc(ref, new FieldPath('plans', 'p1', 'name'), 'Cold months'));
+    await assertSucceeds(updateDoc(ref, new FieldPath('plans', 'p2'), deleteField()));
+    assert.deepEqual((await getDoc(ref)).data(), { plans: { p1: { name: 'Cold months', plan: { days: [] } } } });
+    for (const other of [ben(), cat(), dan()]) {
+      await assertFails(getDoc(doc(other, 'users/ann/private/savedPlans')));
+      await assertFails(setDoc(doc(other, 'users/ann/private/savedPlans'), { plans: {} }));
+    }
   });
 });
 
