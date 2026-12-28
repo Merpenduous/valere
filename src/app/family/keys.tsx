@@ -2,12 +2,12 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { CodeText } from '@/components/family/code-input';
 import { big } from '@/components/family/text';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { confirmDestructive } from '@/lib/confirm';
-import { showCode } from '@/lib/family';
 import { familyStoreFor } from '@/lib/family-store';
 import { useFocusData } from '@/lib/use-async';
 
@@ -90,9 +90,7 @@ export default function FamilyKeysScreen() {
         <Card highlight>
           <Text style={big.name}>On your other phone</Text>
           <Text style={big.small}>Sign in to Valere the same way as here, open Family, and type this code. It works for a day, for you only.</Text>
-          <Text style={styles.code} selectable accessibilityLabel={`Code ${shown.code.split('').join(' ')}`}>
-            {showCode(shown.code)}
-          </Text>
+          <CodeText label="Code" code={shown.code} />
         </Card>
       ) : (
         <Button label="Add another phone" variant="outline" loading={busy === 'phone'} disabled={busy !== null} onPress={() => act('phone', async () => setShown({ kind: 'phone', code: (await store.codeForMyPhone(familyId)).code }))} />
@@ -101,16 +99,16 @@ export default function FamilyKeysScreen() {
       <Text style={[type.title, { marginTop: space.md }]} accessibilityRole="header">
         A spare key
       </Text>
-      <Text style={big.body}>
-        If you lose this phone, anyone who can invite people can send you a code and everything comes back. If every phone in the family is lost, only a spare key opens it again. Valere can’t.
-      </Text>
+      {shown?.kind === 'spare' ? null : (
+        <Text style={big.body}>
+          If you lose this phone, anyone who can invite people can send you a code and everything comes back. If every phone in the family is lost, only a spare key opens it again. Valere can’t.
+        </Text>
+      )}
       {shown?.kind === 'spare' ? (
         <Card highlight>
           <Text style={big.name}>Write this down now</Text>
           <Text style={big.small}>It’s shown only this once. Keep it where you keep papers that matter, and not in Valere.</Text>
-          <Text style={styles.code} selectable accessibilityLabel={`Spare key ${shown.code.split('').join(' ')}`}>
-            {showCode(shown.code)}
-          </Text>
+          <CodeText label="Spare key" code={shown.code} />
         </Card>
       ) : organizer ? (
         <Button label={spare ? 'Make a new spare key' : 'Make a spare key'} variant="outline" loading={busy === 'spare'} disabled={busy !== null} onPress={makeSpare} />
@@ -125,5 +123,4 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   phone: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 68, paddingVertical: 8 },
   line: { borderTopWidth: 1, borderTopColor: colors.line },
-  code: { fontSize: 23, fontWeight: '800', letterSpacing: 1, color: colors.ink, textAlign: 'center', paddingVertical: space.sm },
 });

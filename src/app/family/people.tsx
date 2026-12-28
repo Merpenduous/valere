@@ -2,6 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { CodeText } from '@/components/family/code-input';
 import { indexOf, ReportChoices } from '@/components/family/post-card';
 import { Sheet, SheetRow } from '@/components/family/sheet';
 import { big } from '@/components/family/text';
@@ -9,7 +10,7 @@ import { Avatar, Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { confirmDestructive } from '@/lib/confirm';
-import { type Family, type FamilyPerson, inviteMessage, LIMITS, roomLeft, showCode } from '@/lib/family';
+import { type Family, type FamilyPerson, inviteMessage, LIMITS, roomLeft } from '@/lib/family';
 import { enterFamily } from '@/lib/family-enter';
 import { type FamilyStore, familyStoreFor, type Invite } from '@/lib/family-store';
 import { useFocusData } from '@/lib/use-async';
@@ -208,9 +209,7 @@ function InviteCard({ store, family, invite, onNew }: { store: FamilyStore; fami
     <Card highlight>
       <Text style={big.name}>Invite your family</Text>
       <Text style={big.small}>Send this code to family only. It opens everything here, old posts too, and Valere never sees it. It works until {until}, or until someone leaves.</Text>
-      <Text style={styles.code} selectable accessibilityLabel={`Invite code ${invite.code.split('').join(' ')}`}>
-        {showCode(invite.code)}
-      </Text>
+      <CodeText label="Invite code" code={invite.code} />
       <Button label="Send an invite" accessibilityHint="Opens a message with the code and what to do." onPress={() => Share.share({ message: inviteMessage(family, store.userId, invite.code, invite.expiresAt) }).catch(() => undefined)} />
       <Button label="Make a new code" variant="ghost" accessibilityHint="The old code stops working." onPress={onNew} style={{ minHeight: 44 }} />
     </Card>
@@ -231,5 +230,4 @@ const styles = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   person: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: 68, paddingVertical: 8 },
   line: { borderTopWidth: 1, borderTopColor: colors.line },
-  code: { fontSize: 23, fontWeight: '800', letterSpacing: 1, color: colors.ink, textAlign: 'center', paddingVertical: space.sm },
 });
