@@ -57,6 +57,7 @@ function RootNavigator() {
         <Stack.Screen name="run" options={{ gestureEnabled: false }} />
         <Stack.Screen name="sleep" />
         <Stack.Screen name="biometrics" />
+        <Stack.Screen name="scale" />
         <Stack.Screen name="import-weigh-ins" />
         <Stack.Screen name="group/join" options={{ presentation: 'modal' }} />
         <Stack.Screen name="group/log/[userId]" />

@@ -29,6 +29,7 @@ import {
 } from '@/lib/biometrics';
 import { type BioStore, bioStoreFor } from '@/lib/biometrics-store';
 import { confirmDestructive } from '@/lib/confirm';
+import { scaleLink } from '@/lib/scale-link';
 import { useFocusData } from '@/lib/use-async';
 import { sameWeighIn } from '@/lib/weigh-in';
 
@@ -79,6 +80,8 @@ export default function BiometricsScreen() {
         Body & health
       </Text>
       <Tip>Private to you unless you turn on health sharing for a group. Valere never uses them for ads or sells them.</Tip>
+
+      {scaleLink.available ? <Button label="Weigh in with my scale" onPress={() => router.push('/scale')} /> : null}
 
       {GROUPS.map((g) => {
         const metrics = allMetrics(merged).filter((m) => m.group === g);

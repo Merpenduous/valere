@@ -14,6 +14,7 @@ import {
 } from 'firebase/firestore';
 
 import { firebase } from './firebase';
+import { deleteScaleProfile } from './scale-profile';
 import { cleanSleep, type SleepEntry } from './sleep';
 import type { Store } from './store';
 
@@ -71,8 +72,9 @@ export async function deleteSleep(store: Store, night: string): Promise<void> {
 
 // Who else can see health data is chosen per group (users/{uid}.healthGroupIds); see sharing.ts.
 
-/** Deletes every night of sleep, every body measurement and your health settings. */
+/** Deletes every night of sleep, every body measurement, what you told the scale and your health settings. */
 export async function deleteAllHealthData(store: Store): Promise<void> {
+  await deleteScaleProfile(store);
   if (!store.social || !firebase) {
     for (const k of [localKey(store.userId), `valere.biometrics.${store.userId}`]) localStorage.removeItem(k);
     return;

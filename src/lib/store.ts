@@ -218,6 +218,7 @@ export class LocalStore implements Store {
 //                                 and what the person shares with each group (their own choice):
 //                                 progressGroupIds, workoutGroupIds, healthGroupIds, logGroupIds
 // users/{uid}/private/profile     onboarding answers (owner only)
+// users/{uid}/private/scale       height and formula for a smart scale (owner only); see scale-profile.ts
 // users/{uid}/coach/basics        birth year, experience, goals, sore spots (owner writes; groups they
 //                                 share workouts with read), so a shared phone can suggest weights
 // users/{uid}/plans/{id}          weekly plans (owner, and groups they share workouts with)
