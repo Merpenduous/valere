@@ -2,7 +2,7 @@ import { describe, expect, it, jest } from '@jest/globals';
 
 import { firstDayGuide, STOP_LINE, warmUpLine } from '../first-day';
 import { weekParts } from '../run-plan';
-import { backAfterBreak, comebackWords, dayDone, leadingDay, todayCards, type TodayCard, whyLine } from '../today';
+import { backAfterBreak, choicesFor, comebackWords, type DayPage, dayDone, pageName, todayView, whyLine } from '../today';
 import type { CardioEntry, PlanDay, WeeklyPlan, WorkoutSession } from '../types';
 
 jest.mock('../local-storage', () => ({}));
@@ -35,77 +35,129 @@ function did(when: Date, dayId: string | null, cardio?: CardioEntry[]): WorkoutS
 }
 const lastWeek = [did(on(MON - 7), 'day-0'), did(on(WED - 7), 'day-2'), did(on(FRI - 7), 'day-4')];
 
-/** The cards in a few letters: "missed:day-0 rest day:day-2 (early)". */
-function short(c: TodayCard): string {
-  if (c.kind === 'comeback') return `comeback:${c.day.id}${c.freshWeek ? ' (fresh week)' : ''}`;
-  if (c.kind === 'missed') return `missed:${c.day.id}${c.compact ? ' (small)' : ''}`;
-  if (c.kind === 'day') return `${c.nextWeek ? 'next-week' : c.early ? 'next' : 'day'}:${c.day.id}${c.startAbove ? ' (start above)' : ''}`;
-  if (c.kind === 'rest') return `rest${c.did ? ` (did ${c.did.id})` : ''}`;
-  return c.kind;
+type Extra = { skipped?: { week: string; days: string[] }; extras?: { date: string; dayId: string }[] };
+const viewOf = (now: Date, sessions = lastWeek, p = plan(), extra: Extra = {}) => todayView({ plan: p, sessions, now, ...extra });
+/** Today in a few letters: "day-2 | day-4, next-week day-0 | missed day-0". */
+function short(now: Date, sessions = lastWeek, p = plan(), extra: Extra = {}): string {
+  const v = viewOf(now, sessions, p, extra);
+  const [today, ...later] = v.pages;
+  const page = (x: DayPage) => `${x.nextWeek ? 'next-week ' : ''}${x.day?.id ?? 'nothing'}${x.extra ? ' (put here)' : ''}`;
+  return [
+    page(today),
+    later.map(page).join(', '),
+    ...(v.missed ? [`missed ${v.missed.id}`] : []),
+    ...(v.did ? [`did ${v.did.id}`] : []),
+    ...(v.comeback ? [v.comeback.freshWeek ? 'comeback, fresh week' : 'comeback'] : []),
+    ...(v.firstDay ? ['first day'] : []),
+  ].join(' | ');
 }
-const cards = (now: Date, sessions = lastWeek, p = plan(), extra = {}) => todayCards({ plan: p, sessions, now, ...extra }).cards.map(short);
 
-describe('the cards on Today', () => {
-  it('a training day is just the workout, and a rest day says what is next', () => {
-    expect(cards(on(MON))).toEqual(['day:day-0']);
-    expect(cards(on(TUE), [...lastWeek, did(on(MON), 'day-0')])).toEqual(['rest', 'next:day-2']);
-    expect(cards(on(MON), [], plan([]))).toEqual(['empty']);
+describe('today and the pages after it', () => {
+  it('a training day has its workout, a rest day has none, and a swipe goes to the next workout', () => {
+    expect(short(on(MON))).toBe('day-0 | day-2, day-4');
+    expect(short(on(TUE), [...lastWeek, did(on(MON), 'day-0')])).toBe('nothing | day-2, day-4, next-week day-0');
+    expect(short(on(SUN), [...lastWeek, did(on(MON), 'day-0'), did(on(WED), 'day-2'), did(on(FRI), 'day-4')])).toBe('nothing | next-week day-0, next-week day-2, next-week day-4');
   });
 
-  it('a missed workout leads on a rest day and sits under today’s own on a training day', () => {
-    expect(cards(on(TUE))).toEqual(['missed:day-0', 'next:day-2']);
-    expect(cards(on(WED))).toEqual(['day:day-2', 'missed:day-0 (small)']);
-    expect(cards(on(TUE), lastWeek, plan(), { skipped: { week: WEEK, days: ['day-0'] } })).toEqual(['rest', 'next:day-2']);
+  it('names each page by its date', () => {
+    const v = viewOf(on(TUE));
+    expect(v.pages.map((p) => [p.date, p.ahead])).toEqual([['2026-11-24', 0], ['2026-11-25', 1], ['2026-11-27', 3], ['2026-11-30', 6]]);
+    expect(pageName(v.pages[0])).toBe('Today');
+    expect(pageName(v.pages[1])).toBe('Tomorrow');
+    expect(pageName(v.pages[2])).toMatch(/Friday.*27/);
   });
 
-  it('doing the missed one today counts as done on Today and on Plan, and nothing older takes its place', () => {
-    const sessions = [...lastWeek, did(on(TUE), 'day-0')];
-    expect(cards(on(TUE, 20), sessions)).toEqual(['rest (did day-0)', 'next:day-2']);
-    expect(dayDone(plan().days[0], sessions, on(TUE, 20), plan())).toBe(true);
-    expect(weekParts(plan(), sessions, on(TUE, 20))).toMatchObject({ done: 1, total: 3 });
-    // Monday and Wednesday both missed, Wednesday's done on Thursday: Monday is not brought up the same day.
-    expect(cards(on(THU, 20), [...lastWeek, did(on(THU), 'day-2')])).toEqual(['rest (did day-2)', 'next:day-4']);
-    // On a training day today's own is still there to do.
-    expect(cards(on(WED, 20), [...lastWeek, did(on(WED), 'day-0')])).toEqual(['day:day-2']);
+  it('with one workout on the plan, the next page is next week’s', () => {
+    expect(short(on(MON), lastWeek, plan([lifts(MON)]))).toBe('day-0 | next-week day-0');
+    expect(short(on(MON), lastWeek, plan([]))).toBe('nothing | ');
+    expect(viewOf(on(MON), lastWeek, plan([])).empty).toBe(true);
   });
 
-  it('next up is the next one still to do, and next week’s first day is not marked with this week’s work', () => {
+  it('leaves out a workout already done this week, but not next week’s', () => {
     // Wednesday's was done early, on Tuesday, after Monday's.
     const early = [...lastWeek, did(on(MON), 'day-0'), did(on(TUE), 'day-2')];
-    expect(cards(on(TUE, 20), early)).toEqual(['rest (did day-2)', 'next:day-4']);
-    const all = [...lastWeek, did(on(MON), 'day-0'), did(on(WED), 'day-2'), did(on(FRI), 'day-4')];
-    expect(cards(on(SUN), all)).toEqual(['rest', 'next-week:day-0']);
+    expect(short(on(TUE, 20), early)).toBe('nothing | day-4, next-week day-0 | did day-2');
   });
 
-  it('never shows the same workout twice at the end of the week', () => {
-    // One lifting day, missed, and it is also the next day up.
-    expect(cards(on(SUN), lastWeek, plan([lifts(MON)]))).toEqual(['missed:day-0']);
-    expect(cards(on(SAT), lastWeek)).toEqual(['missed:day-4', 'next-week:day-0']);
+  it('works across a clock change and the end of a year', () => {
+    const spring = todayView({ plan: plan(), sessions: [], now: new Date(2027, 2, 13, 23, 30) });
+    expect(spring.pages.map((p) => p.date)).toEqual(['2027-03-13', '2027-03-15', '2027-03-17', '2027-03-19']);
+    const newYear = todayView({ plan: plan(), sessions: [], now: new Date(2026, 11, 31, 22, 0) });
+    expect(newYear.pages.map((p) => p.date)).toEqual(['2026-12-31', '2027-01-01', '2027-01-04', '2027-01-06']);
+  });
+});
+
+describe('a missed workout', () => {
+  it('is offered on a rest day and on a training day, until it is skipped or done', () => {
+    expect(short(on(TUE))).toBe('nothing | day-2, day-4, next-week day-0 | missed day-0');
+    expect(short(on(WED))).toBe('day-2 | day-4, next-week day-0 | missed day-0');
+    expect(short(on(TUE), lastWeek, plan(), { skipped: { week: WEEK, days: ['day-0'] } })).not.toContain('missed');
+    const done = [...lastWeek, did(on(TUE), 'day-0')];
+    expect(short(on(TUE, 20), done)).toBe('nothing | day-2, day-4, next-week day-0 | did day-0');
+    expect(dayDone(plan().days[0], done, on(TUE, 20), plan())).toBe(true);
+    expect(weekParts(plan(), done, on(TUE, 20))).toMatchObject({ done: 1, total: 3 });
   });
 
-  it('on the first day shows the guide and nothing about missed workouts', () => {
+  it('nothing older takes its place on a day they trained', () => {
+    expect(short(on(THU, 20), [...lastWeek, did(on(THU), 'day-2')])).not.toContain('missed');
+    expect(short(on(WED, 20), [...lastWeek, did(on(WED), 'day-0')])).toBe('day-2 | day-4, next-week day-0 | did day-0');
+  });
+
+  it('is not brought up on the first day of a plan', () => {
     const fresh = plan(undefined, { weekStart: WEEK, startedOn: on(THU, 8).toISOString() });
-    expect(cards(on(THU), [], fresh)).toEqual(['firstDay', 'rest', 'next:day-4']);
-    expect(cards(on(FRI), [], fresh)).toEqual(['firstDay', 'day:day-4']);
-    expect(cards(on(SAT), [], fresh)).toEqual(['missed:day-4', 'firstDay', 'next-week:day-0']);
-    // Gone after the first finished workout of any kind.
-    expect(cards(on(SAT), [did(on(FRI), 'day-4')], fresh)).toEqual(['rest', 'next-week:day-0']);
+    expect(short(on(THU), [], fresh)).toBe('nothing | day-4, next-week day-0, next-week day-2 | first day');
+    expect(short(on(SAT), [], fresh)).toContain('missed day-4');
+    expect(short(on(SAT), [did(on(FRI), 'day-4')], fresh)).not.toContain('first day');
+  });
+});
+
+describe('a workout put on a day by hand', () => {
+  const put = (dow: number, dayId: string): Extra => ({ extras: [{ date: `2026-11-${23 + dow}`, dayId }] });
+  const mondayDone = [...lastWeek, did(on(MON), 'day-0')];
+
+  it('fills a day with nothing on it, and is not shown again on its own day', () => {
+    expect(short(on(MON), mondayDone, plan(), put(TUE, 'day-2'))).toBe('day-0 | day-2 (put here), day-4');
+    expect(short(on(TUE), mondayDone, plan(), put(TUE, 'day-2'))).toBe('day-2 (put here) | day-4, next-week day-0');
   });
 
-  it('a break of ten days or more gets the comeback card, and never a missed one', () => {
+  it('next week’s copy of the same workout stays', () => {
+    // Monday's, again on Saturday: the coming Monday still has it.
+    const week = [...mondayDone, did(on(WED), 'day-2')];
+    expect(short(on(FRI), week, plan(), put(SAT, 'day-0'))).toBe('day-4 | day-0 (put here), next-week day-0, next-week day-2');
+  });
+
+  it('a missed one put on a day is no longer called missed', () => {
+    expect(short(on(TUE), lastWeek, plan(), put(TUE, 'day-0'))).toBe('day-0 (put here) | day-2, day-4, next-week day-0');
+  });
+
+  it('never pushes out the day’s own workout, and one that is no longer on the plan is ignored', () => {
+    expect(short(on(WED), mondayDone, plan(), put(WED, 'day-4'))).toBe('day-2 | day-4, next-week day-0');
+    expect(short(on(TUE), mondayDone, plan(), put(TUE, 'day-9'))).toBe('nothing | day-2, day-4, next-week day-0');
+  });
+
+  it('stays on its day once it is done', () => {
+    const done = [...mondayDone, did(on(TUE), 'day-2')];
+    expect(short(on(TUE, 20), done, plan(), put(TUE, 'day-2'))).toBe('day-2 (put here) | day-4, next-week day-0 | did day-2');
+  });
+
+  it('offers the next workout first, then a missed one, then ones already done', () => {
+    const order = (now: Date, sessions: WorkoutSession[], date: string, p = plan()) => choicesFor(viewOf(now, sessions, p), p, sessions, now, date).map((c) => `${c.day.id}${c.note.startsWith('Done') ? ' done' : ''}`);
+    expect(order(on(THU), lastWeek, '2026-11-28')).toEqual(['day-4', 'day-0', 'day-2']);
+    expect(order(on(MON), mondayDone, '2026-11-24')).toEqual(['day-2', 'day-4', 'day-0 done']);
+    // Sunday asks about a new week, where nothing is done yet.
+    expect(order(on(SAT), [...mondayDone, did(on(WED), 'day-2'), did(on(FRI), 'day-4')], '2026-11-30')).toEqual(['day-0', 'day-2', 'day-4']);
+    // Runs are placed by the running program.
+    expect(order(on(THU), lastWeek, '2026-11-27', plan([lifts(MON), runOnly(SAT)]))).toEqual(['day-0']);
+    expect(order(on(THU), lastWeek, '2026-11-27', plan([runOnly(SAT)]))).toEqual(['day-5']);
+  });
+});
+
+describe('back after a long break', () => {
+  it('gets a warm word, and nothing about missed days', () => {
     const last = did(on(THU - 14), 'day-0');
-    expect(cards(on(SAT - 7), [last])).not.toContain('comeback:day-4');
-    expect(cards(on(MON), [last])).toEqual(['comeback:day-0 (fresh week)', 'day:day-0 (start above)']);
-    expect(cards(on(WED), [last])).toEqual(['comeback:day-2', 'day:day-2 (start above)']);
-    expect(cards(on(TUE), [last])).toEqual(['comeback:day-2', 'next:day-2 (start above)']);
-    // Back on Wednesday. Thursday has nothing to say about Monday.
-    expect(cards(on(THU), [last, did(on(WED), 'day-2')])).toEqual(['rest', 'next:day-4']);
-  });
-
-  it('offers cardio on days with nothing planned, and leaves it to Plan on the others', () => {
-    const cardio = (now: Date, p = plan()) => todayCards({ plan: p, sessions: lastWeek, now }).logCardio;
-    expect([MON, TUE, WED, THU, FRI, SAT, SUN].map((d) => cardio(on(d)))).toEqual([false, true, false, true, false, true, true]);
-    expect(cardio(on(TUE), plan([lifts(MON), runOnly(TUE)]))).toBe(false);
+    expect(short(on(MON), [last])).toBe('day-0 | day-2, day-4 | comeback, fresh week');
+    expect(short(on(TUE), [last])).toBe('nothing | day-2, day-4, next-week day-0 | comeback');
+    expect(short(on(THU), [last, did(on(WED), 'day-2')])).toBe('nothing | day-4, next-week day-0, next-week day-2');
   });
 });
 
@@ -113,24 +165,23 @@ describe('a runner’s week', () => {
   const p = plan([lifts(MON), runOnly(TUE), lifts(WED, { cardio: [aRun] }), runOnly(SAT)]);
   const ran = (when: Date, id: string) => did(when, id, [{ machine: 'outdoor', durationSec: 1800, run: { kind: 'easy', source: 'timer', effort: 'right', plannedMinutes: 30 } }]);
 
-  it('keeps run days as they were, with a missed lifting day as a small card under them', () => {
-    expect(cards(on(TUE), lastWeek, p)).toEqual(['day:day-1', 'missed:day-0 (small)']);
-    // A run that wasn't done is never called missed here.
-    expect(cards(on(WED), [...lastWeek, did(on(MON), 'day-0')], p)).toEqual(['day:day-2']);
+  it('has run days as they are, and a run that wasn’t done is never called missed', () => {
+    expect(short(on(TUE), lastWeek, p)).toBe('day-1 | day-2, day-5, next-week day-0 | missed day-0');
+    expect(short(on(WED), [...lastWeek, did(on(MON), 'day-0')], p)).toBe('day-2 | day-5, next-week day-0, next-week day-1');
   });
 
-  it('ticks a day with both once both are done, and next up skips a run already done', () => {
+  it('ticks a day with both once both are done, and skips a run already done', () => {
     const wed = p.days[2];
     const lifted = [...lastWeek, did(on(WED), 'day-2')];
     expect(dayDone(wed, lifted, on(WED, 20), p)).toBe(false);
     const week = [...lifted, ran(on(TUE), 'day-1'), ran(on(WED), 'day-2'), ran(on(SAT), 'day-5')];
     expect(dayDone(wed, week, on(SUN), p)).toBe(true);
-    expect(cards(on(SUN), [...week, did(on(MON), 'day-0')], p)).toEqual(['rest', 'next-week:day-0']);
+    expect(short(on(SUN), [...week, did(on(MON), 'day-0')], p)).toBe('nothing | next-week day-0, next-week day-1, next-week day-2, next-week day-5');
   });
 
   it('counts a run as training, so a runner who runs is not welcomed back', () => {
-    expect(cards(on(MON), [did(on(MON - 30), 'day-0'), ran(on(MON - 2), 'day-5')], p)).toEqual(['day:day-0']);
-    expect(cards(on(TUE), [ran(on(TUE - 20), 'day-1')], p)).toEqual(['comeback:day-1', 'day:day-1 (start above)']);
+    expect(short(on(MON), [did(on(MON - 30), 'day-0'), ran(on(MON - 2), 'day-5')], p)).not.toContain('comeback');
+    expect(short(on(TUE), [ran(on(TUE - 20), 'day-1')], p)).toContain('comeback');
   });
 });
 
@@ -163,15 +214,6 @@ describe('back after a break', () => {
     expect(comebackWords(true, null, true).title).toBe('A fresh week');
     // A day that is only a run has no weights to talk about.
     expect(comebackWords(true, null, false).lines.join(' ')).not.toMatch(/weight|strength/i);
-  });
-});
-
-describe('a start button outside the cards', () => {
-  it('opens the workout the screen leads with', () => {
-    const lead = (now: Date, sessions: WorkoutSession[]) => leadingDay(todayCards({ plan: plan(), sessions, now }))?.id;
-    expect(lead(on(TUE), lastWeek)).toBe('day-0');
-    expect(lead(on(WED), lastWeek)).toBe('day-2');
-    expect(leadingDay({ cards: [{ kind: 'empty' }], logCardio: true })).toBeNull();
   });
 });
 

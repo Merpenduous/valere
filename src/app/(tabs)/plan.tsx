@@ -69,8 +69,8 @@ export default function PlanScreen() {
   const plan = data?.plan;
   if (!plan) {
     return (
-      <Screen tab={{ label: 'Plan', icon: 'plan' }}>
-        <Text style={type.display}>Your plan</Text>
+      <Screen tab={{ label: 'Plans', icon: 'plan' }}>
+        <Text style={type.display}>Plans</Text>
         <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
         <Button label="Set up my plan" onPress={() => router.push('/onboarding')} />
         {logCardio()}
@@ -225,12 +225,12 @@ export default function PlanScreen() {
   }
 
   return (
-    <Screen tab={{ label: 'Plan', icon: 'plan' }}>
+    <Screen tab={{ label: 'Plans', icon: 'plan' }}>
       <View style={styles.headRow}>
         <View>
           <Text style={type.small}>Week of {weekLabel(thisWeek)}</Text>
           <Text style={type.display} accessibilityRole="header">
-            Your plan
+            Plans
           </Text>
         </View>
         <View style={{ alignItems: 'flex-end', gap: space.sm }}>

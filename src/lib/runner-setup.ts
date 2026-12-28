@@ -170,7 +170,7 @@ export function validateRunnerForm(
   } else if (blackoutsOf(answers).includes(day)) {
     issues.push({
       field: 'longRunDay',
-      message: `${DAY_NAMES[day]} is blacked out. Pick another day for your long run, or bring ${DAY_NAMES[day]} back on the Plan tab.`,
+      message: `${DAY_NAMES[day]} is blacked out. Pick another day for your long run, or bring ${DAY_NAMES[day]} back on the Plans tab.`,
     });
   }
   return issues;

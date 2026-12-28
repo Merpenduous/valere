@@ -1,0 +1,454 @@
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+
+import { CardioFields } from '@/components/cardio-fields';
+import { HowToLink } from '@/components/how-to-link';
+import { PersonPills } from '@/components/person-pills';
+import { RestBar } from '@/components/rest-bar';
+import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
+import { ExerciseCard, newSessionId } from '@/components/workout-logger';
+import { colors, space, type } from '@/constants/theme';
+import { useStore } from '@/lib/auth';
+import { type CardioForm, entrySummary, formFromPlan, fromForm, lastCardioOn, planCardioLabel } from '@/lib/cardio';
+import { type CoachProfile, suggestLoad } from '@/lib/coach';
+import { allDayLogs, cardioLogged, clearDayLog, type DayLog, dayLogsFor, findMove, flowFor, keepMine, type Mine, mineFor, saveDayLog } from '@/lib/day-log';
+import { keepSwap } from '@/lib/keep-plan';
+import { swapAnswersFrom } from '@/lib/plan';
+import { addRest, type Rest, restSecondsFor, startRest } from '@/lib/rest-timer';
+import { dateKey } from '@/lib/sleep';
+import type { Store } from '@/lib/store';
+import { exerciseOpened, forgetToday, keepToday, keptToday, loadPeople, loadToday, type Person, type TodayData } from '@/lib/today-data';
+import type { PlanDay, WorkoutSession } from '@/lib/types';
+import {
+  addSet,
+  goTo,
+  type LoadFor,
+  planNowUses,
+  setEffort,
+  setLabel,
+  setReps,
+  setsLeft,
+  setWeight,
+  swapMove,
+  toggleSet,
+  type WorkoutFlow,
+} from '@/lib/workout-flow';
+
+type Params = {
+  day: string;
+  /** The move: its name, and its place on the plan day. */
+  name?: string;
+  slot?: string;
+  /** Planned cardio instead of a move: its place on the plan day. */
+  cardio?: string;
+  /** A workout on another day: look, but nothing to tick. */
+  look?: string;
+};
+
+/** One exercise from Today: its sets, weight and reps (or time), for you or for someone you log for. */
+export default function ExerciseScreen() {
+  const params = useLocalSearchParams<Params>();
+  const store = useStore();
+  const [data, setData] = useState<TodayData | null>(() => keptToday(store));
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => exerciseOpened(), []);
+  useEffect(() => {
+    if (data) return;
+    let live = true;
+    loadToday(store).then(
+      (d) => {
+        if (!live) return;
+        keepToday(store, d);
+        setData(d);
+      },
+      (e) => live && setError(e instanceof Error ? e.message : 'Could not load. Try again.'),
+    );
+    return () => {
+      live = false;
+    };
+  }, [data, store]);
+
+  const day = data?.plan?.days.find((d) => d.id === params.day);
+  if (error || (data && !day)) {
+    return (
+      <Screen footer={<Button label="Back" onPress={close} />}>
+        <CoachCard title="Can’t open that exercise">{error ?? 'Your plan has changed since.'}</CoachCard>
+      </Screen>
+    );
+  }
+  if (!data || !day) return <Loading />;
+  if (params.cardio !== undefined) return <CardioLog store={store} data={data} day={day} index={Number(params.cardio) || 0} look={params.look === '1'} />;
+  const move = { name: params.name ?? day.exercises[0]?.name ?? '', slot: Number(params.slot) || 0 };
+  return params.look === '1' ? <Look data={data} day={day} move={move} /> : <Log store={store} data={data} day={day} start={move} />;
+}
+
+function close() {
+  if (router.canGoBack()) router.back();
+  else router.replace('/');
+}
+
+const loadWith =
+  (history: WorkoutSession[], coach: CoachProfile | null): LoadFor =>
+  (e) =>
+    suggestLoad(history, e.name, e, coach);
+
+/** What is known about someone being logged for. Their history is empty when they don't share it. */
+type Known = { history: WorkoutSession[]; coach: CoachProfile | null };
+
+/** The people to offer, looked up in the background so your own sets never wait for them. */
+function usePeople(store: Store) {
+  const [people, setPeople] = useState<Person[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadPeople(store).then(
+      (list) => live && setPeople(list),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [store]);
+  return people;
+}
+
+const doneOf = (flow: WorkoutFlow | null | undefined, move: { name: string; slot: number }): string | null => {
+  const rows = flow?.items[findMove(flow, move)]?.rows ?? [];
+  const done = rows.filter((r) => r.done).length;
+  return done ? `${done} of ${rows.length}` : null;
+};
+
+const notAllowed = (p: Person) => `${p.name} hasn’t let you log for them yet. They can turn on “Let them log for me” for your group, on their own Partners tab.`;
+
+/** The start of what is kept on the phone for someone, for one workout. */
+function newLog(day: PlanDay, userId: string, name: string, now: Date): DayLog {
+  return { v: 1, date: dateKey(now), dayId: day.id, title: day.title, userId, name, sessionId: newSessionId(), startedAt: now.toISOString(), flow: null, cardio: {}, unsaved: false, savedAt: now.toISOString() };
+}
+
+type LogProps = { store: Store; data: TodayData; day: PlanDay; start: { name: string; slot: number } };
+
+function Log({ store, data, day, start }: LogProps) {
+  const me = store.userId;
+  const people = usePeople(store);
+  const [move, setMove] = useState(start);
+  const [who, setWho] = useState(me);
+  const [mine, setMine] = useState<Mine>(() => mineFor(day, me, data.sessions, new Date(), loadWith(data.sessions, data.coach)));
+  const [logs, setLogs] = useState<Record<string, DayLog>>(() =>
+    Object.fromEntries(dayLogsFor(allDayLogs(me), day.id, dateKey(new Date())).filter((l) => l.flow).map((l) => [l.userId, l])),
+  );
+  const [known, setKnown] = useState<Record<string, Known>>({});
+  const [rest, setRest] = useState<Rest | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+
+  const isMe = who === me;
+  const person = people?.find((p) => p.userId === who);
+  const history = isMe ? data.sessions : (known[who]?.history ?? []);
+  const coach = isMe ? data.coach : (known[who]?.coach ?? null);
+  const answers = swapAnswersFrom(isMe ? data.profile?.answers : null, coach);
+  const loadFor = loadWith(history, coach);
+  const whole = isMe ? mine.flow : logs[who]?.flow;
+  const flow = whole ? goTo(whole, findMove(whole, move)) : null;
+  const item = flow?.items[flow.index];
+
+  async function pick(userId: string) {
+    setNote(null);
+    const p = people?.find((x) => x.userId === userId);
+    if (p && !p.allowed) {
+      setNote(notAllowed(p));
+      return;
+    }
+    setRest(null);
+    setWho(userId);
+    if (userId === me || known[userId]) return;
+    // They may share neither with you. You can still log for them, just without their past weights.
+    const [theirs, profile] = await Promise.all([store.listSessions(userId).catch(() => [] as WorkoutSession[]), store.getCoachProfile(userId).catch(() => null)]);
+    setKnown((k) => ({ ...k, [userId]: { history: theirs, coach: profile } }));
+    setLogs((all) => {
+      if (all[userId]) return all;
+      const log = newLog(day, userId, p?.name ?? 'Partner', new Date());
+      return { ...all, [userId]: { ...log, flow: flowFor(mine.flow, loadWith(theirs, profile)) } };
+    });
+  }
+
+  function change(next: WorkoutFlow) {
+    const now = new Date();
+    if (isMe) {
+      setMine(keepMine(day, me, mine, next, now, newSessionId));
+      return;
+    }
+    const log = logs[who];
+    if (!log) return;
+    const first = !log.unsaved && !log.flow?.items.some((i) => i.rows.some((r) => r.done));
+    const kept: DayLog = {
+      ...log,
+      flow: next,
+      startedAt: first ? now.toISOString() : log.startedAt,
+      unsaved: next.items.some((i) => i.rows.some((r) => r.done)) || Object.keys(log.cardio).length > 0,
+      savedAt: now.toISOString(),
+    };
+    saveDayLog(me, kept);
+    setLogs({ ...logs, [who]: kept });
+  }
+
+  const at = mine.flow.items.findIndex((i) => i.exercise.name.toLowerCase() === move.name.toLowerCase());
+  const next = mine.flow.items[(at < 0 ? findMove(mine.flow, move) : at) + 1] ?? null;
+
+  function goNext() {
+    if (!next) return;
+    setNote(null);
+    setMove({ name: next.exercise.name, slot: next.slot });
+  }
+
+  return (
+    <Screen
+      footer={
+        <>
+          {rest ? (
+            <RestBar key={rest.startedAt} rest={rest} onMore={() => setRest((r) => (r ? addRest(r, Date.now(), 30) : r))} onDone={() => setRest(null)} />
+          ) : null}
+          <View style={styles.foot}>
+            <Button label="Done" variant={next ? 'outline' : 'primary'} accessibilityHint="Back to Today. What you ticked is kept." onPress={close} style={{ flex: 1 }} />
+            {next ? <Button label="Next exercise" accessibilityHint={next.exercise.name} onPress={goNext} style={{ flex: 2 }} /> : null}
+          </View>
+        </>
+      }>
+      <Text style={type.small}>{day.title}</Text>
+      {store.social ? (
+        <PersonPills
+          me={me}
+          people={people ?? []}
+          who={who}
+          note={(id) => doneOf(id === me ? mine.flow : logs[id]?.flow, move)}
+          onPick={pick}
+          onAdd={people && !people.length ? () => router.dismissTo('/partners') : undefined}
+        />
+      ) : null}
+      {note ? (
+        <Text style={type.body} accessibilityLiveRegion="polite">
+          {note}
+        </Text>
+      ) : null}
+      {!isMe && person ? (
+        <View style={styles.banner} accessibilityLiveRegion="polite">
+          <Text style={styles.bannerText}>
+            Logging for {person.name}.
+            {known[who] && !known[who].history.length ? ' Valere can’t see their past workouts, so check the weight suits them.' : ''}
+          </Text>
+        </View>
+      ) : null}
+      {flow && item && whole ? (
+        <ExerciseCard
+          key={`${who}-${item.slot}-${item.exercise.name}`}
+          item={item}
+          flow={flow}
+          setsFirst
+          first={isMe && item.slot === 0}
+          history={history}
+          coach={coach}
+          answers={answers}
+          forName={isMe ? undefined : person?.name}
+          onToggle={(i) => {
+            const row = item.rows[i];
+            change(toggleSet(flow, i));
+            setRest(row.done || setsLeft(flow) <= 1 ? null : startRest(Date.now(), restSecondsFor({ ...item.exercise, weightLb: row.weightLb })));
+          }}
+          onWeight={(i, w) => change(setWeight(flow, i, w))}
+          onReps={(i, n) => change(setReps(flow, i, n))}
+          onAddSet={() => change(addSet(flow))}
+          onEffort={(e) => change(setEffort(flow, e))}
+          onSwap={(other) => {
+            const kept = item.rows.filter((r) => r.done).length;
+            change(swapMove(flow, other, loadFor));
+            setMove({ name: other.name, slot: item.slot });
+            setNote(kept ? `Swapped for today. What was done of ${item.exercise.name} is kept.` : 'Swapped for today.');
+          }}
+          onKeep={
+            isMe && item.from
+              ? async () => {
+                  const from = item.from?.name ?? '';
+                  const plan = await keepSwap(store, day.id, item.slot, from, item.exercise);
+                  keepToday(store, { ...data, plan });
+                  change(planNowUses(flow, item.slot, item.exercise.name));
+                  setNote(`${item.exercise.name} is in your plan now, in place of ${from}.`);
+                }
+              : undefined
+          }
+        />
+      ) : (
+        <Loading />
+      )}
+    </Screen>
+  );
+}
+
+/** A move on a workout that isn't today's: what to expect, and nothing to tick by mistake. */
+function Look({ data, day, move }: { data: TodayData; day: PlanDay; move: { name: string; slot: number } }) {
+  const ex = day.exercises.find((e) => e.name === move.name) ?? day.exercises[move.slot] ?? day.exercises[0];
+  if (!ex) return null;
+  const s = suggestLoad(data.sessions, ex.name, ex, data.coach);
+  return (
+    <Screen footer={<Button label="Done" onPress={close} />}>
+      <Text style={type.small}>{day.title}</Text>
+      <Card>
+        <Text style={[type.display, { fontSize: 24 }]} accessibilityRole="header">
+          {ex.name}
+        </Text>
+        {ex.cue ? (
+          <Text style={type.body}>
+            <Text style={{ fontWeight: '700' }}>Cue: </Text>
+            {ex.cue}
+          </Text>
+        ) : null}
+        <HowToLink name={ex.name} cue={ex.cue} />
+        {Array.from({ length: Math.max(1, ex.sets) }, (_, i) => (
+          <View key={i} style={styles.line}>
+            <Text style={type.heading}>Set {i + 1}</Text>
+            <Text style={[type.body, { flexShrink: 1 }]}>{setLabel({ weightLb: s.weightLb, reps: s.reps }, ex.timed)}</Text>
+          </View>
+        ))}
+        <Text style={type.small}>Going by your workouts so far. It may change by then.</Text>
+      </Card>
+    </Screen>
+  );
+}
+
+type CardioProps = { store: Store; data: TodayData; day: PlanDay; index: number; look: boolean };
+
+/** Planned cardio: its time, and whatever the machine showed. */
+function CardioLog({ store, data, day, index, look }: CardioProps) {
+  const me = store.userId;
+  const planned = day.cardio?.[index];
+  const people = usePeople(store);
+  const [who, setWho] = useState(me);
+  const [note, setNote] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [logs, setLogs] = useState<Record<string, DayLog>>(() => Object.fromEntries(dayLogsFor(allDayLogs(me), day.id, dateKey(new Date())).map((l) => [l.userId, l])));
+  const [forms, setForms] = useState<Record<string, CardioForm>>({});
+  const [mine] = useState(() => mineFor(day, me, data.sessions, new Date(), loadWith(data.sessions, data.coach)));
+
+  if (!planned) return null;
+  const isMe = who === me;
+  const log = logs[who] ?? null;
+  const base = isMe ? mine.base : null;
+  const logged = cardioLogged(day, index, log, base);
+  // Already in the history: that is where it is changed, so it is never added twice.
+  const saved = logged !== null && !log?.cardio[index];
+  const form = forms[who] ?? log?.cardio[index] ?? formFromPlan({ ...planned, run: null });
+  const person = people?.find((p) => p.userId === who);
+
+  function keep(cardio: Record<string, CardioForm>) {
+    const now = new Date();
+    const old = logs[who] ?? { ...newLog(day, who, isMe ? 'You' : (person?.name ?? 'Partner'), now), sessionId: (isMe && mine.sessionId) || newSessionId() };
+    const anything = Object.keys(cardio).length > 0 || (old.flow?.items.some((i) => i.rows.some((r) => r.done)) ?? false);
+    const next: DayLog = { ...old, cardio, unsaved: anything, savedAt: now.toISOString() };
+    if (anything) saveDayLog(me, next);
+    else clearDayLog(me, who, day.id);
+    setLogs({ ...logs, [who]: next });
+  }
+
+  function add() {
+    const res = fromForm(form);
+    if ('error' in res) return setError(res.error);
+    keep({ ...(log?.cardio ?? {}), [index]: form });
+    close();
+  }
+
+  const title = (
+    <>
+      <Text style={type.small}>{day.title}</Text>
+      <Text style={[type.display, { fontSize: 24 }]} accessibilityRole="header">
+        {planned.name}
+      </Text>
+    </>
+  );
+
+  if (look) {
+    return (
+      <Screen footer={<Button label="Done" onPress={close} />}>
+        {title}
+        <Card>
+          <Text style={type.body}>{planCardioLabel(planned)}</Text>
+          {planned.cue ? <Tip>{planned.cue}</Tip> : null}
+          <HowToLink machine={planned.machine} name={planned.name} cue={planned.cue} />
+        </Card>
+      </Screen>
+    );
+  }
+
+  return (
+    <Screen
+      footer={
+        <>
+          {saved ? null : <Button label={log?.cardio[index] ? 'Save the change' : 'Add it to the workout'} onPress={add} />}
+          {log?.cardio[index] && log.unsaved ? (
+            <Button
+              label="Take it out"
+              variant="ghost"
+              onPress={() => {
+                const { [index]: _gone, ...rest } = log.cardio;
+                keep(rest);
+                close();
+              }}
+            />
+          ) : (
+            <Button label={saved ? 'Done' : 'Cancel'} variant={saved ? 'primary' : 'ghost'} onPress={close} />
+          )}
+          <ErrorText>{error}</ErrorText>
+        </>
+      }>
+      {title}
+      {store.social ? (
+        <PersonPills
+          me={me}
+          people={people ?? []}
+          who={who}
+          note={() => null}
+          onPick={(id) => {
+            const p = people?.find((x) => x.userId === id);
+            setError(null);
+            setNote(p && !p.allowed ? notAllowed(p) : null);
+            if (!p || p.allowed) setWho(id);
+          }}
+        />
+      ) : null}
+      {note ? <Text style={type.body}>{note}</Text> : null}
+      {!isMe && person ? (
+        <View style={styles.banner}>
+          <Text style={styles.bannerText}>Logging for {person.name}.</Text>
+        </View>
+      ) : null}
+      {saved && logged ? (
+        <Card>
+          <Text style={type.heading}>Saved with today’s workout</Text>
+          <Text style={type.body}>{entrySummary(logged)}</Text>
+          {base ? (
+            <Button label="Fix it" variant="outline" onPress={() => {
+                forgetToday();
+                router.replace({ pathname: '/session/[id]', params: { id: base.id } });
+              }} style={{ minHeight: 48 }} />
+          ) : null}
+        </Card>
+      ) : (
+        <CardioFields
+          key={who}
+          form={form}
+          title={form.machine === planned.machine ? planned.name : undefined}
+          cue={form.machine === planned.machine ? planned.cue : undefined}
+          last={isMe ? lastCardioOn(data.sessions, form.machine) : null}
+          onChange={(f) => {
+            setError(null);
+            setForms({ ...forms, [who]: f });
+          }}
+        />
+      )}
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  foot: { flexDirection: 'row', gap: space.sm },
+  banner: { backgroundColor: colors.green, borderRadius: 14, paddingHorizontal: space.md, paddingVertical: 10 },
+  bannerText: { fontSize: 14, lineHeight: 20, fontWeight: '600', color: '#FFFFFF' },
+  line: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: space.md, borderTopWidth: 1, borderTopColor: colors.line },
+});

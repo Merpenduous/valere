@@ -18,6 +18,8 @@ const ICONS = {
   down: { ios: 'arrowtriangle.down.fill', android: 'arrow_drop_down', web: 'arrow_drop_down' },
   plus: { ios: 'plus', android: 'add', web: 'add' },
   back: { ios: 'chevron.left', android: 'arrow_back', web: 'arrow_back' },
+  left: { ios: 'chevron.left', android: 'chevron_left', web: 'chevron_left' },
+  right: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
   swap: { ios: 'arrow.triangle.2.circlepath', android: 'refresh', web: 'refresh' },
   camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
   barcode: { ios: 'barcode', android: 'barcode', web: 'barcode' },

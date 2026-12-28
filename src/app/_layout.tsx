@@ -77,6 +77,7 @@ function Screens() {
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="onboarding" />
         <Stack.Screen name="workout" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="exercise" options={{ presentation: 'modal' }} />
         <Stack.Screen name="finish" />
         <Stack.Screen name="cardio" />
         <Stack.Screen name="first-day" />

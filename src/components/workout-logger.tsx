@@ -311,18 +311,21 @@ type CardProps = {
   coach: CoachProfile | null;
   answers: SwapAnswers | null;
   forName?: string;
+  /** The sets come right under the name, with the advice below them. For when one exercise was opened to be logged. */
+  setsFirst?: boolean;
   onToggle(at: number): void;
   onWeight(at: number, weightLb: number): void;
   onReps(at: number, reps: number): void;
   onAddSet(): void;
   onEffort(effort: Effort): void;
   onSwap(next: PlanExercise): void;
-  onLater(): void;
+  /** Left out where there is no "next" to put it after. */
+  onLater?(): void;
   onKeep?(): Promise<void>;
 };
 
 /** The move being done: how to do it, its sets, and what to do when its machine is taken. */
-function ExerciseCard({ item, flow, first, history, coach, answers, forName, onToggle, onWeight, onReps, onAddSet, onEffort, onSwap, onLater, onKeep }: CardProps) {
+export function ExerciseCard({ item, flow, first, history, coach, answers, forName, setsFirst, onToggle, onWeight, onReps, onAddSet, onEffort, onSwap, onLater, onKeep }: CardProps) {
   const [swapping, setSwapping] = useState(false);
   const [keeping, setKeeping] = useState(false);
   const [keepError, setKeepError] = useState<string | null>(null);
@@ -334,11 +337,10 @@ function ExerciseCard({ item, flow, first, history, coach, answers, forName, onT
   // The move this one replaced comes first, so a swap is easy to take back.
   const similar = answers && canSwap(flow) ? alternativesFor(ex, { id: '', dayOfWeek: 0, title: '', exercises: flow.items.map((i) => i.exercise) }, answers) : [];
   const choices = item.from && canSwap(flow) ? [item.from, ...similar.filter((c) => c.name !== item.from?.name).slice(0, 2)] : similar;
-  const showLater = canDoLater(flow);
+  const showLater = onLater !== undefined && canDoLater(flow);
 
-  return (
-    <Card>
-      <Text style={[type.display, { fontSize: 24 }]}>{ex.name}</Text>
+  const about = (
+    <>
       <Text style={type.body}>
         <Text style={{ fontWeight: '700' }}>Cue: </Text>
         {ex.cue}
@@ -396,7 +398,7 @@ function ExerciseCard({ item, flow, first, history, coach, answers, forName, onT
               onPress={() => setSwapping(true)}
             />
           ) : null}
-          {showLater ? <ActionPill label="Do it later" hint="Moves this exercise to the end of the workout." onPress={onLater} /> : null}
+          {showLater && onLater ? <ActionPill label="Do it later" hint="Moves this exercise to the end of the workout." onPress={onLater} /> : null}
         </View>
       ) : null}
 
@@ -410,7 +412,10 @@ function ExerciseCard({ item, flow, first, history, coach, answers, forName, onT
           <Button label="Add your age so Val can pace your weights" variant="ghost" onPress={() => router.push('/about-you')} />
         )
       ) : null}
-
+    </>
+  );
+  const sets = (
+    <>
       <SetList
         rows={item.rows}
         last={lastSetsFor(history, ex.name)}
@@ -422,6 +427,16 @@ function ExerciseCard({ item, flow, first, history, coach, answers, forName, onT
       />
       <EffortAsk item={item} forName={forName} onEffort={onEffort} />
       <Button label="+ Add set" variant="ghost" onPress={onAddSet} />
+    </>
+  );
+
+  return (
+    <Card>
+      <Text style={[type.display, { fontSize: 24 }]} accessibilityRole="header">
+        {ex.name}
+      </Text>
+      {setsFirst ? sets : about}
+      {setsFirst ? about : sets}
     </Card>
   );
 }

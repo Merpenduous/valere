@@ -3,7 +3,8 @@ import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { Loading } from '@/components/ui';
 import { WorkoutLogger } from '@/components/workout-logger';
 import { useStore } from '@/lib/auth';
-import { replaceExercise, swapAnswersFrom, todaysDay } from '@/lib/plan';
+import { keepSwap } from '@/lib/keep-plan';
+import { swapAnswersFrom, todaysDay } from '@/lib/plan';
 import { dayParts, hasRun, runRoute } from '@/lib/run-plan';
 import { useFocusData } from '@/lib/use-async';
 
@@ -41,11 +42,7 @@ export default function WorkoutScreen() {
       loggedBy={store.userId}
       onCancel={() => router.back()}
       onKeepSwap={async (slot, from, next) => {
-        // Read the plan again: it may have changed since this workout was opened.
-        const now = await store.getPlan();
-        const old = now?.days.find((d) => d.id === day.id)?.exercises[slot];
-        if (!now || old?.name !== from) throw new Error('The plan has changed.');
-        await store.savePlan(replaceExercise(now, day.id, slot, { ...next, sets: old.sets }));
+        await keepSwap(store, day.id, slot, from, next);
       }}
       onSave={async (session) => {
         await store.saveSession(session);

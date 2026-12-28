@@ -42,10 +42,11 @@ function writeLocal(userId: string, entries: SleepEntry[]) {
   localStorage.setItem(localKey(userId), JSON.stringify(entries));
 }
 
-export async function listSleep(store: Store, userId = store.userId): Promise<SleepEntry[]> {
-  if (!store.social || !firebase) return readLocal(userId).sort((a, b) => (a.night < b.night ? 1 : -1));
+/** Saved nights, the latest first. */
+export async function listSleep(store: Store, userId = store.userId, count = MAX_NIGHTS): Promise<SleepEntry[]> {
+  if (!store.social || !firebase) return readLocal(userId).sort((a, b) => (a.night < b.night ? 1 : -1)).slice(0, count);
   const snap = await getDocs(
-    query(collection(firebase.db, 'users', userId, 'sleep'), orderBy('night', 'desc'), limit(MAX_NIGHTS)),
+    query(collection(firebase.db, 'users', userId, 'sleep'), orderBy('night', 'desc'), limit(count)),
   );
   return snap.docs.map((d) => {
     const { updatedAt: _ignored, ...rest } = d.data();

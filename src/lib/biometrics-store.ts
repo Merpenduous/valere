@@ -18,6 +18,8 @@ import type { Store } from './store';
  */
 export interface BioStore {
   load(): Promise<BioData>;
+  /** Only the latest readings, for Today, which is opened many times a day. */
+  loadRecent(): Promise<BioData>;
   save(entry: BioEntry): Promise<void>;
   /** Saves many readings together, like everything from one weigh-in. */
   saveMany(entries: BioEntry[]): Promise<void>;
@@ -30,6 +32,8 @@ export interface BioStore {
 
 // A weigh-in on a smart scale is up to five readings, so this is over five years of daily ones, for the chart to zoom out to.
 const MAX_READINGS = 10000;
+/** A weigh-in is up to five readings, so this is about a month of daily ones. */
+const RECENT_READINGS = 150;
 /** A Firestore batch holds 500 writes. */
 const BATCH = 400;
 
@@ -44,8 +48,16 @@ class FirestoreBioStore implements BioStore {
     return collection(firebase!.db, 'users', this.uid, 'biometrics');
   }
 
-  async load(): Promise<BioData> {
-    const snap = await getDocs(query(this.col, orderBy('at', 'desc'), limit(MAX_READINGS)));
+  load() {
+    return this.newest(MAX_READINGS);
+  }
+
+  loadRecent() {
+    return this.newest(RECENT_READINGS);
+  }
+
+  private async newest(count: number): Promise<BioData> {
+    const snap = await getDocs(query(this.col, orderBy('at', 'desc'), limit(count)));
     return parseBioData({ v: 1, custom: [], entries: snap.docs.map((d) => ({ ...d.data(), id: d.id })) });
   }
 
@@ -100,6 +112,10 @@ class LocalBioStore implements BioStore {
   }
 
   async load() {
+    return this.read();
+  }
+
+  async loadRecent() {
     return this.read();
   }
 

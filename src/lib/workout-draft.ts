@@ -28,6 +28,8 @@ export type WorkoutDraftV2 = {
   /** The moves as they are being done. `flow.planNames` is what ties the draft to the plan day. */
   flow: WorkoutFlow;
   savedAt: string;
+  /** Sets were ticked from Today. Ones left unfinished are saved the next day instead of dropped (see day-log.ts). */
+  fromToday?: boolean;
 };
 
 export type WorkoutDraft = WorkoutDraftV1 | WorkoutDraftV2;
@@ -150,7 +152,11 @@ function dropOldDraft(userId: string, loggedBy: string, dayId: string): void {
 
 export function saveDraft(userId: string, loggedBy: string, draft: WorkoutDraftV2): void {
   try {
-    localStorage.setItem(dayDraftKey(userId, loggedBy, draft.planDayId), JSON.stringify(draft));
+    const key = dayDraftKey(userId, loggedBy, draft.planDayId);
+    const before = readRaw(key) as Loose<WorkoutDraftV2> | null;
+    // Carrying on with it on the workout screen doesn't change where it began.
+    const fromToday = draft.fromToday || (before?.fromToday === true && before.sessionId === draft.sessionId);
+    localStorage.setItem(key, JSON.stringify(fromToday ? { ...draft, fromToday: true } : draft));
     dropOldDraft(userId, loggedBy, draft.planDayId);
   } catch {
     // Storage full or unavailable: the workout still works, it just won't resume.

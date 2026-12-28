@@ -16,8 +16,8 @@ export function useHasBarcode(): boolean {
   return has;
 }
 
-/** One tap to the big barcode. Nothing at all until one is saved. */
-export function GymBarcodeLink() {
+/** One tap to the big barcode. Nothing at all until one is saved. `compact` sits beside a heading. */
+export function GymBarcodeLink({ compact }: { compact?: boolean }) {
   if (!useHasBarcode()) return null;
   return (
     <Pressable
@@ -25,9 +25,9 @@ export function GymBarcodeLink() {
       accessibilityLabel="Show my gym barcode"
       accessibilityHint="Opens it big, ready to scan at the front desk."
       onPress={() => router.push('/gym-barcode')}
-      style={({ pressed }) => [styles.link, pressed && { opacity: 0.85 }]}>
+      style={({ pressed }) => [styles.link, compact && styles.compact, pressed && { opacity: 0.85 }]}>
       <Icon name="barcode" color={colors.blue} size={22} />
-      <Text style={styles.text}>Show my gym barcode</Text>
+      <Text style={styles.text}>{compact ? 'Gym barcode' : 'Show my gym barcode'}</Text>
     </Pressable>
   );
 }
@@ -57,5 +57,6 @@ const styles = StyleSheet.create({
     gap: space.sm,
     backgroundColor: colors.blueSoft,
   },
+  compact: { paddingHorizontal: space.md, borderRadius: 24 },
   text: { flexShrink: 1, fontSize: 15, fontWeight: '700', color: colors.blue },
 });

@@ -2,11 +2,11 @@
 // them to more or fewer days, saying in plain words what that does, and
 // putting a saved plan back. Pure functions and one save, no network, so it
 // behaves the same signed in and signed out.
-import { DAY_NAMES, mondayOf, moveDays, scheduleDays } from './plan';
+import { DAY_NAMES, mondayOf, moveDays, replaceExercise, scheduleDays } from './plan';
 import { ruledRationale, stripRuns, withLiftDays } from './run-plan';
 import { runnerPlan } from './runner-setup';
 import type { Store } from './store';
-import type { OnboardingAnswers, PlanDay, Profile, WeeklyPlan, WorkoutSession } from './types';
+import type { OnboardingAnswers, PlanDay, PlanExercise, Profile, WeeklyPlan, WorkoutSession } from './types';
 
 /** The workouts of a plan: its days without the runs, which the running program places afresh each week. */
 export function workoutsOf(plan: Pick<WeeklyPlan, 'days'>): PlanDay[] {
@@ -65,7 +65,7 @@ function gap(a: number, b: number): number {
 /**
  * Someone's own workouts on the days they picked, every move left as it is.
  *
- *  - As many days as workouts: they keep their order, as the Plan tab has always done.
+ *  - As many days as workouts: they keep their order, as the Plans tab has always done.
  *  - Fewer days: as many different workouts as fit are kept (a workout that is
  *    in the week twice gives way first), and among those, the ones whose day
  *    was picked again. The rest come off.
@@ -176,7 +176,7 @@ function withThisWeeksRuns(plan: WeeklyPlan, answers: OnboardingAnswers, today: 
 
 /**
  * What to save when the training days change and the workouts are kept. With
- * the same number of days this is what the Plan tab has always done. With
+ * the same number of days this is what the Plans tab has always done. With
  * more or fewer it is `fitWorkouts`, and the week counts from today, so a day
  * that has only just been added is never called missed.
  */
@@ -257,4 +257,18 @@ export async function savePlanChange(
     if (profile.answers) await store.saveProfile(profile.displayName, profile.answers).catch(() => undefined);
     throw e;
   }
+}
+
+/**
+ * Puts a move swapped in part-way through a workout in the plan for good. The
+ * plan is read again first, since it may have changed since the workout was
+ * opened. Returns the plan as saved.
+ */
+export async function keepSwap(store: Pick<Store, 'getPlan' | 'savePlan'>, dayId: string, slot: number, from: string, next: PlanExercise): Promise<WeeklyPlan> {
+  const now = await store.getPlan();
+  const old = now?.days.find((d) => d.id === dayId)?.exercises[slot];
+  if (!now || old?.name !== from) throw new Error('The plan has changed.');
+  const plan = replaceExercise(now, dayId, slot, { ...next, sets: old.sets });
+  await store.savePlan(plan);
+  return plan;
 }

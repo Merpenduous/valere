@@ -394,7 +394,7 @@ function Setup({ profile }: { profile: Profile | null }) {
             ) : (
               <Field
                 title="Training for a run?"
-                sub="Optional. Val can add a running program around your lifting days. You can also set this up later from the Plan tab.">
+                sub="Optional. Val can add a running program around your lifting days. You can also set this up later from the Plans tab.">
                 <Chip
                   label="Yes, set up my running plan next"
                   description="A first 5K, 5K, 10K or half marathon"
@@ -549,7 +549,7 @@ function PlanReady({ plan, again }: { plan: WeeklyPlan; again: boolean }) {
           ))}
         </Card>
       ) : null}
-      <Tip>Every move has a how-to guide. Your whole week is on the Plan tab, and you can swap any exercise there.</Tip>
+      <Tip>Every move has a how-to guide. Your whole week is on the Plans tab, and you can swap any exercise there.</Tip>
     </Screen>
   );
 }

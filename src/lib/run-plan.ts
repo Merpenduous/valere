@@ -240,10 +240,10 @@ export function runsReplaceCardio(plan: WeeklyPlan): WeeklyPlan {
   return { ...plan, days: plan.days.map((d) => (hasRun(d) ? { ...d, cardio: (d.cardio ?? []).filter((c) => c.run) } : d)) };
 }
 
-// ---------- Changes made on the Plan tab ----------
+// ---------- Changes made on the Plans tab ----------
 
 /**
- * What to save when a day is blacked out or brought back on the Plan tab:
+ * What to save when a day is blacked out or brought back on the Plans tab:
  * the answers with the new blacked-out days, and the plan with the runs
  * placed again around them (null when the plan does not change). Runs never
  * sit on a blacked-out day. A run already done this week is left where it
@@ -263,7 +263,7 @@ export function withBlackouts(
 }
 
 /**
- * What to save when the lifting days are changed on the Plan tab. With the
+ * What to save when the lifting days are changed on the Plans tab. With the
  * same number of days the workouts move to the days picked and a runner's
  * runs are placed around them again (done runs stay where they were done).
  * A different number of days needs new workouts: `plan` is then null and the
