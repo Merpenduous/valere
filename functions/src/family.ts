@@ -36,7 +36,9 @@ export const MAX_MEMBERS = 40;
 export const INVITE_DAYS = 7;
 /** A code for another phone of your own. */
 const OWN_INVITE_DAYS = 1;
-const MAX_PHONES = 5;
+const MAX_PHONES = 8;
+/** Stands where a person's id would, for the spare key: it outlasts whoever made it. */
+const SPARE = 'spare';
 const JOIN_TRIES_PER_DAY = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REASONS = ['unkind', 'unsafe', 'sexual', 'stranger', 'other'];
@@ -115,7 +117,7 @@ function phoneFrom(value: unknown, uid: string, epoch: number, kind: Phone['kind
   const p = (value ?? {}) as Record<string, unknown>;
   return {
     id: idFrom(p.id, 'phone'),
-    phone: { uid, kind, pub: sealed(p.pub, 'phone', 100), epoch, card: sealed(p.card, 'phone'), sealed: kind === 'spare' ? sealed(p.sealed, 'phone') : '', addedAt: new Date().toISOString() },
+    phone: { uid: kind === 'spare' ? SPARE : uid, kind, pub: sealed(p.pub, 'phone', 100), epoch, card: sealed(p.card, 'phone'), sealed: kind === 'spare' ? sealed(p.sealed, 'phone') : '', addedAt: new Date().toISOString() },
   };
 }
 
@@ -212,10 +214,17 @@ export const openFamilyInvite = onCall(async (req) => {
   return { familyId: invite.get('familyId') as string, epoch: invite.get('epoch') as number, sealed: invite.get('sealed') as string, member: family.memberIds.includes(uid) };
 });
 
-/** Adds one of a person's phones. Past the most a person may have, the oldest makes way: it keeps working until the key next changes. */
+/** Refuses a phone id that is already someone else's, or the spare key's: writing over one would lock its owner out. */
+async function mayUse(tx: Transaction, ref: DocumentReference, id: string, phone: Phone) {
+  const there = await tx.get(ref.collection('phones').doc(id));
+  if (there.exists && (there.get('uid') !== phone.uid || there.get('kind') !== phone.kind)) throw new HttpsError('already-exists', 'That didn’t work. Try again.');
+}
+
+/** Adds one of a person's phones. Past the most a person may have, the oldest makes way. If that one is still in use, it puts itself back (lib/family-keys). */
 async function addPhone(tx: Transaction, ref: DocumentReference, id: string, phone: Phone): Promise<() => void> {
+  await mayUse(tx, ref, id, phone);
   const theirs = await tx.get(ref.collection('phones').where('uid', '==', phone.uid));
-  const others = theirs.docs.filter((d) => d.id !== id && d.get('kind') === phone.kind).sort((a, b) => String(a.get('addedAt')).localeCompare(String(b.get('addedAt'))));
+  const others = theirs.docs.filter((d) => d.id !== id).sort((a, b) => String(a.get('addedAt')).localeCompare(String(b.get('addedAt'))));
   return () => {
     others.slice(0, Math.max(0, others.length - MAX_PHONES + 1)).forEach((d) => tx.delete(d.ref));
     tx.set(ref.collection('phones').doc(id), phone);
@@ -272,10 +281,14 @@ export const addFamilyPhone = onCall(async (req) => {
   const { id, phone } = phoneFrom(req.data?.phone, uid, epoch, kind);
   const ref = familyRef(idFrom(req.data?.familyId, 'familyId'));
   await db().runTransaction(async (tx) => {
-    const family = await upToDate(tx, ref, uid, epoch);
+    const family = asFamily(await tx.get(ref));
+    if (!family?.memberIds.includes(uid)) throw new HttpsError('not-found', 'That family could not be found.');
+    // Also while the key waits to be changed: a phone that has to do that must be on the list first.
+    if (family.keyEpoch !== epoch) throw keyMoved();
     if (kind === 'spare') {
       if (!family.organizerIds.includes(uid)) throw new HttpsError('permission-denied', 'Only a family organizer can do that.');
       // One at a time: a new one replaces the old.
+      await mayUse(tx, ref, id, phone);
       const old = await tx.get(ref.collection('phones').where('kind', '==', 'spare'));
       old.docs.forEach((d) => tx.delete(d.ref));
       tx.set(ref.collection('phones').doc(id), phone);
@@ -291,6 +304,11 @@ export const addFamilyPhone = onCall(async (req) => {
  * member's phone made the new key and sealed it for each phone that stays, so
  * this server passes it on without seeing it. Every invite code stops working,
  * since what it opens is out of date.
+ *
+ * A phone's card may turn out not to be the family's; whoever finds that drops
+ * it. This server can't tell a good card from a bad one, or a real key from
+ * nonsense, so it limits when a key may change instead: when someone has gone,
+ * when a person shuts out a phone of their own, or when an organizer says so.
  */
 export const newFamilyKey = onCall(async (req) => {
   const uid = uidOf(req);
@@ -305,10 +323,10 @@ export const newFamilyKey = onCall(async (req) => {
     if (family.keyEpoch + 1 !== epoch) throw keyMoved();
     const phones = await tx.get(ref.collection('phones'));
     const close = await closeInvites(tx, ref);
+    const ownPhone = phones.docs.some((p) => drop.has(p.id) && p.get('uid') === uid);
+    if (!family.rekey && !ownPhone && !family.organizerIds.includes(uid)) throw new HttpsError('permission-denied', 'An organizer needs to do that.');
     for (const p of phones.docs) {
-      const owner = p.get('uid') as string;
-      if (drop.has(p.id) || !family.memberIds.includes(owner)) {
-        if (family.memberIds.includes(owner) && owner !== uid && !family.organizerIds.includes(uid)) throw new HttpsError('permission-denied', 'An organizer needs to do that.');
+      if (drop.has(p.id) || (p.get('kind') !== 'spare' && !family.memberIds.includes(p.get('uid') as string))) {
         tx.delete(p.ref);
         continue;
       }
@@ -353,7 +371,8 @@ export const newFamilyInvite = onCall(async (req) => {
     const open = await tx.get(invitesOf(ref));
     // One code for the family and one for each person's own phones. A new one replaces the old.
     open.docs.filter((d) => (d.get('forUid') ?? null) === (own ? uid : null)).forEach((d) => tx.delete(d.ref));
-    tx.set(db().collection('familyInvites').doc(id), { familyId: ref.id, epoch, sealed: box, forUid: own ? uid : null, expiresAt });
+    // Never over another family's.
+    tx.create(db().collection('familyInvites').doc(id), { familyId: ref.id, epoch, sealed: box, forUid: own ? uid : null, expiresAt });
     if (!own) tx.set(inviteRef(ref), { shown, epoch, expiresAt });
   });
   return { expiresAt: expiresAt.toDate().toISOString() };

@@ -194,6 +194,8 @@ describe('the family’s key', () => {
     await fails(zed.call('openFamilyInvite', { invite: code }), 'not-found');
     await assert.rejects(postWithPhoto(pip, fid));
     await fails(invite(nan, fid), 'aborted');
+    // A phone that has to change it can get on the list first.
+    await pip.call('addFamilyPhone', { familyId: fid, epoch: 1, phone: device(pip) });
     // Any phone that is still in may change it, once.
     await rekey(pip, fid);
     assert.deepEqual([(await family(fid)).keyEpoch, (await family(fid)).rekey], [2, false]);
@@ -210,7 +212,8 @@ describe('the family’s key', () => {
     const zed = await person('Zed');
     await fails(rekey(zed, fid), 'not-found');
     // A phone that was added meanwhile must not be forgotten.
-    await fails(rekey(pip, fid, { leaveOut: [ona.phone] }), 'aborted');
+    await fails(rekey(nan, fid, { leaveOut: [ona.phone] }), 'aborted');
+    await fails(rekey(pip, fid), 'permission-denied');
     await fails(rekey(pip, fid, { drop: [ona.phone] }), 'permission-denied');
     await rekey(pip, fid, { drop: [pip.phone] });
     await rekey(nan, fid, { drop: [ona.phone] });
@@ -229,10 +232,19 @@ describe('the family’s key', () => {
     await add('tablet');
     await fails(add('late', { epoch: 2 }), 'aborted');
     await fails(zed.call('addFamilyPhone', { familyId: fid, epoch: 1, phone: device(zed) }), 'not-found');
-    for (const id of ['c', 'd', 'e', 'f']) await add(id);
+    // Nobody writes over another person's phone, or the spare key.
+    await fails(add(ona.phone), 'already-exists');
+    for (const id of ['c', 'd', 'e', 'f', 'g', 'h', 'i']) await add(id);
     const theirs = Object.entries(await phones(fid)).filter(([, p]) => p.uid === pip.uid).map(([id]) => id);
-    // Five at most: the oldest makes way.
-    assert.deepEqual(theirs.sort(), ['c', 'd', 'e', 'f', 'tablet']);
+    // Eight at most: the oldest makes way.
+    assert.deepEqual(theirs.sort(), ['c', 'd', 'e', 'f', 'g', 'h', 'i', 'tablet']);
+  });
+  it('an invite never lands on top of another family’s', async () => {
+    const [nan, zed] = [await person('Nan'), await person('Zed')];
+    const [mine, theirs] = [await create(nan), await create(zed)];
+    const id = await invite(nan, mine);
+    await assert.rejects(zed.call('newFamilyInvite', { familyId: theirs, epoch: 1, invite: id, sealed: box('x'), shown: box('x') }));
+    assert.equal((await admin.doc(`familyInvites/${id}`).get()).get('familyId'), mine);
   });
   it('one spare key at a time, made by an organizer, kept through a change', async () => {
     const { nan, pip, fid } = await robins();
@@ -240,6 +252,10 @@ describe('the family’s key', () => {
     await fails(spare(pip, 's1'), 'permission-denied');
     await spare(nan, 's1');
     await spare(nan, 's2');
+    await fails(nan.call('addFamilyPhone', { familyId: fid, epoch: 1, phone: device(nan, 's2') }), 'already-exists');
+    await fails(spare(nan, pip.phone), 'already-exists');
+    // It outlasts the person who made it.
+    await nan.call('leaveFamily', { familyId: fid });
     await rekey(pip, fid);
     const spares = Object.entries(await phones(fid)).filter(([, p]) => p.kind === 'spare');
     assert.deepEqual(spares.map(([id, p]) => [id, p.epoch]), [['s2', 2]]);
