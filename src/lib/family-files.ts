@@ -20,7 +20,7 @@ export async function mediaHeaders(fresh = false): Promise<Record<string, string
   return { Authorization: `Firebase ${token}` };
 }
 
-export async function uploadFile(path: string, m: PickedMedia, onProgress: (bytes: number) => void): Promise<void> {
+export async function uploadFile(path: string, m: PickedMedia, onProgress: (bytes: number) => void, signal?: AbortSignal): Promise<void> {
   const url = `${mediaBase}?uploadType=media&name=${encodeURIComponent(path)}`;
   let status = 0;
   try {
@@ -30,6 +30,9 @@ export async function uploadFile(path: string, m: PickedMedia, onProgress: (byte
       headers: { ...(await mediaHeaders()), 'Content-Type': m.contentType },
       mimeType: m.contentType,
       onProgress: (p) => onProgress(p.bytesSent),
+      signal,
+      // The iPhone's other kind waits for a signal to come back, for hours, without saying so.
+      sessionType: 'foreground',
     });
     status = res.status;
   } catch {
@@ -42,11 +45,6 @@ export function sendError(status: number, kind: PickedMedia['kind']): string {
   const what = kind === 'video' ? 'video' : 'picture';
   if (status === 401 || status === 403) return `Your ${what} couldn’t be added. Your family’s space may be full, or you may have left it.`;
   return `Your ${what} didn’t send. Check your signal and try again. Nothing was posted.`;
-}
-
-/** Takes back a file whose post never went out. */
-export async function deleteUpload(path: string): Promise<void> {
-  await fetch(`${mediaBase}/${encodeURIComponent(path)}`, { method: 'DELETE', headers: await mediaHeaders() });
 }
 
 const folder = () => new Directory(Paths.cache, 'family');
@@ -64,7 +62,7 @@ async function localCopy(path: string, onProgress?: (part: number) => void): Pro
     idempotent: true,
     onProgress: (p) => (p.totalBytes > 0 ? onProgress?.(p.bytesWritten / p.totalBytes) : undefined),
   });
-  part.move(file);
+  await part.move(file);
   return file;
 }
 

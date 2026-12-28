@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { indexOf, PostCard, ReportSheet } from '@/components/family/post-card';
+import { indexOf, PostCard, ReportChoices } from '@/components/family/post-card';
 import { Sheet, SheetRow } from '@/components/family/sheet';
 import { big } from '@/components/family/text';
 import { Icon } from '@/components/icon';
@@ -10,7 +10,7 @@ import { Avatar, Button, CoachCard, ErrorText, Loading, Screen } from '@/compone
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { confirmDestructive } from '@/lib/confirm';
-import { canDelete, type FamilyComment, LIMITS, NOTHING_HIDDEN, visiblePosts, whenPosted } from '@/lib/family';
+import { canDelete, type FamilyComment, LIMITS, type ReportReason, visiblePosts, whenPosted } from '@/lib/family';
 import { familyStoreFor } from '@/lib/family-store';
 import { useFocusData } from '@/lib/use-async';
 
@@ -25,7 +25,7 @@ export default function FamilyPostScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const { data, error, loading, reload, setData } = useFocusData(async () => {
     if (!store) return null;
-    const [family, post, hidden] = await Promise.all([store.get(familyId), store.getPost(familyId, postId), store.hidden().catch(() => NOTHING_HIDDEN)]);
+    const [family, post, hidden] = await Promise.all([store.get(familyId), store.getPost(familyId, postId), store.hidden()]);
     return { family, post, hidden, now: new Date() };
   });
 
@@ -101,7 +101,7 @@ type CommentProps = {
   mine: boolean;
   deletable: boolean;
   onDelete: () => Promise<unknown>;
-  onReport: (reason: Parameters<React.ComponentProps<typeof ReportSheet>['onReport']>[0]) => Promise<unknown>;
+  onReport: (reason: ReportReason) => Promise<unknown>;
   onBlock: () => Promise<unknown>;
 };
 
@@ -134,27 +134,32 @@ function Comment({ comment, name, when, color, mine, deletable, onDelete, onRepo
       <Pressable accessibilityRole="button" accessibilityLabel={`More about ${mine ? 'your' : `${name}’s`} reply`} onPress={() => setMenu('menu')} style={styles.more}>
         <Icon name="more" color={colors.muted} size={22} />
       </Pressable>
-      {menu === 'menu' ? (
-        <Sheet title={mine ? 'Your reply' : `${name}’s reply`} onClose={() => setMenu(null)}>
-          {deletable ? (
-            <SheetRow
-              label="Delete this reply"
-              danger
-              onPress={async () => {
-                setMenu(null);
-                if (await confirmDestructive('Delete this reply?', 'It goes for everyone. This can’t be undone.')) await act(onDelete);
-              }}
-            />
-          ) : null}
-          {mine ? null : (
+      {menu ? (
+        <Sheet title={menu === 'report' ? 'What’s wrong with this reply?' : mine ? 'Your reply' : `${name}’s reply`} onClose={() => setMenu(null)}>
+          {menu === 'report' ? (
+            <ReportChoices onReport={(reason) => act(() => onReport(reason), 'Reported. Thank you.')} />
+          ) : (
             <>
-              <SheetRow label="Report this reply" sub="Tells the people who run Valere." onPress={() => setMenu('report')} />
-              <SheetRow label={`Block ${name}`} sub={`You won’t see anything ${name} posts. They aren’t told.`} onPress={() => act(onBlock)} />
+              {deletable ? (
+                <SheetRow
+                  label="Delete this reply"
+                  danger
+                  onPress={async () => {
+                    setMenu(null);
+                    if (await confirmDestructive('Delete this reply?', 'It goes for everyone. This can’t be undone.')) await act(onDelete);
+                  }}
+                />
+              ) : null}
+              {mine ? null : (
+                <>
+                  <SheetRow label="Report this reply" sub="Tells the people who run Valere." onPress={() => setMenu('report')} />
+                  <SheetRow label={`Block ${name}`} sub={`You won’t see anything ${name} posts. They aren’t told.`} onPress={() => act(onBlock)} />
+                </>
+              )}
             </>
           )}
         </Sheet>
       ) : null}
-      {menu === 'report' ? <ReportSheet what="this reply" onClose={() => setMenu(null)} onReport={(reason) => act(() => onReport(reason), 'Reported. Thank you.')} /> : null}
     </View>
   );
 }

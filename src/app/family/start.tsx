@@ -26,7 +26,7 @@ export default function StartFamily() {
     setError(null);
     try {
       const { familyId } = await store.create(family, name, agreed);
-      router.replace({ pathname: '/family/people', params: { familyId } });
+      router.replace({ pathname: '/family/people', params: { familyId, fresh: '1' } });
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not start it. Try again.');
       setBusy(false);

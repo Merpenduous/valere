@@ -62,7 +62,7 @@ npx eas-cli@latest build --profile development --platform ios
 
 ## 6. Pictures and videos for the family space
 
-Needed once, before the family functions are deployed (two of them watch the storage bucket, and a deploy fails without one).
+Needed once, before the family functions are deployed (three of them use the storage bucket, and a deploy fails without one).
 
 1. Firebase console → **Storage → Get started**. Pick **us-central1**: it matches the functions and has the free allowance. The place can't be changed later.
 2. Deploy the rules, the indexes and the functions, before the app update goes out:
@@ -70,8 +70,12 @@ Needed once, before the family functions are deployed (two of them watch the sto
    firebase deploy --only firestore,storage,functions
    ```
    The first time, the CLI asks to let the storage rules read Firestore. Say yes: that is how a file checks who is in the family.
-3. Make an alert for reports. Google Cloud console → **Logging → Logs Explorer**, search for `jsonPayload.message="Family report"`, then **Create alert** and pick your email. Read them in Firestore under `familyReports`, and set `status` to `closed` when done.
+3. Make an alert for reports. Google Cloud console → **Logging → Logs Explorer**, search for `jsonPayload.message="Family report"`, then **Create alert** and pick your email. Read them in Firestore under `familyReports`, and set `status` to `closed` when done. Copies of reported files are in Storage under `familyReports/`. Closed reports are deleted a year after they were made.
 4. Set a budget alert (Google Cloud console → **Billing → Budgets & alerts**).
+
+5. Check on the real project that links close, which the emulator can't show: post a picture, open its file in the console and copy its download URL, remove any member from that family, and open the URL in a private window. It should be refused.
+
+`tidyFamilies` runs once a day (Cloud Scheduler) and finishes clean-ups that were cut short.
 
 Limits: 4 pictures (4 MB each, about 0.5 MB in practice) or 1 video (60 seconds, 150 MB) a post, 10 GB and 40 people a family, 5 families a person. They live in `src/lib/family.ts`, `firestore.rules`, `storage.rules` and `functions/src/family.ts`, and a test checks they agree.
 

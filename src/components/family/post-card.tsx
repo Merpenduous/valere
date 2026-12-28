@@ -5,7 +5,7 @@ import { Icon } from '@/components/icon';
 import { Avatar, Button, Card, ErrorText } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { confirmDestructive } from '@/lib/confirm';
-import { canDelete, type Family, type FamilyPost, type ReactionId, reactionCount, REACTIONS, REPORT_REASONS, tapReaction, whenPosted, whoReacted } from '@/lib/family';
+import { canDelete, type Family, type FamilyPost, type ReactionId, reactionCount, REACTIONS, REPORT_REASONS, type ReportReason, tapReaction, whenPosted, whoReacted } from '@/lib/family';
 import type { FamilyStore } from '@/lib/family-store';
 
 import { PostMedia } from './media';
@@ -130,36 +130,43 @@ export function PostCard({ store, family, post, now, onChange, onGone, onOpen }:
         </>
       ) : null}
 
-      {menu === 'menu' ? (
-        <Sheet title={mine ? 'Your post' : `${name}’s post`} onClose={() => setMenu(null)}>
-          {canDelete(post.authorId, family, me) ? <SheetRow label="Delete this post" danger onPress={remove} /> : null}
-          {mine ? null : (
+      {/* One panel whose contents change: an iPhone won't open a second one while the first is closing. */}
+      {menu ? (
+        <Sheet title={menu === 'report' ? 'What’s wrong with this post?' : mine ? 'Your post' : `${name}’s post`} onClose={() => setMenu(null)}>
+          {menu === 'report' ? (
+            <ReportChoices onReport={(reason) => act(() => store.report(family.id, { postId: post.id }, reason))} />
+          ) : (
             <>
-              <SheetRow label="Report this post" sub="Tells the people who run Valere, and hides it from you." onPress={() => setMenu('report')} />
-              <SheetRow
-                label={`Block ${name}`}
-                sub={`You won’t see anything ${name} posts. They aren’t told. You can undo this under People.`}
-                onPress={() => act(() => store.setBlocked(post.authorId, true))}
-              />
+              {canDelete(post.authorId, family, me) ? <SheetRow label="Delete this post" danger onPress={remove} /> : null}
+              {mine ? null : (
+                <>
+                  <SheetRow label="Report this post" sub="Tells the people who run Valere, and hides it from you." onPress={() => setMenu('report')} />
+                  <SheetRow
+                    label={`Block ${name}`}
+                    sub={`You won’t see anything ${name} posts. They aren’t told. You can undo this under People.`}
+                    onPress={() => act(() => store.setBlocked(post.authorId, true))}
+                  />
+                </>
+              )}
             </>
           )}
         </Sheet>
       ) : null}
-      {menu === 'report' ? <ReportSheet what="this post" onClose={() => setMenu(null)} onReport={(reason) => act(() => store.report(family.id, { postId: post.id }, reason))} /> : null}
     </Card>
   );
 }
 
-export function ReportSheet({ what, onClose, onReport }: { what: string; onClose: () => void; onReport: (reason: (typeof REPORT_REASONS)[number]['id']) => void }) {
+/** What to report, inside a Sheet. */
+export function ReportChoices({ onReport }: { onReport: (reason: ReportReason) => void }) {
   return (
-    <Sheet title={`What’s wrong with ${what}?`} onClose={onClose}>
+    <>
       <Text style={big.small}>
         The people who run Valere will see what you report and who sent it. Your family isn’t told. If someone is in danger right now, call your local emergency number first.
       </Text>
       {REPORT_REASONS.map((r) => (
         <SheetRow key={r.id} label={r.label} onPress={() => onReport(r.id)} />
       ))}
-    </Sheet>
+    </>
   );
 }
 

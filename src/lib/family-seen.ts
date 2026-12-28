@@ -1,5 +1,6 @@
-// What this phone remembers about the family space: how far you've read, and
-// that you just posted. Never leaves the phone.
+// What this phone remembers about the family space: how far you've read, whom
+// you've blocked, and that you just posted.
+import { type FamilyHidden, NOTHING_HIDDEN } from './family';
 import './local-storage';
 
 const seenKey = (userId: string) => `valere.family.seen.${userId}`;
@@ -45,4 +46,18 @@ export function takePosted(userId: string): string | null {
   const id = localStorage.getItem(postedKey(userId));
   if (id) localStorage.removeItem(postedKey(userId));
   return id;
+}
+
+const hiddenKey = (userId: string) => `valere.family.hidden.${userId}`;
+
+export function keepHidden(userId: string, hidden: FamilyHidden) {
+  localStorage.setItem(hiddenKey(userId), JSON.stringify(hidden));
+}
+
+export function keptHidden(userId: string): FamilyHidden {
+  try {
+    return { ...NOTHING_HIDDEN, ...(JSON.parse(localStorage.getItem(hiddenKey(userId)) ?? '{}') as Partial<FamilyHidden>) };
+  } catch {
+    return NOTHING_HIDDEN;
+  }
 }

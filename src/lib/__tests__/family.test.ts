@@ -190,6 +190,15 @@ describe('blanking where a video was filmed', () => {
     const r = run(box('ftyp', 'qt  ') + box('mdat', 'x'.repeat(5000), true) + box('moov', '-33.8568+151.2153/'));
     expect([r.count, r.after.slice(-18)]).toEqual([1, '-00.0000+000.0000/']);
   });
+  it('blanks the other ways a place is written', () => {
+    const loci = '\0\0\0\0' + '\x15\xc7' + 'Home\0' + '\0' + '\xff\xa9\x66\x66' + '\0\x25\x19\x99' + '\0\0\0\x64' + 'earth\0\0';
+    const r = run(box('moov', box('udta', box('loci', loci) + box('name', 'Clip'))) + box('uuid', 'xmp exif:GPSLatitude="37,7.404N" exif:GPSLongitude="86,32.59W" and then, a good way further on, made="2026"'));
+    expect(r.count).toBe(3);
+    expect(r.after).not.toMatch(/Home|37,7|86,32|\xa9\x66/);
+    expect(r.after).toContain('Clip');
+    expect(r.after).toContain('made="2026"');
+    expect(r.after).toHaveLength(r.before.length);
+  });
   it('leaves a video with no place as it was', () => {
     const r = run(box('ftyp', 'mp42') + box('moov', 'nothing + here - or 1.2.3/ there') + box('mdat', 'x'));
     expect([r.count, r.after]).toEqual([0, r.before]);

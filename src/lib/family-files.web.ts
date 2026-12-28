@@ -13,12 +13,13 @@ export async function mediaHeaders(fresh = false): Promise<Record<string, string
   return { Authorization: `Firebase ${token}` };
 }
 
-export async function uploadFile(path: string, m: PickedMedia, onProgress: (bytes: number) => void): Promise<void> {
+export async function uploadFile(path: string, m: PickedMedia, onProgress: (bytes: number) => void, signal?: AbortSignal): Promise<void> {
   const body = await (await fetch(m.uri)).blob();
   const res = await fetch(`${mediaBase}?uploadType=media&name=${encodeURIComponent(path)}`, {
     method: 'POST',
     headers: { ...(await mediaHeaders()), 'Content-Type': m.contentType },
     body,
+    signal,
   });
   if (!res.ok) throw new Error(sendError(res.status, m.kind));
   onProgress(m.bytes);
@@ -26,10 +27,6 @@ export async function uploadFile(path: string, m: PickedMedia, onProgress: (byte
 
 export function sendError(status: number, kind: PickedMedia['kind']): string {
   return `Your ${kind === 'video' ? 'video' : 'picture'} didn’t send (${status}). Nothing was posted.`;
-}
-
-export async function deleteUpload(path: string): Promise<void> {
-  await fetch(`${mediaBase}/${encodeURIComponent(path)}`, { method: 'DELETE', headers: await mediaHeaders() });
 }
 
 async function openInTab(path: string): Promise<void> {

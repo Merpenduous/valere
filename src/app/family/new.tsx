@@ -28,6 +28,8 @@ export default function NewFamilyPost() {
   const [error, setError] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
 
+  const stopper = useRef<AbortController | null>(null);
+
   const hasVideo = media[0]?.kind === 'video';
   const room = hasVideo ? 0 : LIMITS.photos - media.length;
 
@@ -63,12 +65,15 @@ export default function NewFamilyPost() {
     if (!store) return;
     setSending(0);
     setError(null);
+    const stop = new AbortController();
+    stopper.current = stop;
     try {
-      await store.post(familyId, { text, question: question ?? null, media }, setSending);
+      await store.post(familyId, { text, question: question ?? null, media }, { onProgress: setSending, signal: stop.signal });
       rememberPosted(store.userId, familyId);
       router.back();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'That didn’t send. Try again.');
+      // Everything written and picked is still here, to try again.
+      if (!stop.signal.aborted) setError(e instanceof Error ? e.message : 'That didn’t send. Try again.');
       setSending(null);
     }
   }
@@ -109,6 +114,7 @@ export default function NewFamilyPost() {
             </View>
           ) : null}
           <Text style={big.small}>Keep Valere open until it’s done.</Text>
+          {media.length && sending < 1 ? <Button label="Stop" variant="ghost" onPress={() => stopper.current?.abort()} /> : null}
         </View>
       </Screen>
     );

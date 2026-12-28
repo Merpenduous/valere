@@ -1,25 +1,22 @@
 import {
-  addDoc,
   arrayRemove,
   arrayUnion,
   collection,
-  deleteDoc,
   deleteField,
   doc,
   type DocumentData,
   FieldPath,
   getCountFromServer,
-  getDoc,
-  getDocs,
+  getDocFromServer,
+  getDocsFromServer,
   limit,
   orderBy,
   query,
   type QueryDocumentSnapshot,
+  runTransaction,
   serverTimestamp,
-  setDoc,
-  startAfter,
   Timestamp,
-  updateDoc,
+  type Transaction,
   where,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
@@ -37,7 +34,8 @@ import {
   toPost,
 } from './family';
 import { type Backend, firebase } from './firebase';
-import { clearFamilyFiles, deleteUpload, uploadFile } from './family-files';
+import { clearFamilyFiles, uploadFile } from './family-files';
+import { keepHidden, keptHidden } from './family-seen';
 import type { PickedMedia } from './family-media';
 import type { Store } from './store';
 
@@ -51,18 +49,25 @@ import type { Store } from './store';
  *   Cloud Storage families/{id}/{uid}/{post} pictures and videos
  *
  * Who is in a family changes only through Cloud Functions (functions/src/family.ts).
+ *
+ * Everything here asks the server. Left to itself the database answers from
+ * memory when there is no signal (so a family would look empty), and holds
+ * writes back until there is one (so "Posting" would never end). Reads use the
+ * "FromServer" calls and writes are transactions, which fail and say so.
  */
 export function familyStoreFor(store: Store): FamilyStore | null {
   return store.social && firebase ? new FamilyStore(firebase, store.userId) : null;
 }
 
-const PAGE = 20;
+export const PAGE = 20;
+/** Leaving with everything you posted can take a while. */
+const LONG_CALL_MS = 540_000;
 /** Comments read with each post, for the feed. */
 const PREVIEW = 3;
 const MAX_COMMENTS = 200;
 
 export type Invite = { code: string; expiresAt: string };
-export type PostPage = { posts: FamilyPost[]; more: QueryDocumentSnapshot | null };
+export type PostPage = { posts: FamilyPost[]; more: boolean };
 
 const iso = (v: unknown) => (v instanceof Timestamp ? v.toDate().toISOString() : new Date().toISOString());
 
@@ -82,9 +87,18 @@ export class FamilyStore {
     readonly userId: string,
   ) {}
 
-  private async call<T>(name: string, data: Record<string, unknown>): Promise<T> {
+  private async call<T>(name: string, data: Record<string, unknown>, timeout = 70_000): Promise<T> {
     try {
-      return (await httpsCallable<Record<string, unknown>, T>(this.fb.functions, name)(data)).data;
+      return (await httpsCallable<Record<string, unknown>, T>(this.fb.functions, name, { timeout })(data)).data;
+    } catch (e) {
+      throw friendly(e);
+    }
+  }
+
+  /** One write that either lands now or fails now. */
+  private async write(what: (tx: Transaction) => void): Promise<void> {
+    try {
+      await runTransaction(this.fb.db, async (tx) => what(tx), { maxAttempts: 2 });
     } catch (e) {
       throw friendly(e);
     }
@@ -102,7 +116,7 @@ export class FamilyStore {
 
   async list(): Promise<Family[]> {
     try {
-      const snap = await getDocs(query(collection(this.fb.db, 'families'), where('memberIds', 'array-contains', this.userId)));
+      const snap = await getDocsFromServer(query(collection(this.fb.db, 'families'), where('memberIds', 'array-contains', this.userId)));
       return snap.docs.map((d) => toFamily(d.id, d.data())).sort((a, b) => a.name.localeCompare(b.name));
     } catch (e) {
       throw friendly(e);
@@ -110,7 +124,7 @@ export class FamilyStore {
   }
 
   async get(familyId: string): Promise<Family> {
-    const snap = await getDoc(doc(this.fb.db, 'families', familyId)).catch((e) => {
+    const snap = await getDocFromServer(doc(this.fb.db, 'families', familyId)).catch((e) => {
       throw friendly(e);
     });
     if (!snap.exists()) throw new Error('That family could not be found.');
@@ -125,11 +139,11 @@ export class FamilyStore {
     return this.call<{ familyId: string }>('joinFamily', { code, nickname, agreed });
   }
   async leave(familyId: string, deletePosts: boolean) {
-    await this.call('leaveFamily', { familyId, deletePosts });
+    await this.call('leaveFamily', { familyId, deletePosts }, LONG_CALL_MS);
     clearFamilyFiles();
   }
   async remove(familyId: string, userId: string, deletePosts: boolean) {
-    await this.call('removeFromFamily', { familyId, userId, deletePosts });
+    await this.call('removeFromFamily', { familyId, userId, deletePosts }, LONG_CALL_MS);
   }
   async setOrganizer(familyId: string, userId: string, on: boolean) {
     await this.call('setFamilyOrganizer', { familyId, userId, on });
@@ -138,14 +152,14 @@ export class FamilyStore {
     await this.call('renameInFamily', { familyId, nickname });
   }
   async rename(familyId: string, name: string) {
-    await updateDoc(doc(this.fb.db, 'families', familyId), { name });
+    await this.write((tx) => tx.update(doc(this.fb.db, 'families', familyId), { name }));
   }
 
   /** The current invite, for organizers. Makes a new one when the old has run out, or when asked. */
   async invite(familyId: string, fresh = false): Promise<Invite> {
     const ref = doc(this.fb.db, 'families', familyId, 'organizer', 'invite');
     const read = async (): Promise<Invite | null> => {
-      const x = (await getDoc(ref)).data();
+      const x = (await getDocFromServer(ref)).data();
       return x ? { code: x.code as string, expiresAt: iso(x.expiresAt) } : null;
     };
     const now = fresh ? null : await read();
@@ -159,17 +173,17 @@ export class FamilyStore {
 
   // ---------- Posts ----------
 
-  /** The newest posts, or the page after `after`. */
-  async listPosts(familyId: string, after: QueryDocumentSnapshot | null = null): Promise<PostPage> {
+  /** The newest `count` posts, and whether there are older ones. */
+  async listPosts(familyId: string, count = PAGE): Promise<PostPage> {
     try {
-      const snap = await getDocs(query(this.posts(familyId), orderBy('createdAt', 'desc'), ...(after ? [startAfter(after)] : []), limit(PAGE)));
+      const snap = await getDocsFromServer(query(this.posts(familyId), orderBy('createdAt', 'desc'), limit(count)));
       const posts = await Promise.all(
         snap.docs.map(async (d) => {
-          const { comments, count } = await this.preview(familyId, d.id);
-          return { ...this.toPost(d), comments, commentCount: count };
+          const { comments, count: commentCount } = await this.preview(familyId, d.id);
+          return { ...this.toPost(d), comments, commentCount };
         }),
       );
-      return { posts, more: snap.size === PAGE ? snap.docs[PAGE - 1] : null };
+      return { posts, more: snap.size === count };
     } catch (e) {
       throw friendly(e);
     }
@@ -189,7 +203,7 @@ export class FamilyStore {
   /** The latest few comments and how many there are. A post still shows if these can't be read. */
   private async preview(familyId: string, postId: string): Promise<{ comments: FamilyComment[]; count: number }> {
     const col = collection(this.posts(familyId), postId, 'comments');
-    const snap = await getDocs(query(col, orderBy('createdAt', 'desc'), limit(PREVIEW))).catch(() => null);
+    const snap = await getDocsFromServer(query(col, orderBy('createdAt', 'desc'), limit(PREVIEW))).catch(() => null);
     const comments = (snap?.docs ?? []).map((d) => this.toComment(d)).reverse();
     if (comments.length < PREVIEW) return { comments, count: comments.length };
     const all = await getCountFromServer(col).catch(() => null);
@@ -200,8 +214,8 @@ export class FamilyStore {
   async getPost(familyId: string, postId: string): Promise<FamilyPost | null> {
     try {
       const [d, comments] = await Promise.all([
-        getDoc(doc(this.posts(familyId), postId)),
-        getDocs(query(collection(this.posts(familyId), postId, 'comments'), orderBy('createdAt', 'desc'), limit(MAX_COMMENTS))),
+        getDocFromServer(doc(this.posts(familyId), postId)),
+        getDocsFromServer(query(collection(this.posts(familyId), postId, 'comments'), orderBy('createdAt', 'desc'), limit(MAX_COMMENTS))),
       ]);
       if (!d.exists()) return null;
       const list = comments.docs.map((c) => this.toComment(c)).reverse();
@@ -215,7 +229,7 @@ export class FamilyStore {
   async latest(families: Family[]): Promise<{ familyId: string; authorId: string; at: string }[]> {
     const found = await Promise.all(
       families.map(async (f) => {
-        const snap = await getDocs(query(this.posts(f.id), orderBy('createdAt', 'desc'), limit(1))).catch(() => null);
+        const snap = await getDocsFromServer(query(this.posts(f.id), orderBy('createdAt', 'desc'), limit(1))).catch(() => null);
         return (snap?.docs ?? []).map((d) => ({ familyId: f.id, authorId: d.data().authorId as string, at: iso(d.data().createdAt) }));
       }),
     );
@@ -224,83 +238,81 @@ export class FamilyStore {
 
   /**
    * Sends the files, then the post, so nobody sees a post whose pictures are
-   * still on their way. If anything fails, what was sent is taken back.
+   * still on their way. Files whose post never goes out are deleted by the
+   * server within a day or two; nobody can see them meanwhile.
    */
   async post(
     familyId: string,
     p: { text: string; question: string | null; media: PickedMedia[] },
-    onProgress?: (done: number) => void,
+    { onProgress, signal }: { onProgress?: (part: number) => void; signal?: AbortSignal } = {},
   ): Promise<void> {
     const ref = doc(this.posts(familyId));
     const total = p.media.reduce((n, m) => n + m.bytes, 0) || 1;
-    const sent: string[] = [];
+    const media: FamilyMedia[] = [];
     let before = 0;
-    try {
-      const media: FamilyMedia[] = [];
-      for (const [i, m] of p.media.entries()) {
-        const path = mediaPath(familyId, this.userId, ref.id, i, m.ext);
-        sent.push(path);
-        await uploadFile(path, m, (bytes) => onProgress?.(Math.min(1, (before + bytes) / total)));
-        before += m.bytes;
-        media.push({ kind: m.kind, path, width: m.width, height: m.height, ...(m.kind === 'video' ? { seconds: m.seconds ?? 0 } : {}) });
-      }
-      await setDoc(ref, {
+    for (const [i, m] of p.media.entries()) {
+      const path = mediaPath(familyId, this.userId, ref.id, i, m.ext);
+      await uploadFile(path, m, (bytes) => onProgress?.(Math.min(1, (before + bytes) / total)), signal);
+      signal?.throwIfAborted?.();
+      before += m.bytes;
+      media.push({ kind: m.kind, path, width: m.width, height: m.height, ...(m.kind === 'video' ? { seconds: m.seconds ?? 0 } : {}) });
+    }
+    await this.write((tx) =>
+      tx.set(ref, {
         authorId: this.userId,
         text: p.text.trim(),
         ...(p.question ? { question: p.question } : {}),
         media,
         reactions: {},
         createdAt: serverTimestamp(),
-      });
-    } catch (e) {
-      await Promise.all(sent.map((path) => deleteUpload(path).catch(() => undefined)));
-      // uploadFile's own errors already say what to do.
-      throw (e as { code?: string }).code ? friendly(e) : e;
-    }
+      }),
+    );
   }
 
   /** A Cloud Function then deletes its comments, pictures and videos. */
   async deletePost(familyId: string, postId: string) {
-    await deleteDoc(doc(this.posts(familyId), postId)).catch((e) => {
-      throw friendly(e);
-    });
+    await this.write((tx) => tx.delete(doc(this.posts(familyId), postId)));
   }
 
   async react(familyId: string, postId: string, reaction: ReactionId | null) {
-    await updateDoc(doc(this.posts(familyId), postId), new FieldPath('reactions', this.userId), reaction ?? deleteField());
+    await this.write((tx) => tx.update(doc(this.posts(familyId), postId), new FieldPath('reactions', this.userId), reaction ?? deleteField()));
   }
 
   async comment(familyId: string, postId: string, text: string) {
-    await addDoc(collection(this.posts(familyId), postId, 'comments'), {
-      authorId: this.userId,
-      text: text.trim(),
-      createdAt: serverTimestamp(),
-    }).catch((e) => {
-      throw friendly(e);
-    });
+    const ref = doc(collection(this.posts(familyId), postId, 'comments'));
+    await this.write((tx) => tx.set(ref, { authorId: this.userId, text: text.trim(), createdAt: serverTimestamp() }));
   }
 
   async deleteComment(familyId: string, postId: string, commentId: string) {
-    await deleteDoc(doc(this.posts(familyId), postId, 'comments', commentId)).catch((e) => {
-      throw friendly(e);
-    });
+    await this.write((tx) => tx.delete(doc(this.posts(familyId), postId, 'comments', commentId)));
   }
 
   // ---------- Hiding, blocking and reporting ----------
 
+  /** What you've hidden. If it can't be read, what this phone last knew, so someone you blocked never slips back in. */
   async hidden(): Promise<FamilyHidden> {
-    const x = (await getDoc(this.privateDoc)).data();
-    const list = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
-    return { blocked: list(x?.blocked), posts: list(x?.hiddenPosts) };
+    try {
+      const x = (await getDocFromServer(this.privateDoc)).data();
+      const list = (v: unknown) => (Array.isArray(v) ? v.filter((s): s is string => typeof s === 'string') : []);
+      const now = { blocked: list(x?.blocked), posts: list(x?.hiddenPosts) };
+      keepHidden(this.userId, now);
+      return now;
+    } catch {
+      return keptHidden(this.userId);
+    }
+  }
+
+  private setPrivate(change: DocumentData) {
+    return this.write((tx) => tx.set(this.privateDoc, change, { merge: true }));
   }
 
   async setBlocked(userId: string, on: boolean) {
-    await setDoc(this.privateDoc, { blocked: on ? arrayUnion(userId) : arrayRemove(userId) }, { merge: true });
+    await this.setPrivate({ blocked: on ? arrayUnion(userId) : arrayRemove(userId) });
   }
 
   /** Tells the people who run Valere. A reported post is also hidden from you. */
   async report(familyId: string, about: { postId?: string; commentId?: string; userId?: string }, reason: ReportReason) {
     await this.call('reportInFamily', { familyId, ...about, reason });
-    if (about.postId && !about.commentId) await setDoc(this.privateDoc, { hiddenPosts: arrayUnion(about.postId) }, { merge: true });
+    if (about.postId && !about.commentId) await this.setPrivate({ hiddenPosts: arrayUnion(about.postId) });
   }
 }

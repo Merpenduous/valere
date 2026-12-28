@@ -2,14 +2,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { indexOf, ReportSheet } from '@/components/family/post-card';
+import { indexOf, ReportChoices } from '@/components/family/post-card';
 import { Sheet, SheetRow } from '@/components/family/sheet';
 import { big } from '@/components/family/text';
 import { Avatar, Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { confirmDestructive } from '@/lib/confirm';
-import { type Family, type FamilyPerson, inviteMessage, LIMITS, NOTHING_HIDDEN, roomLeft, showCode } from '@/lib/family';
+import { type Family, type FamilyPerson, inviteMessage, LIMITS, roomLeft, showCode } from '@/lib/family';
 import { enterFamily } from '@/lib/family-enter';
 import { type FamilyStore, familyStoreFor, type Invite } from '@/lib/family-store';
 import { useFocusData } from '@/lib/use-async';
@@ -18,10 +18,11 @@ import { useFocusData } from '@/lib/use-async';
 export default function FamilyPeople() {
   const main = useStore();
   const [store] = useState(() => familyStoreFor(main));
-  const { familyId } = useLocalSearchParams<{ familyId: string }>();
+  // `fresh`: straight from starting the family, so there is no family screen behind this one yet.
+  const { familyId, fresh } = useLocalSearchParams<{ familyId: string; fresh?: string }>();
   const { data, error, loading, reload } = useFocusData(async () => {
     if (!store) return null;
-    const [family, hidden] = await Promise.all([store.get(familyId), store.hidden().catch(() => NOTHING_HIDDEN)]);
+    const [family, hidden] = await Promise.all([store.get(familyId), store.hidden()]);
     const organizer = family.people.some((p) => p.userId === store.userId && p.organizer);
     const invite = organizer ? await store.invite(familyId).catch(() => null) : null;
     return { family, hidden, organizer, invite };
@@ -32,7 +33,7 @@ export default function FamilyPeople() {
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const done = <Button label="Done" variant="outline" onPress={() => enterFamily(main)} />;
+  const done = <Button label="Done" variant="outline" onPress={() => (fresh || !router.canGoBack() ? enterFamily(main) : router.back())} />;
   if (loading && !data) return <Loading />;
   if (!store || !data) {
     return (
@@ -67,11 +68,9 @@ export default function FamilyPeople() {
     setFailed(null);
     try {
       await store!.leave(familyId, deletePosts);
-      const profile = await main.getProfile().catch(() => null);
-      const rest = await store!.list().catch(() => []);
       router.dismissAll();
-      if (profile?.answers) router.navigate('/family');
-      else router.replace(rest.length ? '/family/home' : '/onboarding');
+      // The start screen works out what this person has left: their plan, another family, or setup.
+      router.replace('/');
     } catch (e) {
       setFailed(e instanceof Error ? e.message : 'Could not leave. Try again.');
       setBusy(false);
@@ -129,38 +128,41 @@ export default function FamilyPeople() {
         <NameSheet title="What’s your family called?" start={family.name} max={LIMITS.familyName} onClose={() => setSheet(null)} onSave={(n) => act(() => store.rename(familyId, n))} />
       ) : null}
 
-      {sheet === 'person' && open ? (
-        <Sheet title={who} onClose={() => setSheet(null)}>
-          {organizer ? (
+      {/* One panel whose contents change: an iPhone won't open a second one while the first is closing. */}
+      {open && (sheet === 'person' || sheet === 'remove' || sheet === 'report') ? (
+        <Sheet title={sheet === 'person' ? who : sheet === 'remove' ? `Remove ${who}?` : `What’s wrong with ${who}?`} onClose={() => setSheet(null)}>
+          {sheet === 'report' ? (
+            <ReportChoices onReport={(reason) => act(() => store.report(familyId, { userId: open.userId }, reason), 'Reported. Thank you.')} />
+          ) : sheet === 'remove' ? (
             <>
-              <SheetRow
-                label={open.organizer ? `Stop ${who} being an organizer` : `Make ${who} an organizer`}
-                sub={open.organizer ? undefined : 'They can invite people, and remove posts and people, like you.'}
-                onPress={() => act(() => store.setOrganizer(familyId, open.userId, !open.organizer))}
-              />
-              <SheetRow label={`Remove ${who} from the family`} danger onPress={() => setSheet('remove')} />
+              <Text style={big.small}>They can’t see or post anything here from this moment, and the invite code they had stops working.</Text>
+              <SheetRow label="Remove, and keep their posts" onPress={() => act(() => store.remove(familyId, open.userId, false), `${who} was removed.`)} />
+              <SheetRow label="Remove, and delete everything they posted" sub="Their posts, pictures, replies and reactions. This can’t be undone." danger onPress={() => act(() => store.remove(familyId, open.userId, true), `${who} and their posts were removed.`)} />
             </>
-          ) : null}
-          {hidden.blocked.includes(open.userId) ? (
-            <SheetRow label={`Unblock ${who}`} sub="You’ll see their posts again." onPress={() => act(() => store.setBlocked(open.userId, false))} />
           ) : (
-            <SheetRow
-              label={`Block ${who}`}
-              sub="You won’t see anything they post. They aren’t told, and they still see what you post. To stop that, leave, or ask an organizer to remove them."
-              onPress={() => act(() => store.setBlocked(open.userId, true))}
-            />
+            <>
+              {organizer ? (
+                <>
+                  <SheetRow
+                    label={open.organizer ? `Stop ${who} being an organizer` : `Make ${who} an organizer`}
+                    sub={open.organizer ? undefined : 'They can invite people, and remove posts and people, like you.'}
+                    onPress={() => act(() => store.setOrganizer(familyId, open.userId, !open.organizer))}
+                  />
+                  <SheetRow label={`Remove ${who} from the family`} danger onPress={() => setSheet('remove')} />
+                </>
+              ) : null}
+              {hidden.blocked.includes(open.userId) ? (
+                <SheetRow label={`Unblock ${who}`} sub="You’ll see their posts again." onPress={() => act(() => store.setBlocked(open.userId, false))} />
+              ) : (
+                <SheetRow
+                  label={`Block ${who}`}
+                  sub="You won’t see anything they post. They aren’t told, and they still see what you post. To stop that, leave, or ask an organizer to remove them."
+                  onPress={() => act(() => store.setBlocked(open.userId, true))}
+                />
+              )}
+              <SheetRow label={`Report ${who}`} sub="Tells the people who run Valere." onPress={() => setSheet('report')} />
+            </>
           )}
-          <SheetRow label={`Report ${who}`} sub="Tells the people who run Valere." onPress={() => setSheet('report')} />
-        </Sheet>
-      ) : null}
-      {sheet === 'report' && open ? (
-        <ReportSheet what={who} onClose={() => setSheet(null)} onReport={(reason) => act(() => store.report(familyId, { userId: open.userId }, reason), 'Reported. Thank you.')} />
-      ) : null}
-      {sheet === 'remove' && open ? (
-        <Sheet title={`Remove ${who}?`} onClose={() => setSheet(null)}>
-          <Text style={big.small}>They can’t see or post anything here from this moment, and the invite code they had stops working.</Text>
-          <SheetRow label="Remove, and keep their posts" onPress={() => act(() => store.remove(familyId, open.userId, false), `${who} was removed.`)} />
-          <SheetRow label="Remove, and delete everything they posted" sub="Their posts, pictures, replies and reactions. This can’t be undone." danger onPress={() => act(() => store.remove(familyId, open.userId, true), `${who} and their posts were removed.`)} />
         </Sheet>
       ) : null}
       {sheet === 'leave' ? (

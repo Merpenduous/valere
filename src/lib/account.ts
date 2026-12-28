@@ -14,7 +14,7 @@ import type { Store } from './store';
  */
 export async function deleteAccountAndData(store: Store): Promise<void> {
   if (store.social && firebase) {
-    await httpsCallable(firebase.functions, 'deleteAccount')({});
+    await httpsCallable(firebase.functions, 'deleteAccount', { timeout: 540_000 })({});
   }
   // Anything Valere kept on this phone, signed in or not.
   const keys: string[] = [];

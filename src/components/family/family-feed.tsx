@@ -8,7 +8,7 @@ import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
 import { type Family, type FamilyPost, NOTHING_HIDDEN, questionOfTheWeek, visiblePosts } from '@/lib/family';
 import { markSeen, takePosted } from '@/lib/family-seen';
-import { familyStoreFor, type PostPage } from '@/lib/family-store';
+import { familyStoreFor, PAGE } from '@/lib/family-store';
 import { useFocusData } from '@/lib/use-async';
 
 import { indexOf, PostCard } from './post-card';
@@ -26,10 +26,11 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
   const { signOut } = useAuth();
   const [store] = useState(() => familyStoreFor(main));
   const [picked, setPicked] = useState<string | null>(null);
-  const [older, setOlder] = useState<{ familyId: string; page: PostPage } | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const loadedAt = useRef(0);
+  // How many posts are on screen, so coming back from one keeps your place.
+  const want = useRef(PAGE);
 
   const { data, error, loading, reload, setData } = useFocusData(async () => {
     if (!store) return null;
@@ -37,10 +38,9 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
     const posted = takePosted(store.userId);
     const family = families.find((f) => f.id === (posted ?? picked)) ?? families[0] ?? null;
     if (!family) return { families, family: null, page: null, hidden: NOTHING_HIDDEN, posted: false, now: new Date() };
-    const [page, hidden] = await Promise.all([store.listPosts(family.id), store.hidden().catch(() => NOTHING_HIDDEN)]);
+    const [page, hidden] = await Promise.all([store.listPosts(family.id, want.current), store.hidden()]);
     markSeen(store.userId, family.id, page.posts[0]?.at);
     loadedAt.current = Date.now();
-    setOlder(null);
     return { families, family, page, hidden, posted: posted === family.id, now: new Date() };
   });
 
@@ -56,7 +56,10 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
   const first = useRef(true);
   useEffect(() => {
     if (first.current) first.current = false;
-    else reload();
+    else {
+      want.current = PAGE;
+      reload();
+    }
   }, [picked, reload]);
 
   const tab = { label: 'Family', icon: 'family' as const };
@@ -104,10 +107,7 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
   }
 
   const { families, family, page, hidden, now } = data;
-  const extra = older?.familyId === family.id ? older.page : null;
-  const all = [...page.posts, ...(extra?.posts ?? [])];
-  const posts = visiblePosts(all, hidden);
-  const next = extra ? extra.more : page.more;
+  const posts = visiblePosts(page.posts, hidden);
   const question = questionOfTheWeek(now);
   const answers = posts.filter((p) => p.question === question);
   const organizer = family.people.some((p) => p.userId === store.userId && p.organizer);
@@ -116,20 +116,13 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
   function swap(id: string, post: FamilyPost | null) {
     const change = (list: FamilyPost[]) => list.flatMap((p) => (p.id !== id ? [p] : post ? [{ ...p, reactions: post.reactions }] : []));
     setData((d) => (d?.page ? { ...d, page: { ...d.page, posts: change(d.page.posts) } } : d));
-    setOlder((o) => (o ? { ...o, page: { ...o.page, posts: change(o.page.posts) } } : o));
   }
 
   async function showOlder() {
-    if (!store || !next) return;
     setLoadingOlder(true);
-    try {
-      const got = await store.listPosts(family!.id, next);
-      setOlder({ familyId: family!.id, page: { posts: [...(extra?.posts ?? []), ...got.posts], more: got.more } });
-    } catch {
-      // The button stays, to try again.
-    } finally {
-      setLoadingOlder(false);
-    }
+    want.current += PAGE;
+    await reload();
+    setLoadingOlder(false);
   }
 
   const compose = (start?: 'camera' | 'photos' | 'video', q?: string) =>
@@ -200,7 +193,7 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
           {family.people.length > 1 ? 'Nobody has posted yet. A picture of where you are right now is a fine way to start.' : 'Invite your family first, then post a picture so there’s something here when they arrive.'}
         </CoachCard>
       ) : null}
-      {next ? <Button label="Show older posts" variant="outline" loading={loadingOlder} onPress={showOlder} /> : null}
+      {page.more ? <Button label="Show older posts" variant="outline" loading={loadingOlder} onPress={showOlder} /> : null}
 
       {alone ? (
         <Card>

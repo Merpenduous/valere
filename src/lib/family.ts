@@ -295,7 +295,9 @@ const MAX_INDEX_BYTES = 24 * 1024 * 1024;
  * Phones write where a video was filmed into the file. This blanks it, in
  * place, so a clip filmed at home doesn't carry the address with it. The place
  * is text like "+37.0000-086.0000+100.000/" in the file's "moov" index, for
- * iPhone and Android alike. Returns how many it blanked.
+ * iPhone and Android alike; some apps add a "loci" box of numbers, or
+ * "GPSLatitude" in a block of text. Tracks that log a whole journey, as
+ * dashcams and drones make, are not looked for. Returns how many it blanked.
  */
 export function blankPlace(file: FileBytes): number {
   let at = 0;
@@ -313,8 +315,12 @@ export function blankPlace(file: FileBytes): number {
       const box = file.read(at, size);
       for (const [start, end] of placesIn(box)) {
         // Digits only, so the text stays the right shape and length: "+00.0000-000.0000/".
-        const zeros = box.slice(start, end).map((b) => (b >= 48 && b <= 57 ? 48 : b));
+        const zeros = box.slice(start, end).map((b) => (isDigit(b) ? 48 : b));
         file.write(at + start, zeros);
+        blanked++;
+      }
+      for (const [start, end] of placeBoxesIn(box)) {
+        file.write(at + start, new Uint8Array(end - start));
         blanked++;
       }
     }
@@ -326,10 +332,32 @@ export function blankPlace(file: FileBytes): number {
 const isDigit = (b: number) => b >= 48 && b <= 57;
 const isSign = (b: number) => b === 43 || b === 45;
 
+const letters = (b: Uint8Array, at: number, word: string) => {
+  for (let i = 0; i < word.length; i++) if (b[at + i] !== word.charCodeAt(i)) return false;
+  return true;
+};
+
+/** The insides of every "loci" box: a place name and its longitude, latitude and height as numbers. All zeros is still a valid one. */
+function placeBoxesIn(b: Uint8Array): [number, number][] {
+  const out: [number, number][] = [];
+  for (let i = 4; i + 10 < b.length; i++) {
+    if (b[i] !== 108 || !letters(b, i, 'loci')) continue;
+    const size = b[i - 4] * 2 ** 24 + b[i - 3] * 2 ** 16 + b[i - 2] * 2 ** 8 + b[i - 1];
+    // After its size, name, version and language.
+    if (size > 14 && i - 4 + size <= b.length) out.push([i + 10, i - 4 + size]);
+  }
+  return out;
+}
+
 /** Every "+12.34-056.78+90/" in some bytes, as start and end. Written by hand: turning megabytes into text for a pattern is slow on a phone. */
 function placesIn(b: Uint8Array): [number, number][] {
   const out: [number, number][] = [];
   for (let i = 0; i < b.length - 8; i++) {
+    if (b[i] === 71 && (letters(b, i, 'GPSLatitude') || letters(b, i, 'GPSLongitude'))) {
+      // The value follows its name: GPSLatitude="37,7.404N" or >37,7.404N<.
+      out.push([i, Math.min(b.length, i + 40)]);
+      continue;
+    }
     if (!isSign(b[i]) || !isDigit(b[i + 1])) continue;
     let j = i;
     let parts = 0;
