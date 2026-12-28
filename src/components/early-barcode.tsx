@@ -11,7 +11,7 @@ import type { Barcode } from '@/lib/barcode';
 export function EarlyBarcode({ barcode, open, onOpen }: { barcode: Barcode; open: boolean; onOpen: (open: boolean) => void }) {
   if (open) {
     return (
-      <BigBarcode barcode={barcode} title="Gym barcode" note="Hold this up to the scanner. If it doesn’t beep, turn your screen brightness up.">
+      <BigBarcode barcode={barcode} title="Gym barcode">
         <Button label="Done" onPress={() => onOpen(false)} />
       </BigBarcode>
     );
