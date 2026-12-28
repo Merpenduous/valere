@@ -33,5 +33,8 @@ function init(): Backend | null {
   };
 }
 
+/** Where family pictures and videos are kept. They are sent and opened with the person's own sign-in, never through a public link. */
+export const mediaBase = `https://firebasestorage.googleapis.com/v0/b/${config.storageBucket}/o`;
+
 export const firebase = init();
 export const backendConfigured = firebase !== null;

@@ -14,6 +14,7 @@ Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Fire
 | Workout | The core screen: last time's numbers, a suggested weight, steppers for weight and reps, a rest timer, and a “How hard was that?” check-in that sets next time's weight. |
 | Progress | How each exercise is going over time: pick one and see its chart, latest, best and change. |
 | Partners | One kind of group for gym buddies or family, invite by code. Each member picks per group what to share: weekly progress (on by default), letting others log for them, full workouts and plan, and health data (both off until they confirm). A grid shows who shares what. |
+| Family | A private space for relatives, near or far: messages, up to four pictures or a one-minute video, replies, one-tap reactions and a question of the week. Join with a code, with no workout questions asked. Separate from Partners: it shares nothing about training or health. |
 | You | Opened from the top of every tab. Why you started, your totals (this week, how many of your last 4 weeks you trained, the next milestone), workout history, sleep and body measurements, your age and experience, import, export and delete, and sign out. |
 | Gym barcode | Scan the barcode on a gym keytag once and show it big at check-in. Read and kept only on the phone, and works with no signal. Opened from Today once one is saved, or from You. |
 | Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the feedback button at the top of any screen, or from You. |
@@ -36,10 +37,10 @@ npm run lint
 npm test
 ```
 
-The Firestore sharing rules have their own tests, which run in the Firestore emulator (needs Java):
+The sharing rules (Firestore and family files) have their own tests, and so do the family functions. They run in the Firebase emulators (needs Java):
 
 ```bash
-cd functions && npm install && npm run test:rules
+cd functions && npm install && npm run test:rules && npm run test:family
 ```
 
 ## Layout
@@ -48,8 +49,9 @@ cd functions && npm install && npm run test:rules
 src/app/            screens (Expo Router)
 src/components/     shared UI and the workout logger
 src/lib/            plan builder, progress maths, auth, storage
-firestore.rules     who can see what (per-group sharing)
-functions/src       Cloud Functions: groups, invites and the Claude-powered plan builder
+firestore.rules     who can see what (per-group sharing, family spaces)
+storage.rules       who can open family pictures and videos
+functions/src       Cloud Functions: groups, invites, family spaces and the Claude-powered plan builder
 functions/test      sharing-rule tests
 design/build_icon.py  builds every app icon/splash asset from design/src/valere-icon-gemini.png (marble V with a red helmet crest, on navy)
 ```

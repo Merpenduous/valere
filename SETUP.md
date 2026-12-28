@@ -60,7 +60,22 @@ npx expo run:android
 npx eas-cli@latest build --profile development --platform ios
 ```
 
-## 6. Over-the-air updates
+## 6. Pictures and videos for the family space
+
+Needed once, before the family functions are deployed (two of them watch the storage bucket, and a deploy fails without one).
+
+1. Firebase console → **Storage → Get started**. Pick **us-central1**: it matches the functions and has the free allowance. The place can't be changed later.
+2. Deploy the rules, the indexes and the functions, before the app update goes out:
+   ```bash
+   firebase deploy --only firestore,storage,functions
+   ```
+   The first time, the CLI asks to let the storage rules read Firestore. Say yes: that is how a file checks who is in the family.
+3. Make an alert for reports. Google Cloud console → **Logging → Logs Explorer**, search for `jsonPayload.message="Family report"`, then **Create alert** and pick your email. Read them in Firestore under `familyReports`, and set `status` to `closed` when done.
+4. Set a budget alert (Google Cloud console → **Billing → Budgets & alerts**).
+
+Limits: 4 pictures (4 MB each, about 0.5 MB in practice) or 1 video (60 seconds, 150 MB) a post, 10 GB and 40 people a family, 5 families a person. They live in `src/lib/family.ts`, `firestore.rules`, `storage.rules` and `functions/src/family.ts`, and a test checks they agree.
+
+## 7. Over-the-air updates
 
 Store builds include `expo-updates`, so most changes reach installed apps without a new build or store review. Each build profile listens on the channel of the same name (`development`, `preview`, `production`).
 
@@ -73,5 +88,6 @@ Store builds include `expo-updates`, so most changes reach installed apps withou
 
 - **Demo mode.** If you tap “Try it without an account”, data stays on that phone. It is not moved to an account if you sign in later.
 - **Group sharing** is enforced by `firestore.rules`, not just in the app. Members of a group see each other's names and planned days. Everything else is each person's own choice per group, kept as lists of group ids on their `users/{uid}` doc (`progressGroupIds`, `workoutGroupIds`, `healthGroupIds`, `logGroupIds`) that only they can change, and only to groups they're in. Group membership is changed only by Cloud Functions, so leaving stops all sharing at once. `upgradeGroups` moved old crews and families over (families kept workouts and logging, and health for anyone who had it on). `functions/test/rules.test.mjs` checks these rules (`npm run test:rules`).
+- **The family space** (`families/*`) has nothing to do with groups or the old `familyIds`. Who is in one changes only through Cloud Functions (`functions/src/family.ts`), and `firestore.rules` and `storage.rules` check that list on every read. Pictures and videos are opened with the reader's own sign-in; the app never makes a public link to one.
 - **Feedback.** Bugs and ideas land in the Firestore `feedback` collection, newest first, each with `kind`, `title`, `body`, author, platform, app version and `up`/`down` totals. Votes live under `feedback/{id}/votes/{uid}`, one per person, and the `tallyFeedbackVote` function keeps the totals right. To triage, open Firestore in the console and change an item's `status` from `open`.
 - **Bodyweight vs weights.** Weights are in pounds. The app suggests the next weight from the last session and how it felt: easy adds 5 lb, just right keeps it, hard drops 5 lb.

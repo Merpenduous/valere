@@ -22,6 +22,12 @@ const ICONS = {
   camera: { ios: 'camera.fill', android: 'photo_camera', web: 'photo_camera' },
   barcode: { ios: 'barcode', android: 'barcode', web: 'barcode' },
   close: { ios: 'xmark', android: 'close', web: 'close' },
+  family: { ios: 'heart.fill', android: 'favorite', web: 'favorite' },
+  photos: { ios: 'photo.fill', android: 'photo_library', web: 'photo_library' },
+  video: { ios: 'video.fill', android: 'videocam', web: 'videocam' },
+  write: { ios: 'pencil', android: 'edit', web: 'edit' },
+  comment: { ios: 'bubble.left.fill', android: 'chat_bubble', web: 'chat_bubble' },
+  more: { ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' },
   info: { ios: 'info.circle', android: 'info', web: 'info' },
 } satisfies Record<string, SymbolName>;
 

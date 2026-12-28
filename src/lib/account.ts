@@ -2,12 +2,14 @@ import './local-storage';
 
 import { httpsCallable } from 'firebase/functions';
 
+import { clearFamilyFiles } from './family-files';
 import { firebase } from './firebase';
 import type { Store } from './store';
 
 /**
  * Deletes your account and everything Valere stores about you (workouts, plans,
- * sleep, body measurements, feedback, group links, your sign-in).
+ * sleep, body measurements, feedback, group links, everything you posted in a
+ * family space, your sign-in).
  * In demo mode, clears what this phone keeps. Sign out afterwards.
  */
 export async function deleteAccountAndData(store: Store): Promise<void> {
@@ -21,4 +23,5 @@ export async function deleteAccountAndData(store: Store): Promise<void> {
     if (k?.startsWith('valere.')) keys.push(k);
   }
   keys.forEach((k) => localStorage.removeItem(k));
+  clearFamilyFiles();
 }
