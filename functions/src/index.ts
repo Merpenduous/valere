@@ -17,7 +17,22 @@ import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
+import { leaveAllFamilies } from './family.js';
 import { buildPrompt, parseRunWeek, planSystemPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT } from './prompt.js';
+
+export {
+  cleanUpFamilyPost,
+  countFamilyFile,
+  createFamily,
+  joinFamily,
+  leaveFamily,
+  newFamilyInvite,
+  removeFromFamily,
+  renameInFamily,
+  reportInFamily,
+  setFamilyOrganizer,
+  uncountFamilyFile,
+} from './family.js';
 
 initializeApp();
 const db = getFirestore();
@@ -193,8 +208,9 @@ export const upgradeGroups = onCall(async (req) => {
 
 // Deletes your account and everything stored about you: profile, plans,
 // workouts, sleep, body measurements, health settings, your feedback posts and
-// votes, nudges you sent or got, and your sign-in. Leaves your groups first
-// so nobody keeps a link to you.
+// votes, nudges you sent or got, everything you posted in a family space, and
+// your sign-in. Leaves your groups and families first so nobody keeps a link
+// to you.
 export const deleteAccount = onCall(async (req) => {
   const uid = uidOf(req);
   const userRef = db.collection('users').doc(uid);
@@ -217,6 +233,8 @@ export const deleteAccount = onCall(async (req) => {
     });
     if ((await ref.get()).exists === false) await db.recursiveDelete(ref);
   }
+
+  await leaveAllFamilies(uid);
 
   // Votes first, so tallyFeedbackVote takes them off other people's items.
   const votes = await db.collectionGroup('votes').where('uid', '==', uid).get();

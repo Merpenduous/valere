@@ -6,7 +6,8 @@
   "scripts": {
     "build": "tsc",
     "typecheck": "tsc --noEmit",
-    "test:rules": "firebase emulators:exec --only firestore --project demo-valere \"node --test test/rules.test.mjs\"",
+    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-valere \"node --test --test-concurrency=1 test/rules.test.mjs test/family-rules.test.mjs\"",
+    "test:family": "npm run build && firebase emulators:exec --only auth,firestore,functions,storage --project demo-valere \"node --test test/family.test.mjs\"",
     "deploy": "npm run build && firebase deploy --only functions"
   },
   "dependencies": {

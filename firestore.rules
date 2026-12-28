@@ -17,9 +17,15 @@ rules_version = '2';
 //     that person can change it.
 //   - Feedback (bugs and ideas) is open to everyone signed in. Each person
 //     gets one vote per item; the totals are kept by a Cloud Function.
+//   - A family space (families/*) is separate from workout groups. Being in one
+//     together shows nobody your workouts, plan, progress or health: members
+//     see the family's name, each other's family nicknames, and what people
+//     choose to post. Nothing in it is readable by anyone else. Its pictures
+//     and videos are in Cloud Storage, guarded by storage.rules.
 // Group membership (groupIds, groups/*) is written only by Cloud Functions.
+// So is who is in a family space, who runs it, and its invite code.
 // familyIds and groups' kind are from before crews and families merged and are
-// no longer read here.
+// no longer read here. They have nothing to do with families/*.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -219,6 +225,86 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['uid', 'value'])
           && request.resource.data.uid == voterId
           && request.resource.data.value in [1, -1];
+      }
+    }
+
+    // A family space. memberIds, organizerIds and people (nicknames) are
+    // written only by Cloud Functions. familyInvites, familyJoins and
+    // familyReports have no rule here, so no phone can read or write them.
+    match /families/{familyId} {
+      function family() {
+        return get(/databases/$(database)/documents/families/$(familyId)).data;
+      }
+      function inFamily() {
+        return signedIn() && request.auth.uid in family().memberIds;
+      }
+      function organizes() {
+        return signedIn() && request.auth.uid in family().organizerIds;
+      }
+      // Up to 4 pictures or 1 video. Each file sits in the author's own folder
+      // for this post, so a post can't point at anyone else's files.
+      function mediaItemOk(m, uid, postId, i) {
+        return m.keys().hasOnly(['kind', 'path', 'width', 'height', 'seconds'])
+          && m.path is string
+          && ((m.kind == 'photo' && m.path == 'families/' + familyId + '/' + uid + '/' + postId + '/' + i + '.jpg' && !('seconds' in m))
+            || (m.kind == 'video' && m.path in ['families/' + familyId + '/' + uid + '/' + postId + '/' + i + '.mp4',
+                                                'families/' + familyId + '/' + uid + '/' + postId + '/' + i + '.mov']
+              && m.seconds is int && m.seconds >= 0 && m.seconds <= 60))
+          && m.width is int && m.width > 0 && m.width <= 10000
+          && m.height is int && m.height > 0 && m.height <= 10000;
+      }
+      function mediaOk(list, uid, postId) {
+        return list is list && list.size() <= 4
+          && (list.size() < 1 || mediaItemOk(list[0], uid, postId, '0'))
+          && (list.size() < 2 || (list[0].kind == 'photo' && list[1].kind == 'photo' && mediaItemOk(list[1], uid, postId, '1')))
+          && (list.size() < 3 || (list[2].kind == 'photo' && mediaItemOk(list[2], uid, postId, '2')))
+          && (list.size() < 4 || (list[3].kind == 'photo' && mediaItemOk(list[3], uid, postId, '3')));
+      }
+
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+      // An organizer may rename the family. Nothing else about it changes from a phone.
+      allow update: if signedIn() && request.auth.uid in resource.data.organizerIds
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+
+      // The invite code, for organizers to pass on.
+      match /organizer/invite {
+        allow read: if organizes();
+      }
+
+      match /posts/{postId} {
+        allow read: if inFamily();
+        allow create: if inFamily()
+          && request.resource.data.keys().hasOnly(['authorId', 'text', 'question', 'media', 'reactions', 'createdAt'])
+          && request.resource.data.keys().hasAll(['authorId', 'text', 'media', 'reactions', 'createdAt'])
+          && request.resource.data.authorId == request.auth.uid
+          && request.resource.data.text is string && request.resource.data.text.size() <= 2000
+          && (!('question' in request.resource.data)
+            || (request.resource.data.question is string && request.resource.data.question.size() <= 160))
+          && mediaOk(request.resource.data.media, request.auth.uid, postId)
+          && (request.resource.data.text.size() > 0 || request.resource.data.media.size() > 0)
+          && request.resource.data.reactions == {}
+          && request.resource.data.createdAt == request.time;
+        // One reaction each: you add, change or take back only your own.
+        allow update: if inFamily()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          && request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([request.auth.uid])
+          && (!(request.auth.uid in request.resource.data.reactions)
+            || request.resource.data.reactions[request.auth.uid] in ['love', 'laugh', 'clap', 'hug', 'pray']);
+        allow delete: if inFamily() && (resource.data.authorId == request.auth.uid || organizes());
+
+        match /comments/{commentId} {
+          allow read: if inFamily();
+          allow create: if inFamily()
+            && exists(/databases/$(database)/documents/families/$(familyId)/posts/$(postId))
+            && request.resource.data.keys().hasOnly(['authorId', 'text', 'createdAt'])
+            && request.resource.data.authorId == request.auth.uid
+            && request.resource.data.text is string
+            && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 1000
+            && request.resource.data.createdAt == request.time;
+          allow delete: if inFamily() && (resource.data.authorId == request.auth.uid || organizes());
+        }
       }
     }
 
