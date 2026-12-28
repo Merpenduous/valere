@@ -14,7 +14,7 @@ const MAX_ID = 200;
 export function loadProgressPick(userId: string): string | null {
   try {
     const raw = localStorage.getItem(progressPickKey(userId));
-    return typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_ID && /^(lift:.+|running|cardio:[a-z]+)$/.test(raw) ? raw : null;
+    return typeof raw === 'string' && raw.length > 0 && raw.length <= MAX_ID && /^(lift:.+|running|cardio:[a-z]+|cardio:other~.+)$/.test(raw) ? raw : null;
   } catch {
     return null;
   }

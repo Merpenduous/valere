@@ -202,7 +202,7 @@ function CardioCard({ p, now }: { p: CardioProgress; now: Date }) {
         <Row label="Average heart rate" value={`${p.heartRate.value} bpm`} sub={`${dayLabel(p.heartRate.at)}${p.heartRate.before === null ? '' : ` · ${p.heartRate.before} bpm the time before`}`} />
       ) : null}
       {p.machines.map((m) => (
-        <Row key={m.machine} label={m.label} value={`${m.farthest ? `${m.farthest} · ` : ''}${minutesLabel(m.longestSec)}`} sub="Farthest and longest" />
+        <Row key={m.key} label={m.label} value={`${m.farthest ? `${m.farthest} · ` : ''}${minutesLabel(m.longestSec)}`} sub="Farthest and longest" />
       ))}
       <Row label="Last done" value={agoLabel(p.lastAt, now)} sub={dayLabel(p.lastAt)} />
       {p.machine === null ? <Text style={type.small}>Your runs are in these minutes and miles too.</Text> : null}

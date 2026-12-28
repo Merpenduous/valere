@@ -21,6 +21,7 @@ import { addRest, type Rest, restSecondsFor, startRest, workoutSeconds } from '@
 import type { Effort, PlanCardio, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
 import { clearDraft, loadDraft, saveDraft } from '@/lib/workout-draft';
 import {
+  addedNames,
   addSet,
   canDoLater,
   canShorten,
@@ -246,6 +247,7 @@ export function WorkoutLogger(props: Props) {
         sets,
         ...(cardio.length ? { cardio } : {}),
         ...(flow.short ? { short: true } : {}),
+        ...(addedNames(flow).length ? { added: addedNames(flow) } : {}),
       });
       clearDraft(userId, loggedBy, day.id);
     } catch (e) {
@@ -409,8 +411,8 @@ function CardioStep({ planned, history, done, typed, onType, onCheck, onUncheck 
         title={same ? planned.name : undefined}
         cue={same ? planned.cue : undefined}
         goal={same ? planGoal(planned) : undefined}
-        last={lastPlainCardio(history, form.machine)}
-        onChange={(next) => onType(next.machine === form.machine ? next : formLikeLast(next.machine, history))}
+        last={lastPlainCardio(history, form)}
+        onChange={(next) => onType(next.machine === form.machine && next.name === form.name ? next : formLikeLast({ machine: next.machine }, history))}
       />
       {done ? (
         <View style={styles.checked} accessibilityLiveRegion="polite">
@@ -465,10 +467,12 @@ export function ExerciseCard({ item, flow, first, history, coach, answers, forNa
 
   const about = (
     <>
-      <Text style={type.body}>
-        <Text style={{ fontWeight: '700' }}>Cue: </Text>
-        {ex.cue}
-      </Text>
+      {ex.cue ? (
+        <Text style={type.body}>
+          <Text style={{ fontWeight: '700' }}>Cue: </Text>
+          {ex.cue}
+        </Text>
+      ) : null}
       <HowToLink name={ex.name} cue={ex.cue} />
 
       {onKeep ? (
@@ -545,6 +549,7 @@ export function ExerciseCard({ item, flow, first, history, coach, answers, forNa
         rows={item.rows}
         last={lastSetsFor(history, ex.name)}
         timed={ex.timed}
+        askWeight={ex.own && ex.startWeightLb === 0 && !lastSetsFor(history, ex.name).length}
         step={() => step}
         onWeight={onWeight}
         onReps={onReps}

@@ -8,9 +8,10 @@ import { buildChoice, PlanQuestion } from '@/components/plan-question';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { planCardioDetail, planGoal } from '@/lib/cardio';
+import { planCardioDetail, planGoal, plannedKind } from '@/lib/cardio';
 import { alternativeFor, DAY_NAMES, mondayOf, replaceExercise, todaysDay } from '@/lib/plan';
-import { canAddCardio, cardioInOrder } from '@/lib/plan-cardio';
+import { canAddTo } from '@/lib/own-exercises';
+import { cardioInOrder } from '@/lib/plan-cardio';
 import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import type { PlanCardio, PlanDay } from '@/lib/types';
@@ -135,7 +136,7 @@ export default function PlanScreen() {
                 <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
                 <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioDetail(c)}</Text>
                 {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
-                <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+                {plannedKind(c).name ? null : <HowToLink machine={c.machine} name={c.name} cue={c.cue} />}
               </View>
               <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
                 {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : planGoal(c)}
@@ -178,14 +179,24 @@ export default function PlanScreen() {
                   <View key={`${i}-${e.name}`} style={styles.exRow}>
                     <View style={{ flex: 1, gap: 2 }}>
                       <Text style={[type.body, { fontWeight: '600' }]}>{e.name}</Text>
-                      <Text style={type.small}>{e.startWeightLb === null ? 'Bodyweight' : `Start: ${e.startWeightLb} lb`}</Text>
+                      <Text style={type.small}>{e.startWeightLb === null ? 'Bodyweight' : e.startWeightLb === 0 ? 'Your exercise' : `Start: ${e.startWeightLb} lb`}</Text>
                       <HowToLink name={e.name} cue={e.cue} />
                     </View>
                     <Text style={[type.small, { fontWeight: '700' }]}>
                       {e.sets} × {e.reps}
                       {e.timed ? ' sec' : ''}
                     </Text>
-                    {data?.profile?.answers ? (
+                    {e.own ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Change ${e.name}`}
+                        accessibilityHint="Changes its sets and reps, or takes it out."
+                        onPress={() => router.push({ pathname: '/plan-exercise', params: { day: day.id, index: String(i) } })}
+                        hitSlop={8}
+                        style={({ pressed }) => [styles.edit, pressed && { opacity: 0.6 }]}>
+                        <Text style={[type.small, styles.link]}>Edit</Text>
+                      </Pressable>
+                    ) : data?.profile?.answers ? (
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel={`Swap ${e.name} for a similar exercise`}
@@ -199,15 +210,15 @@ export default function PlanScreen() {
                   </View>
                 ))}
                 {cardio.after.map(cardioRow)}
-                {canAddCardio(day) ? (
+                {canAddTo(day) ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Add cardio to ${day.title}`}
-                    accessibilityHint="Puts it in this workout every week. Your exercises stay as they are."
-                    onPress={() => router.push({ pathname: '/plan-cardio', params: { day: day.id } })}
+                    accessibilityLabel={`Add an exercise to ${day.title}`}
+                    accessibilityHint="Puts weights or cardio in this workout every week. The rest stays as it is."
+                    onPress={() => router.push({ pathname: '/add-exercise', params: { day: day.id } })}
                     style={({ pressed }) => [styles.add, pressed && { opacity: 0.6 }]}>
                     <Icon name="plus" color={colors.blue} size={18} />
-                    <Text style={[type.body, styles.link]}>Add cardio</Text>
+                    <Text style={[type.body, styles.link]}>Add exercise</Text>
                   </Pressable>
                 ) : null}
                 {swapNote?.dayId === day.id ? (

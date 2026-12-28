@@ -4,7 +4,7 @@ import { type KeyboardTypeOptions, Platform, Pressable, StyleSheet, Text, TextIn
 import { HowToLink } from '@/components/how-to-link';
 import { Button, Card, Chip, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
-import { type CardioForm, entrySummary, MACHINES, machineSpec } from '@/lib/cardio';
+import { type CardioForm, cardioLabel, entrySummary, MACHINES, machineSpec, ownCardioName } from '@/lib/cardio';
 import { isRunMachine } from '@/lib/run';
 import type { CardioEntry, CardioMachine } from '@/lib/types';
 
@@ -33,10 +33,10 @@ export function CardioFields({ form, onChange, cue, goal, last, title, onRemove,
   const spec = machineSpec(form.machine);
   // The plan says which machine, so its numbers come first and the other machines wait behind a tap.
   const [choosing, setChoosing] = useState(false);
-  const showMachines = goal === undefined || choosing;
+  const showMachines = (goal === undefined && !ownCardioName(form)) || choosing;
 
   function pick(machine: CardioMachine) {
-    if (machine === form.machine) return;
+    if (machine === form.machine && !ownCardioName(form)) return;
     const next = machineSpec(machine);
     // Keep numbers that still make sense on the new machine. Distance only
     // carries over when the unit is the same (a rower counts meters).
@@ -56,10 +56,10 @@ export function CardioFields({ form, onChange, cue, goal, last, title, onRemove,
   return (
     <Card>
       <View style={styles.head}>
-        <Text style={[type.heading, { flex: 1 }]}>{title ?? spec.label}</Text>
-        <HowToLink machine={form.machine} name={title} cue={cue} />
+        <Text style={[type.heading, { flex: 1 }]}>{title ?? cardioLabel(form)}</Text>
+        {ownCardioName(form) ? null : <HowToLink machine={form.machine} name={title} cue={cue} />}
         {onRemove ? (
-          <Pressable onPress={onRemove} accessibilityRole="button" accessibilityLabel={`Remove ${spec.label}`} hitSlop={8}>
+          <Pressable onPress={onRemove} accessibilityRole="button" accessibilityLabel={`Remove ${cardioLabel(form)}`} hitSlop={8}>
             <Text style={[type.small, { color: colors.blue, fontWeight: '700' }]}>Remove</Text>
           </Pressable>
         ) : null}
@@ -68,7 +68,7 @@ export function CardioFields({ form, onChange, cue, goal, last, title, onRemove,
       {showMachines ? (
         <View style={styles.chips} accessibilityLabel="Cardio machine">
           {MACHINES.filter((m) => !machines || machines.includes(m.id)).map((m) => (
-            <Chip key={m.id} label={m.label} selected={m.id === form.machine} onPress={() => pick(m.id)} />
+            <Chip key={m.id} label={m.label} selected={m.id === form.machine && !ownCardioName(form)} onPress={() => pick(m.id)} />
           ))}
         </View>
       ) : null}
@@ -85,7 +85,7 @@ export function CardioFields({ form, onChange, cue, goal, last, title, onRemove,
           placeholder="30"
           keyboard="number-pad"
           onChange={(t) => setTime(t.replace(/[^0-9]/g, ''), secs)}
-          accessibilityLabel={`${spec.label} time, minutes`}
+          accessibilityLabel={`${cardioLabel(form)} time, minutes`}
         />
         <Field
           label="And seconds"
@@ -94,7 +94,7 @@ export function CardioFields({ form, onChange, cue, goal, last, title, onRemove,
           placeholder="0"
           keyboard="number-pad"
           onChange={(t) => setTime(mins, t.replace(/[^0-9]/g, '').slice(0, 2))}
-          accessibilityLabel={`${spec.label} time, extra seconds`}
+          accessibilityLabel={`${cardioLabel(form)} time, extra seconds`}
         />
         {spec.fields.map((f) => (
           <Field
@@ -107,12 +107,12 @@ export function CardioFields({ form, onChange, cue, goal, last, title, onRemove,
             onChange={(t) =>
               onChange({ ...form, values: { ...form.values, [f.key]: t.replace(f.min < 0 ? /[^0-9.-]/g : /[^0-9.]/g, '') } })
             }
-            accessibilityLabel={`${spec.label} ${f.label.toLowerCase()}${f.unit ? ` in ${f.unit}` : ''}`}
+            accessibilityLabel={`${cardioLabel(form)} ${f.label.toLowerCase()}${f.unit ? ` in ${f.unit}` : ''}`}
           />
         ))}
       </View>
       <Text style={type.small}>Fill in what your machine shows. Anything you skip is fine.</Text>
-      {showMachines ? null : <Button label="Used a different machine?" variant="ghost" onPress={() => setChoosing(true)} style={{ minHeight: 44 }} />}
+      {showMachines ? null : <Button label={ownCardioName(form) ? 'Did something else?' : 'Used a different machine?'} variant="ghost" onPress={() => setChoosing(true)} style={{ minHeight: 44 }} />}
     </Card>
   );
 }

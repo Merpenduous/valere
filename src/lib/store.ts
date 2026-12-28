@@ -380,6 +380,7 @@ export class FirestoreStore implements Store {
       cardio: (x.cardio ?? []) as CardioEntry[],
       ...(x.feel === 'good' || x.feel === 'ok' || x.feel === 'bad' ? { feel: x.feel } : {}),
       ...(x.short === true ? { short: true } : {}),
+      ...(Array.isArray(x.added) ? { added: x.added.filter((n: unknown) => typeof n === 'string') } : {}),
     };
   }
 
@@ -439,6 +440,7 @@ export class FirestoreStore implements Store {
       cardio: (s.cardio ?? []).map(cleanEntry),
       ...(s.feel ? { feel: s.feel } : {}),
       ...(s.short ? { short: true } : {}),
+      ...(s.added?.length ? { added: s.added } : {}),
     });
     batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
       loggedBy,

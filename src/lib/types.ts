@@ -163,9 +163,11 @@ export type PlanExercise = {
   /** Target reps per set. For timed holds this is seconds. */
   reps: number;
   timed?: boolean;
-  /** Starting weight in pounds, or null for bodyweight moves. */
+  /** Starting weight in pounds, or null for bodyweight moves. 0 when it takes a weight and nobody has said which yet. */
   startWeightLb: number | null;
   cue: string;
+  /** The person put it in the workout themselves. */
+  own?: boolean;
 };
 
 export type CardioMachine = 'treadmill' | 'bike' | 'elliptical' | 'rower' | 'stairs' | 'outdoor' | 'other';
@@ -225,6 +227,8 @@ export type LoggedSet = {
  */
 export type CardioEntry = {
   machine: CardioMachine;
+  /** What it was, for cardio the person named themselves ("Jump rope"). Always with the machine `other`. */
+  name?: string;
   durationSec: number;
   /** Miles, or meters on a rower. */
   distance?: number | null;
@@ -257,6 +261,8 @@ export type WorkoutSession = {
   feel?: WorkoutFeel | null;
   /** The short version of the day was done. It counts the same as the full one. */
   short?: boolean;
+  /** Names of moves the person put in for that day, on top of the plan's. */
+  added?: string[];
 };
 
 export type WorkoutFeel = 'good' | 'ok' | 'bad';

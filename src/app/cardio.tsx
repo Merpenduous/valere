@@ -135,9 +135,9 @@ function Logger({ store, forUser, name, day, base, history }: LoggerProps) {
           title={planned[i] && planned[i].machine === form.machine ? planned[i].name : undefined}
           cue={planned[i] && planned[i].machine === form.machine ? planned[i].cue : undefined}
           goal={planned[i] && planned[i].machine === form.machine ? planGoal(planned[i]) : undefined}
-          last={lastPlainCardio(history, form.machine)}
+          last={lastPlainCardio(history, form)}
           // Another machine starts at its own last time, not at this one's numbers.
-          onChange={(next) => setForms((all) => all.map((f, j) => (j !== i ? f : next.machine === f.machine || next.run ? next : formLikeLast(next.machine, history))))}
+          onChange={(next) => setForms((all) => all.map((f, j) => (j !== i ? f : (next.machine === f.machine && next.name === f.name) || next.run ? next : formLikeLast({ machine: next.machine }, history))))}
           onRemove={forms.length > 1 ? () => setForms((all) => all.filter((_, j) => j !== i)) : undefined}
         />
       ))}

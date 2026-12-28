@@ -10,9 +10,9 @@ import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/comp
 import { ExerciseCard, newSessionId } from '@/components/workout-logger';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { type CardioForm, cardioEntries, entrySummary, formLikeLast, fromForm, lastPlainCardio, planCardioLabel, planGoal, startForm } from '@/lib/cardio';
+import { type CardioForm, cardioLabel, entrySummary, formLikeLast, fromForm, isCardioMachine, lastPlainCardio, planCardioLabel, planGoal, startForm } from '@/lib/cardio';
 import type { CoachProfile } from '@/lib/coach';
-import { allDayLogs, cardioLogged, type DayLog, dayLogsFor, findMove, flowFor, keepCardio, keepMine, type Mine, mineFor, newLog, savedFor, saveDayLog } from '@/lib/day-log';
+import { allDayLogs, cardioLogged, type DayLog, dayLogsFor, findMove, flowFor, keepCardio, keepMine, type Mine, mineFor, newLog, savedFor, saveDayLog, withYourMove } from '@/lib/day-log';
 import { keepSwap } from '@/lib/keep-plan';
 import { startWith } from '@/lib/last-time';
 import { swapAnswersFrom } from '@/lib/plan';
@@ -22,15 +22,19 @@ import { dateKey } from '@/lib/sleep';
 import type { Store } from '@/lib/store';
 import { exerciseOpened, forgetToday, keepToday, keptToday, loadPeople, loadToday, type Person, type TodayData } from '@/lib/today-data';
 import type { CardioMachine, PlanDay, WorkoutSession } from '@/lib/types';
+import { clearDraft } from '@/lib/workout-draft';
 import {
   addSet,
+  dropMove,
   goTo,
+  isAdded,
   newRows,
   planNowUses,
   setEffort,
   setLabel,
   setLoad,
   setReps,
+  setsDone,
   setsLeft,
   setWeight,
   swapMove,
@@ -45,6 +49,8 @@ type Params = {
   slot?: string;
   /** Cardio instead of a move: its place on the plan day, or past it for cardio that is only for today. */
   cardio?: string;
+  /** For cardio that is only for today and isn't logged yet: which machine, or the name of their own. */
+  machine?: string;
   /** A workout on another day: look, but nothing to tick. */
   look?: string;
 };
@@ -82,7 +88,7 @@ export default function ExerciseScreen() {
     );
   }
   if (!data || !day) return <Loading />;
-  if (params.cardio !== undefined) return <CardioLog store={store} data={data} day={day} index={Number(params.cardio) || 0} look={params.look === '1'} />;
+  if (params.cardio !== undefined) return <CardioLog store={store} data={data} day={day} index={Number(params.cardio) || 0} look={params.look === '1'} start={params.name ? { machine: 'other', name: params.name } : isCardioMachine(params.machine) ? { machine: params.machine } : null} />;
   const move = { name: params.name ?? day.exercises[0]?.name ?? '', slot: Number(params.slot) || 0 };
   return params.look === '1' ? <Look data={data} day={day} move={move} /> : <Log store={store} data={data} day={day} start={move} />;
 }
@@ -90,11 +96,6 @@ export default function ExerciseScreen() {
 function close() {
   if (router.canGoBack()) router.back();
   else router.replace('/');
-}
-
-/** The machine someone used last, to start from. */
-function lastMachine(history: WorkoutSession[]): CardioMachine {
-  return cardioEntries(history).find((c) => !c.entry.run)?.entry.machine ?? 'treadmill';
 }
 
 /** What is known about someone being logged for. When they don't share their history it is what you logged for them on this phone, or empty. */
@@ -145,7 +146,9 @@ function Log({ store, data, day, start }: LogProps) {
   const coach = isMe ? data.coach : (known[who]?.coach ?? null);
   const answers = swapAnswersFrom(isMe ? data.profile?.answers : null, coach);
   const loadFor = startWith(history, coach);
-  const whole = isMe ? mine.flow : logs[who]?.flow;
+  const their = logs[who]?.flow;
+  // A move you put in after their workout was started joins theirs when it is opened.
+  const whole = isMe ? mine.flow : their && withYourMove(their, mine.flow, move.name, loadFor);
   const flow = whole ? goTo(whole, findMove(whole, move)) : null;
   const item = flow?.items[flow.index];
 
@@ -280,6 +283,19 @@ function Log({ store, data, day, start }: LogProps) {
       ) : (
         <Loading />
       )}
+      {isMe && item && isAdded(item) && !item.rows.some((r) => r.done) ? (
+        <Button
+          label="Take it off today"
+          variant="ghost"
+          onPress={() => {
+            const next = dropMove(mine.flow, item.exercise.name);
+            // Nothing ticked and nothing else added: the workout is as the plan has it again.
+            if (setsDone(next) === 0 && !next.items.some(isAdded)) clearDraft(me, me, day.id);
+            else keepMine(day, me, mine, next, new Date(), newSessionId);
+            close();
+          }}
+        />
+      ) : null}
     </Screen>
   );
 }
@@ -315,14 +331,14 @@ function Look({ data, day, move }: { data: TodayData; day: PlanDay; move: { name
   );
 }
 
-type CardioProps = { store: Store; data: TodayData; day: PlanDay; index: number; look: boolean };
+type CardioProps = { store: Store; data: TodayData; day: PlanDay; index: number; look: boolean; start: { machine: CardioMachine; name?: string } | null };
 
 /**
  * Cardio in today's workout: its time and distance, and whatever the machine
  * showed, with last time's numbers filled in. An `index` past the plan's own is
  * cardio that is only for today.
  */
-function CardioLog({ store, data, day, index, look }: CardioProps) {
+function CardioLog({ store, data, day, index, look, start }: CardioProps) {
   const me = store.userId;
   const planned = day.cardio?.[index] ?? null;
   const people = usePeople(store);
@@ -342,7 +358,10 @@ function CardioLog({ store, data, day, index, look }: CardioProps) {
   const logged = cardioLogged(day, index, log, base);
   // Already in the history: that is where it is changed, so it is never added twice.
   const saved = logged !== null && !log?.cardio[index];
-  const form = forms[who] ?? log?.cardio[index] ?? (planned ? startForm(planned, history) : formLikeLast(lastMachine(history), history));
+  // Cardio only for today that someone else has logged already is the same thing for the next person.
+  const other = Object.values(logs).find((l) => l.cardio[index])?.cardio[index];
+  const elsewhere = other ? { machine: other.machine, ...(other.name ? { name: other.name } : {}) } : null;
+  const form = forms[who] ?? log?.cardio[index] ?? (planned ? startForm(planned, history) : formLikeLast(elsewhere ?? start ?? { machine: 'treadmill' }, history));
   const person = people?.find((p) => p.userId === who);
 
   async function pick(id: string) {
@@ -376,7 +395,7 @@ function CardioLog({ store, data, day, index, look }: CardioProps) {
     <>
       <Text style={type.small}>{day.title}</Text>
       <Text style={[type.display, { fontSize: 24 }]} accessibilityRole="header">
-        {planned?.name ?? 'Add cardio for today'}
+        {planned?.name ?? cardioLabel(form)}
       </Text>
     </>
   );
@@ -450,11 +469,11 @@ function CardioLog({ store, data, day, index, look }: CardioProps) {
           title={planned && form.machine === planned.machine ? planned.name : undefined}
           cue={planned && form.machine === planned.machine ? planned.cue : undefined}
           goal={planned && form.machine === planned.machine ? planGoal(planned) : undefined}
-          last={lastPlainCardio(history, form.machine)}
+          last={lastPlainCardio(history, form)}
           onChange={(f) => {
             setError(null);
             // Another machine starts at its own last time, not at this one's numbers.
-            setForms({ ...forms, [who]: f.machine === form.machine ? f : formLikeLast(f.machine, history) });
+            setForms({ ...forms, [who]: f.machine === form.machine && f.name === form.name ? f : formLikeLast({ machine: f.machine }, history) });
           }}
         />
       )}

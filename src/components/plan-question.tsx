@@ -31,7 +31,7 @@ export function buildChoice(
 ): PlanChoice {
   return {
     label: 'Build new workouts',
-    lines: [`Val writes ${next.daysPerWeek} new workouts. They replace the ones you have, and any exercises you swapped or cardio you added.`],
+    lines: [`Val writes ${next.daysPerWeek} new workouts. They replace the ones you have, and any exercises you swapped or added.`],
     working: 'Val is writing your workouts. This can take a minute.',
     run: async () => {
       const plan = await generatePlan(next, store.social, sessions);

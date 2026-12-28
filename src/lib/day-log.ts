@@ -7,10 +7,10 @@
 // people's sets, and planned cardio, are kept here.
 import './local-storage';
 
-import { type CardioForm, fromForm } from './cardio';
+import { type CardioForm, cardioKey, fromForm, plannedKind } from './cardio';
 import type { CardioEntry, PlanDay, WorkoutSession } from './types';
 import { dayDraftKey, loadDraft, saveDraft, type WorkoutDraftV2 } from './workout-draft';
-import { type FlowItem, type LoadFor, loggedSets, newRows, type SetRow, setsDone, startFlow, type WorkoutFlow } from './workout-flow';
+import { ADDED_SLOT, addedNames, addMove, type FlowItem, type LoadFor, loggedSets, newRows, type SetRow, setsDone, startFlow, type WorkoutFlow } from './workout-flow';
 
 /** What is on the phone for one person and one workout. */
 export type DayLog = {
@@ -155,7 +155,7 @@ export function flowFromSession(day: PlanDay, session: WorkoutSession, loadFor: 
   const others = [...new Set(session.sets.map((s) => s.exercise))].filter((name) => !fresh.items.some((i) => same(i.exercise.name, name)));
   for (const name of others) {
     const rows = setsOf(name);
-    items.push({ exercise: { name, sets: rows.length, reps: rows[0].reps, startWeightLb: rows[0].weightLb, cue: '' }, slot: fresh.items.length - 1, rows, effort: effortOf(name) });
+    items.push({ exercise: { name, sets: rows.length, reps: rows[0].reps, startWeightLb: rows[0].weightLb, cue: '' }, slot: (session.added ?? []).some((n) => same(n, name)) ? ADDED_SLOT + others.indexOf(name) : Math.max(0, fresh.items.length - 1), rows, effort: effortOf(name) });
   }
   return { ...fresh, items };
 }
@@ -225,8 +225,17 @@ export function flowFor(yours: WorkoutFlow, loadFor: LoadFor): WorkoutFlow {
 export function findMove(flow: WorkoutFlow, move: { name: string; slot: number }): number {
   const byName = flow.items.findIndex((i) => same(i.exercise.name, move.name));
   if (byName >= 0) return byName;
+  // One put in for today is only ever found by name. -1 when this person's workout doesn't have it.
+  if (move.slot >= ADDED_SLOT) return -1;
   const inSlot = flow.items.flatMap((item, i) => (item.slot === move.slot ? [i] : []));
   return inSlot.find((i) => flow.items[i].rows.some((r) => !r.done)) ?? inSlot.at(-1) ?? 0;
+}
+
+/** Someone's workout with the move that was opened in it: one you put in for today, or on the plan, since theirs was started. */
+export function withYourMove(theirs: WorkoutFlow, yours: WorkoutFlow, name: string, loadFor: LoadFor): WorkoutFlow {
+  const item = yours.items.find((i) => same(i.exercise.name, name));
+  if (!item || theirs.items.some((i) => same(i.exercise.name, name) || (item.slot < ADDED_SLOT && i.slot === item.slot))) return theirs;
+  return addMove(theirs, item.exercise, loadFor);
 }
 
 // ---------- Cardio ----------
@@ -253,8 +262,9 @@ export function cardioLogged(day: PlanDay, index: number, log: DayLog | null, ba
   }
   const planned = day.cardio?.[index];
   if (!planned || planned.run) return null;
-  const nth = (day.cardio ?? []).slice(0, index).filter((c) => !c.run && c.machine === planned.machine).length;
-  return (base?.cardio ?? []).filter((c) => !c.run && c.machine === planned.machine)[nth] ?? null;
+  const key = cardioKey(plannedKind(planned));
+  const nth = (day.cardio ?? []).slice(0, index).filter((c) => !c.run && cardioKey(plannedKind(c)) === key).length;
+  return (base?.cardio ?? []).filter((c) => !c.run && cardioKey(c) === key)[nth] ?? null;
 }
 
 /** The start of what is kept on the phone for someone, for one workout. */
@@ -282,6 +292,7 @@ export function mineToSave(day: PlanDay, me: string, mine: Mine, log: DayLog | n
   const sets = loggedSets(mine.flow);
   const cardio = [...(base?.cardio ?? []), ...cardioEntriesOf(log)];
   if (!sets.length && !cardio.length) return null;
+  const added = [...new Set([...(base?.added ?? []), ...addedNames(mine.flow)])];
   const session: WorkoutSession = {
     id: mine.sessionId ?? log?.sessionId ?? '',
     userId: me,
@@ -294,6 +305,7 @@ export function mineToSave(day: PlanDay, me: string, mine: Mine, log: DayLog | n
     cardio,
     ...(base?.feel ? { feel: base.feel } : {}),
     ...(mine.flow.short ? { short: true } : {}),
+    ...(added.length ? { added } : {}),
   };
   return session.id ? { session, name: 'You', change: base !== null, log } : null;
 }

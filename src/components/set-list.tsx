@@ -12,6 +12,8 @@ type Props = {
   /** The same sets last time, to show under the one being done. */
   last: { weightLb: number | null; reps: number }[];
   timed?: boolean;
+  /** A move of their own that nobody has given a weight yet: the box says to type one instead of “Bodyweight”. */
+  askWeight?: boolean;
   /** Whose sets these are, for screen readers, when more than one person is on the screen. */
   who?: string;
   /** Pounds the + and − buttons change a weight by. */
@@ -26,7 +28,7 @@ type Props = {
  * its weight and reps, and a box to type either in. The others are one line
  * each: tap one to change it.
  */
-export function SetList({ rows, last, timed, who, step, onWeight, onReps, onToggle }: Props) {
+export function SetList({ rows, last, timed, askWeight, who, step, onWeight, onReps, onToggle }: Props) {
   // A set opened by hand. Otherwise the first one still to do is open.
   const [picked, setPicked] = useState<number | null>(null);
   // The short version can take away the set that was open.
@@ -94,7 +96,7 @@ export function SetList({ rows, last, timed, who, step, onWeight, onReps, onTogg
                 label={`${name(j)} weight in pounds`}
                 kind="weight"
                 value={pounds}
-                display={pounds > 0 ? undefined : 'Bodyweight'}
+                display={pounds > 0 ? undefined : askWeight ? 'Type it' : 'Bodyweight'}
                 onChange={(w) => onWeight(j, w)}
                 onMinus={() => onWeight(j, Math.max(0, pounds - step(pounds)))}
                 onPlus={() => onWeight(j, pounds + step(pounds))}

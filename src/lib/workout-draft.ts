@@ -3,7 +3,7 @@
 import './local-storage';
 
 import type { Effort, PlanDay } from './types';
-import type { FlowItem, SetRow, WorkoutFlow } from './workout-flow';
+import { ADDED_SLOT, type FlowItem, type SetRow, type WorkoutFlow } from './workout-flow';
 
 /** How drafts were kept before moves could be swapped or put off: one entry per plan exercise, in plan order. */
 export type WorkoutDraftV1 = {
@@ -89,7 +89,7 @@ function goodV2(d: Loose<WorkoutDraftV2>, exercises: string[]): boolean {
     items.length > 0 &&
     items.every((item: Loose<FlowItem> | null) => {
       const ex = item?.exercise as Loose<FlowItem['exercise']> | null | undefined;
-      return !!item && !!ex && typeof ex.name === 'string' && typeof ex.reps === 'number' && inList(item.slot, exercises.length) && goodRows(item.rows);
+      return !!item && !!ex && typeof ex.name === 'string' && typeof ex.reps === 'number' && (inList(item.slot, exercises.length) || inList(item.slot, 2 * ADDED_SLOT) && (item.slot as number) >= ADDED_SLOT) && goodRows(item.rows);
     }) &&
     inList(flow.index, items.length)
   );

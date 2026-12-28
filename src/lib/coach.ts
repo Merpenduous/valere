@@ -342,6 +342,16 @@ export function suggestLoad(
         plan: paceText(p),
       };
     }
+    // A move of their own that nobody has given a weight: Val doesn't know it, so it isn't guessed at.
+    if (start === 0) {
+      return {
+        weightLb: 0,
+        reps: target,
+        change: 'start',
+        reason: 'First time. Type a weight you could do a few extra reps with.',
+        plan: 'It fills in here next time.',
+      };
+    }
     const { scale, why } = startScale(age, profile?.experience);
     const w = Math.max(2.5, roundTo(start * scale, 2.5));
     const p = progressionFor(profile, exercise, w, { now });

@@ -44,8 +44,8 @@ export function goalForm(c: PlanCardio): GoalForm {
   };
 }
 
-/** The cardio to put in the plan, or what is still missing, in plain words. `was` is the item being changed. */
-export function goalFrom(form: GoalForm, was?: PlanCardio | null): { item: PlanCardio } | { error: string } {
+/** The cardio to put in the plan, or what is still missing, in plain words. `was` is the item being changed, `name` what someone calls cardio of their own. */
+export function goalFrom(form: GoalForm, was?: PlanCardio | null, name?: string): { item: PlanCardio } | { error: string } {
   const spec = machineSpec(form.machine);
   const time = form.time.trim();
   const far = hasDistance(spec.id) ? form.distance.trim().replace(',', '.') : '';
@@ -63,7 +63,7 @@ export function goalFrom(form: GoalForm, was?: PlanCardio | null): { item: PlanC
   const item: PlanCardio = {
     machine: spec.id,
     // Val's name and tip stay while it is still the same machine.
-    name: same ? was.name : spec.label,
+    name: same ? was.name : (name ?? spec.label),
     minutes: Math.round(seconds / 60),
     inclinePct: incline,
     cue: same ? was.cue : '',

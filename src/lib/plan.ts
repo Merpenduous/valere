@@ -414,6 +414,17 @@ export function slotOf(name: string, scanned?: ScannedEquipment[]): Slot | null 
   return SLOT_HINTS.find(([re]) => re.test(name))?.[1] ?? null;
 }
 
+/** A move Valere knows by this name, as it would be put in a workout, or null. `same` tells two names for one move apart. */
+export function libraryMove(name: string, same: (a: string, b: string) => boolean): PlanExercise | null {
+  for (const eq of Object.keys(LIB) as Equipment[]) {
+    for (const slot of Object.keys(LIB[eq]) as Slot[]) {
+      const e = LIB[eq][slot].find((x) => same(x.name, name));
+      if (e) return { name: e.name, sets: 3, reps: e.reps, ...(e.timed ? { timed: true } : {}), startWeightLb: e.startWeightLb, cue: e.cue };
+    }
+  }
+  return null;
+}
+
 /**
  * A similar exercise to put in place of `current`: same movement pattern, fits
  * the person's equipment and limitations, and not already in the session.

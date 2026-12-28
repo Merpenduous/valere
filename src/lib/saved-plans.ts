@@ -42,6 +42,8 @@ export interface SavedPlanStore {
   /** Newest first. */
   list(): Promise<SavedPlan[]>;
   add(saved: SavedPlan): Promise<void>;
+  /** Puts a plan back over the one with the same id. */
+  replace(saved: SavedPlan): Promise<void>;
   rename(id: string, name: string): Promise<void>;
   remove(id: string): Promise<void>;
   /** Plans that were in use before the current one, newest first. Empty in demo mode, which keeps only the current plan. */
@@ -180,7 +182,10 @@ class FirestoreSavedPlans implements SavedPlanStore {
 
   async add(saved: SavedPlan) {
     if ((await this.list()).length >= MAX_SAVED_PLANS) throw new TooManyPlansError();
-    const { id, ...rest } = saved;
+    await this.replace(saved);
+  }
+
+  async replace({ id, ...rest }: SavedPlan) {
     // Only this plan's own field is written, so saving on two phones never loses one.
     await setDoc(this.ref, { plans: { [id]: rest } }, { mergeFields: [new FieldPath('plans', id)] });
   }
@@ -233,7 +238,10 @@ class LocalSavedPlans implements SavedPlanStore {
 
   async add(saved: SavedPlan) {
     if ((await this.list()).length >= MAX_SAVED_PLANS) throw new TooManyPlansError();
-    const { id, ...rest } = saved;
+    await this.replace(saved);
+  }
+
+  async replace({ id, ...rest }: SavedPlan) {
     this.write({ ...this.read(), [id]: rest });
   }
 

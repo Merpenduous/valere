@@ -6,7 +6,7 @@ import { Icon } from '@/components/icon';
 import { Button, Card, ErrorText } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { entrySummary, machineSpec, minutesLabel, planCardioDetail, planCardioLabel, planGoal } from '@/lib/cardio';
+import { cardioLabel, entrySummary, minutesLabel, planCardioDetail, planCardioLabel, planGoal } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
 import {
   allDayLogs,
@@ -26,7 +26,7 @@ import {
 import { warmUpLine } from '@/lib/first-day';
 import { startWith } from '@/lib/last-time';
 import { DAY_NAMES, isRunOnlyDay } from '@/lib/plan';
-import { cardioInOrder, extraCardio, nextExtra } from '@/lib/plan-cardio';
+import { cardioInOrder, extraCardio } from '@/lib/plan-cardio';
 import { type DayParts, hasRun, runIndex, runRoute, runRowLabel } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import { dateKey } from '@/lib/sleep';
@@ -34,7 +34,7 @@ import type { DayPage } from '@/lib/today';
 import type { TodayData } from '@/lib/today-data';
 import type { PlanDay } from '@/lib/types';
 import { clearDraft } from '@/lib/workout-draft';
-import { setsDone, startFlow } from '@/lib/workout-flow';
+import { isAdded, setsDone, startFlow } from '@/lib/workout-flow';
 
 type Props = {
   page: DayPage;
@@ -204,7 +204,7 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
             tick={isToday ? (done >= rows.length ? 'all' : done ? 'some' : 'none') : null}
             name={e.name}
             right={amount}
-            sub={weight ? `${weight} lb` : 'Bodyweight'}
+            sub={`${weight ? `${weight} lb` : weight === 0 && e.own ? 'Your exercise' : 'Bodyweight'}${isAdded(item) ? ' · Added today' : ''}`}
             progress={progress}
             spoken={`${e.name}, ${plural(rows.length, 'set')} of ${rows[0].reps}${e.timed ? ' seconds' : ''}, ${weight ? `${weight} pounds` : 'bodyweight'}${progress ? `, ${progress} sets done` : ''}`}
             hint={isToday ? 'Opens its sets, weight and reps.' : 'Shows what to expect.'}
@@ -219,11 +219,11 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
         <Row
           key={`extra-${n}`}
           tick="all"
-          name={machineSpec(entry.machine).label}
+          name={cardioLabel(entry)}
           right={minutesLabel(entry.durationSec)}
           sub="Added today"
           progress={['Done, ' + entrySummary(entry, false), ...theirs.filter((l) => index !== null && cardioLogged(day, index, l, null) !== null).map((l) => `${l.name} did it`)].join(' · ')}
-          spoken={`${machineSpec(entry.machine).label}, added today, ${entrySummary(entry, false)}`}
+          spoken={`${cardioLabel(entry)}, added today, ${entrySummary(entry, false)}`}
           hint="Opens its time and numbers."
           onPress={() => (index !== null ? open({ cardio: String(index) }) : base && router.push({ pathname: '/session/[id]', params: { id: base.id } }))}
         />
@@ -236,11 +236,11 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
           <Row
             key={`theirs-${index}`}
             tick="none"
-            name={machineSpec(entry.machine).label}
+            name={cardioLabel(entry)}
             right=""
             sub="Added today"
             progress={names}
-            spoken={`${machineSpec(entry.machine).label}, added today, ${names}`}
+            spoken={`${cardioLabel(entry)}, added today, ${names}`}
             hint="Opens its time and numbers."
             onPress={() => open({ cardio: String(index) })}
           />
@@ -249,11 +249,11 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
       {isToday && !isRunOnlyDay(day) ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityHint="Adds it to today’s workout only. Your plan stays as it is."
-          onPress={() => open({ cardio: String(Math.max(...[...logs, null].map((l) => nextExtra(l)))) })}
+          accessibilityHint="Puts weights or cardio in today’s workout only. Your plan stays as it is."
+          onPress={() => router.push({ pathname: '/add-exercise', params: { day: day.id, today: '1' } })}
           style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}>
           <Icon name="plus" color={colors.blue} size={20} />
-          <Text style={[type.body, { color: colors.blue, fontWeight: '700' }]}>Add cardio for today</Text>
+          <Text style={[type.body, { color: colors.blue, fontWeight: '700' }]}>Add exercise</Text>
         </Pressable>
       ) : null}
 
@@ -270,7 +270,7 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
           ) : null}
           {lifts && !(waiting.length && moves.every((m) => m.done >= m.item.rows.length)) ? (
             <Button
-              label={mine?.started ? 'Resume, one at a time' : base || doneOn ? 'Do it again' : 'Start workout'}
+              label={mine?.started && (setsDone(flow) > 0 || !flow.items.some(isAdded)) ? 'Resume, one at a time' : base || doneOn ? 'Do it again' : 'Start workout'}
               icon={<Icon name="play" color={waiting.length || base || doneOn ? colors.blue : '#FFFFFF'} size={18} />}
               variant={waiting.length || base || doneOn ? 'outline' : 'primary'}
               accessibilityHint="Goes through the exercises one at a time, with a rest timer."
