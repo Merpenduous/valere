@@ -286,7 +286,7 @@ function HealthCard({ sleep }: { sleep: SleepEntry[] }) {
         }
         onPress={() => router.push('/sleep')}
       />
-      <LinkRow title="Body" sub="Weight, resting heart rate, blood pressure and more." onPress={() => router.push('/biometrics')} />
+      <LinkRow title="Body" sub="Weigh-ins, resting heart rate, blood pressure and more." onPress={() => router.push('/biometrics')} />
     </Card>
   );
 }

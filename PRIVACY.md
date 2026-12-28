@@ -1,6 +1,6 @@
 # Valere privacy policy
 
-_Last updated: December 26, 2026_
+_Last updated: December 28, 2026_
 
 Valere ("the app") is a workout and health tracker published by Bluegrass Digital ("we"). This policy explains what the app stores, why, who can see it, and how to delete it. The short version: your data is used only to run the app for you. We do not sell it, we do not use it for advertising, and the app has no ads and no third-party analytics or tracking.
 
@@ -13,7 +13,7 @@ Valere ("the app") is a workout and health tracker published by Bluegrass Digita
 **Coaching basics.** Birth year, experience level, goals, and sore spots or limitations you choose to tell Val, so plans and weight suggestions fit you.
 
 **Health data.** This is the information most people consider sensitive, so it gets extra protection (see below).
-- *Body and health readings* you type in: body weight, body fat, muscle mass, resting heart rate, blood pressure, heart rate variability, blood oxygen, VO₂ max, blood sugar, tape measurements (waist, chest, hips, arm, thigh, neck), any metric you add yourself, and optional notes.
+- *Body and health readings* you type in or bring in from a scale's spreadsheet: body weight, body fat, muscle mass, body water, bone mass, resting heart rate, blood pressure, heart rate variability, blood oxygen, VO₂ max, blood sugar, tape measurements (waist, chest, hips, arm, thigh, neck), any metric you add yourself, and optional notes. When a spreadsheet holds several people's weigh-ins, it is read on your phone, you pick which person is you, and only your weigh-ins are saved. Names in the file are not saved.
 - *Sleep*: for each night, bedtime, wake time, minutes asleep, whether it came from your phone or you typed it, brief overnight phone checks, and an optional 1 to 5 "how rested" rating. On Android, if you turn it on and grant Usage Access in Settings, the app reads when your screen turned off and when you first unlocked your phone, on the phone, to suggest your sleep window. It does not read which apps you used, and the raw screen events never leave your phone; only the night's summary is saved. On iPhone, sleep is entered by hand.
 
 **Gym equipment photos.** When you scan a machine, the photo is sent to our server and to our AI provider to identify it, then discarded. It is not stored. We keep a daily count of scans to prevent abuse.

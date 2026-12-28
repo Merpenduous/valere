@@ -19,12 +19,19 @@ import type { Store } from './store';
 export interface BioStore {
   load(): Promise<BioData>;
   save(entry: BioEntry): Promise<void>;
+  /** Saves many readings together, like everything from one weigh-in. */
+  saveMany(entries: BioEntry[]): Promise<void>;
   remove(entryId: string): Promise<void>;
+  /** Deletes several readings together. */
+  removeMany(entryIds: string[]): Promise<void>;
   /** Deletes every reading of one metric (used when removing one of your own metrics). */
   removeMetric(metric: string, data: BioData): Promise<void>;
 }
 
-const MAX_READINGS = 2000;
+// A weigh-in on a smart scale is up to five readings, so this is a few years of them.
+const MAX_READINGS = 5000;
+/** A Firestore batch holds 500 writes. */
+const BATCH = 400;
 
 export function bioStoreFor(store: Store): BioStore {
   return store.social && firebase ? new FirestoreBioStore(store.userId) : new LocalBioStore(store.userId);
@@ -47,17 +54,28 @@ class FirestoreBioStore implements BioStore {
     await setDoc(doc(this.col, id), rest);
   }
 
+  async saveMany(entries: BioEntry[]) {
+    for (let i = 0; i < entries.length; i += BATCH) {
+      const batch = writeBatch(firebase!.db);
+      for (const { id, ...rest } of entries.slice(i, i + BATCH)) batch.set(doc(this.col, id), rest);
+      await batch.commit();
+    }
+  }
+
   async remove(entryId: string) {
     await deleteDoc(doc(this.col, entryId));
   }
 
-  async removeMetric(metric: string, data: BioData) {
-    const ids = data.entries.filter((e) => e.metric === metric).map((e) => e.id);
-    for (let i = 0; i < ids.length; i += 400) {
+  async removeMany(entryIds: string[]) {
+    for (let i = 0; i < entryIds.length; i += BATCH) {
       const batch = writeBatch(firebase!.db);
-      for (const id of ids.slice(i, i + 400)) batch.delete(doc(this.col, id));
+      for (const id of entryIds.slice(i, i + BATCH)) batch.delete(doc(this.col, id));
       await batch.commit();
     }
+  }
+
+  async removeMetric(metric: string, data: BioData) {
+    await this.removeMany(data.entries.filter((e) => e.metric === metric).map((e) => e.id));
   }
 }
 
@@ -86,13 +104,23 @@ class LocalBioStore implements BioStore {
   }
 
   async save(e: BioEntry) {
+    await this.saveMany([e]);
+  }
+
+  async saveMany(entries: BioEntry[]) {
     const data = this.read();
-    this.write({ ...data, entries: [...data.entries.filter((x) => x.id !== e.id), e] });
+    const ids = new Set(entries.map((e) => e.id));
+    this.write({ ...data, entries: [...data.entries.filter((x) => !ids.has(x.id)), ...entries] });
   }
 
   async remove(entryId: string) {
+    await this.removeMany([entryId]);
+  }
+
+  async removeMany(entryIds: string[]) {
     const data = this.read();
-    this.write({ ...data, entries: data.entries.filter((x) => x.id !== entryId) });
+    const ids = new Set(entryIds);
+    this.write({ ...data, entries: data.entries.filter((x) => !ids.has(x.id)) });
   }
 
   async removeMetric(metric: string) {

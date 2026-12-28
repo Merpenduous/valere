@@ -29,6 +29,7 @@ import {
 import { type BioStore, bioStoreFor } from '@/lib/biometrics-store';
 import { confirmDestructive } from '@/lib/confirm';
 import { useFocusData } from '@/lib/use-async';
+import { sameWeighIn } from '@/lib/weigh-in';
 
 const DECIMAL_KEYBOARD = Platform.OS === 'ios' ? 'decimal-pad' : 'numeric';
 const GROUPS: MetricGroup[] = ['body', 'heart', 'tape', 'other'];
@@ -87,6 +88,9 @@ export default function BiometricsScreen() {
             {metrics.map((m) => (
               <MetricRow key={m.key} def={m} entries={entriesFor(merged, m.key)} onPress={() => setOpen(m.key)} />
             ))}
+            {g === 'body' ? (
+              <Button label="Bring in weigh-ins from a file" variant="ghost" onPress={() => router.push('/import-weigh-ins')} style={{ minHeight: 44 }} />
+            ) : null}
           </Card>
         );
       })}
@@ -218,11 +222,16 @@ function MetricDetail({ bio, def, data, onChange, onRemoved, onBack }: DetailPro
   }
 
   async function remove(e: BioEntry) {
-    const ok = await confirmDestructive('Delete this reading?', `${formatReading(def, e)} on ${new Date(e.at).toLocaleDateString()}`);
+    // The numbers from one step on a scale go together, so a weigh-in that wasn't yours is gone in one go.
+    const ids = new Set(sameWeighIn(data.entries, e).map((x) => x.id));
+    const ok = await confirmDestructive(
+      ids.size > 1 ? 'Delete this weigh-in?' : 'Delete this reading?',
+      `${formatReading(def, e)} on ${new Date(e.at).toLocaleDateString()}${ids.size > 1 ? ', and the other numbers from the same weigh-in' : ''}`,
+    );
     if (!ok) return;
     try {
-      await bio.remove(e.id);
-      onChange({ ...data, entries: data.entries.filter((x) => x.id !== e.id) });
+      await bio.removeMany([...ids]);
+      onChange({ ...data, entries: data.entries.filter((x) => !ids.has(x.id)) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete. Try again.');
     }
