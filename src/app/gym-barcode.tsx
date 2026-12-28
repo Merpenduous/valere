@@ -97,9 +97,8 @@ export default function GymBarcodeScreen() {
         <Card>
           <Text style={type.heading}>Saved on this phone</Text>
           <Text style={type.body}>{saved.kind === 'qr' ? 'QR code' : printedValue(saved)}</Text>
-          <Text style={type.small}>It shows for 10 seconds each time Valere starts. You can also show it from here.</Text>
-          <Button label="Show it big" accessibilityHint="Ready to scan at the front desk." onPress={() => router.push('/gym-barcode')} style={{ marginTop: space.sm }} />
-          <Button label="Replace" variant="outline" accessibilityHint="Scan a different keytag. This one stays until you save the new one." onPress={() => setReplacing(true)} />
+          <Text style={type.small}>It shows for 10 seconds each time Valere starts.</Text>
+          <Button label="Replace" variant="outline" accessibilityHint="Scan a different keytag. This one stays until you save the new one." onPress={() => setReplacing(true)} style={{ marginTop: space.sm }} />
           <Button label="Remove" variant="ghost" accessibilityHint="Takes the barcode off this phone." onPress={remove} />
         </Card>
       </Screen>
@@ -120,7 +119,7 @@ export default function GymBarcodeScreen() {
         Gym barcode
       </Text>
       <CoachCard title={replacing ? 'Scan the new one' : 'Leave the keytag at home'}>
-        Take a photo of the barcode on your gym keytag or card. Valere shows it big on your screen whenever you check in, even with no signal, and for 10 seconds each time it starts.
+        Take a photo of the barcode on your gym keytag or card. Valere shows it big for 10 seconds each time it starts, even with no signal.
       </CoachCard>
 
       <View style={{ gap: space.sm }}>

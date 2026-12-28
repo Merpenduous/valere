@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
@@ -139,9 +139,11 @@ function Stepper({
   // What is being typed. Null when nobody is typing, so the box shows the real number.
   const [text, setText] = useState<string | null>(null);
   const [typing, setTyping] = useState(false);
+  /** The number before typing started, put back if everything typed is deleted again. */
+  const before = useRef(value);
 
   function press(change: () => void) {
-    setText(null);
+    setText(typing ? '' : null);
     change();
   }
 
@@ -154,19 +156,22 @@ function Stepper({
       <TextInput
         accessibilityLabel={label}
         accessibilityHint="Tap to type a number."
-        placeholder={typing ? '0' : undefined}
+        placeholder={typing ? String(value) : undefined}
         placeholderTextColor={colors.placeholder}
         value={text ?? display ?? String(value)}
         onChangeText={(t) => {
+          if (!text) before.current = value;
           setText(t);
+          if (!t.trim()) return onChange(before.current);
           // Saved as it is typed, so ticking the set straight after typing keeps the new number.
           const n = typedAmount(t, kind);
           if (n !== null) onChange(n);
         }}
         onFocus={() => {
+          // The box empties, with the number it had shown faintly, so what is typed is never added to it. Selecting the
+          // number instead can happen a moment late and swallow the first digit. Leaving without typing changes nothing.
           setTyping(true);
-          // A word such as "Bodyweight" gives way to an empty box, so what is typed isn't added to it.
-          if (display) setText('');
+          setText('');
         }}
         onBlur={() => {
           setTyping(false);
@@ -174,7 +179,6 @@ function Stepper({
         }}
         keyboardType={kind === 'weight' ? 'decimal-pad' : 'number-pad'}
         returnKeyType="done"
-        selectTextOnFocus
         maxLength={10}
         maxFontSizeMultiplier={display && text === null ? 1 : 1.3}
         style={[styles.number, typing && styles.numberOn, display && text === null ? styles.word : null]}

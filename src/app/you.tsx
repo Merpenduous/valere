@@ -84,7 +84,7 @@ export default function YouScreen() {
         <Text style={type.heading}>Settings</Text>
         <LinkRow
           title="Gym barcode"
-          sub={hasBarcode ? 'Show, replace or remove the one saved on this phone.' : 'Scan your gym keytag once, then check in with your phone.'}
+          sub={hasBarcode ? 'Replace or remove the one saved on this phone.' : 'Scan your gym keytag once, then check in with your phone.'}
           onPress={() => router.push({ pathname: '/gym-barcode', params: { manage: '1' } })}
         />
         {answers ? (

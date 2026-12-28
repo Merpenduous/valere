@@ -32,6 +32,8 @@ export default function PlanScreen() {
   // Asked before a fresh plan takes the place of the workouts on this one.
   const [asking, setAsking] = useState(false);
   const [swapping, setSwapping] = useState<string | null>(null);
+  // The workouts tapped open. Each starts closed: its day, its name, and the way to start the next one.
+  const [opened, setOpened] = useState<string[]>([]);
   // What the last swap did, shown under its day. `swapped` is the move that came in, so its guide is one tap away.
   const [swapNote, setSwapNote] = useState<{ dayId: string; text: string; swapped?: { name: string; cue: string } } | null>(null);
 
@@ -136,60 +138,75 @@ export default function PlanScreen() {
         const runPaused = pausedRunDayId === day.id;
         // A day that is only a run starts the run; every other day starts the workout.
         const open = () => router.push(lifts || !withRun ? { pathname: '/workout', params: { day: day.id } } : runRoute(day.id));
+        const isOpen = opened.includes(day.id);
+        const label = `${isNext && today?.isToday ? 'TODAY · ' : isNext ? 'NEXT · ' : ''}${DAY_NAMES[day.dayOfWeek].toUpperCase()}${done ? ' · DONE' : partDone}`;
         return (
           <Card key={day.id} highlight={isNext && !done}>
-            <Text style={[type.label, isNext && { color: colors.blue }]}>
-              {isNext && today?.isToday ? 'TODAY · ' : isNext ? 'NEXT · ' : ''}
-              {DAY_NAMES[day.dayOfWeek].toUpperCase()}
-              {done ? ' · DONE' : partDone}
-            </Text>
-            <Text style={type.title}>{day.title}</Text>
-            {day.exercises.map((e, i) => (
-              <View key={`${i}-${e.name}`} style={styles.exRow}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[type.body, { fontWeight: '600' }]}>{e.name}</Text>
-                  <Text style={type.small}>{e.startWeightLb === null ? 'Bodyweight' : `Start: ${e.startWeightLb} lb`}</Text>
-                  <HowToLink name={e.name} cue={e.cue} />
-                </View>
-                <Text style={[type.small, { fontWeight: '700' }]}>
-                  {e.sets} × {e.reps}
-                  {e.timed ? ' sec' : ''}
-                </Text>
-                {data?.profile?.answers ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`Swap ${e.name} for a similar exercise`}
-                    disabled={swapping !== null}
-                    onPress={() => swap(day, i)}
-                    hitSlop={8}
-                    style={({ pressed }) => [styles.swap, (pressed || swapping === `${day.id}:${i}`) && { opacity: 0.5 }]}>
-                    <Icon name="swap" color={colors.blue} size={18} />
-                  </Pressable>
-                ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${label.toLowerCase().replaceAll(' ·', ',')}, ${day.title}`}
+              accessibilityState={{ expanded: isOpen }}
+              accessibilityHint={isOpen ? 'Closes it.' : 'Shows what’s in it.'}
+              onPress={() => setOpened(isOpen ? opened.filter((id) => id !== day.id) : [...opened, day.id])}
+              style={({ pressed }) => [styles.head, pressed && { opacity: 0.6 }]}>
+              <View style={styles.headText}>
+                <Text style={[type.label, isNext && { color: colors.blue }]}>{label}</Text>
+                <Text style={type.title}>{day.title}</Text>
               </View>
-            ))}
-            {(day.cardio ?? []).map((c, i) => {
-              // Each run on the day has its own tick (a day has two only when two were done on it).
-              const tick = c.run ? (dp?.runs[runIndex(day, i)] ?? 'open') : null;
-              return (
-                <View key={`cardio-${i}`} style={styles.exRow}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
-                    <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
-                    {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
-                    <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+              <View style={isOpen && styles.turned}>
+                <Icon name="right" color={colors.muted} size={22} />
+              </View>
+            </Pressable>
+            {isOpen ? (
+              <>
+                {day.exercises.map((e, i) => (
+                  <View key={`${i}-${e.name}`} style={styles.exRow}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={[type.body, { fontWeight: '600' }]}>{e.name}</Text>
+                      <Text style={type.small}>{e.startWeightLb === null ? 'Bodyweight' : `Start: ${e.startWeightLb} lb`}</Text>
+                      <HowToLink name={e.name} cue={e.cue} />
+                    </View>
+                    <Text style={[type.small, { fontWeight: '700' }]}>
+                      {e.sets} × {e.reps}
+                      {e.timed ? ' sec' : ''}
+                    </Text>
+                    {data?.profile?.answers ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Swap ${e.name} for a similar exercise`}
+                        disabled={swapping !== null}
+                        onPress={() => swap(day, i)}
+                        hitSlop={8}
+                        style={({ pressed }) => [styles.swap, (pressed || swapping === `${day.id}:${i}`) && { opacity: 0.5 }]}>
+                        <Icon name="swap" color={colors.blue} size={18} />
+                      </Pressable>
+                    ) : null}
                   </View>
-                  <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
-                    {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
-                  </Text>
-                </View>
-              );
-            })}
-            {swapNote?.dayId === day.id ? (
-              <View style={styles.swapNote} accessibilityLiveRegion="polite">
-                <Text style={[type.small, { flexShrink: 1 }]}>{swapNote.text}</Text>
-                {swapNote.swapped ? <HowToLink name={swapNote.swapped.name} cue={swapNote.swapped.cue} /> : null}
-              </View>
+                ))}
+                {(day.cardio ?? []).map((c, i) => {
+                  // Each run on the day has its own tick (a day has two only when two were done on it).
+                  const tick = c.run ? (dp?.runs[runIndex(day, i)] ?? 'open') : null;
+                  return (
+                    <View key={`cardio-${i}`} style={styles.exRow}>
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
+                        <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
+                        {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
+                        <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+                      </View>
+                      <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
+                        {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
+                      </Text>
+                    </View>
+                  );
+                })}
+                {swapNote?.dayId === day.id ? (
+                  <View style={styles.swapNote} accessibilityLiveRegion="polite">
+                    <Text style={[type.small, { flexShrink: 1 }]}>{swapNote.text}</Text>
+                    {swapNote.swapped ? <HowToLink name={swapNote.swapped.name} cue={swapNote.swapped.cue} /> : null}
+                  </View>
+                ) : null}
+              </>
             ) : null}
             {isNext || paused ? (
               <Button
@@ -213,7 +230,7 @@ export default function PlanScreen() {
                 style={{ marginTop: space.sm }}
               />
             ) : null}
-            {(isNext || paused) && lifts && withRun ? (
+            {(isOpen || runPaused) && (isNext || paused) && lifts && withRun ? (
               <Button
                 label={runPaused ? 'Resume run' : dp?.run ? 'Run it again' : runStarted ? 'Have another go' : 'Start run'}
                 variant="outline"
@@ -222,7 +239,7 @@ export default function PlanScreen() {
                 onPress={() => router.push(runRoute(day.id))}
               />
             ) : null}
-            {(isNext || paused) && store.social && (lifts || !withRun) ? (
+            {isOpen && (isNext || paused) && store.social && (lifts || !withRun) ? (
               <Button
                 label="Start with partners"
                 variant="outline"
@@ -230,7 +247,7 @@ export default function PlanScreen() {
                 onPress={() => router.push({ pathname: '/group-log', params: { day: day.id } })}
               />
             ) : null}
-            {isNext || paused ? null : (
+            {!isOpen || isNext || paused ? null : (
               <Button
                 label="Start this one instead"
                 variant="ghost"
@@ -277,6 +294,9 @@ export default function PlanScreen() {
 }
 
 const styles = StyleSheet.create({
+  head: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.md },
+  headText: { flex: 1, minWidth: 0, gap: 2 },
+  turned: { transform: [{ rotate: '90deg' }] },
   // Side by side when they fit, wrapped when they don't.
   pair: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   half: { flexGrow: 1, paddingHorizontal: space.md },

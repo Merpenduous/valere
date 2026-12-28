@@ -227,9 +227,6 @@ export default function TodayScreen() {
         />
       ) : null}
       {runNote ? <Tip>{runNote}</Tip> : null}
-      {today.day ? null : (
-        <Button label="Log cardio" variant="outline" accessibilityHint="Add a treadmill, bike, rower or other cardio session." onPress={() => router.push('/cardio')} />
-      )}
     </>
   );
 
