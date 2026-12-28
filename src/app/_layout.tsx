@@ -2,28 +2,54 @@ import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
+import { StyleSheet, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { EarlyBarcode } from '@/components/early-barcode';
+import { LaunchBarcode } from '@/components/launch-barcode';
 import { colors } from '@/constants/theme';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import type { Barcode } from '@/lib/barcode';
 import { ownerBarcode } from '@/lib/gym-barcode';
+import { takeLaunchBarcode } from '@/lib/launch-barcode';
 
 SplashScreen.preventAutoHideAsync();
 
 /** How long a normal start gets before the barcode is offered. */
 const EARLY_AFTER_MS = 2000;
 
+/** The app, with the gym barcode over it for the first ten seconds of a fresh start. */
 function RootNavigator() {
+  const { ready, store } = useAuth();
+  // Undefined while it is being looked up, which takes a moment behind the splash screen.
+  const [launch, setLaunch] = useState<Barcode | null | undefined>(undefined);
+  // It belongs to whoever was signed in last time. If that turns out to be nobody now, it goes at once.
+  const showing = !!launch && !(ready && !store);
+
+  useEffect(() => {
+    takeLaunchBarcode().then(setLaunch, () => setLaunch(null));
+  }, []);
+
+  useEffect(() => {
+    if (showing || (ready && launch !== undefined)) SplashScreen.hideAsync();
+  }, [ready, launch, showing]);
+
+  return (
+    <>
+      {/* Always here, so nothing underneath starts over when the barcode closes. A screen reader skips it until then. */}
+      <View style={styles.fill} aria-hidden={showing}>
+        <Screens />
+      </View>
+      {showing ? <LaunchBarcode barcode={launch} onClose={() => setLaunch(null)} /> : null}
+    </>
+  );
+}
+
+function Screens() {
   const { ready, store } = useAuth();
   const signedIn = store !== null;
   const [early, setEarly] = useState<Barcode | null>(null);
   const [showingEarly, setShowingEarly] = useState(false);
-
-  useEffect(() => {
-    if (ready) SplashScreen.hideAsync();
-  }, [ready]);
 
   // With a weak signal, signing back in can take a minute. The gym barcode is on the phone, so don't make the front desk wait for it.
   useEffect(() => {
@@ -85,3 +111,5 @@ export default function RootLayout() {
     </SafeAreaProvider>
   );
 }
+
+const styles = StyleSheet.create({ fill: { flex: 1, backgroundColor: colors.bg } });

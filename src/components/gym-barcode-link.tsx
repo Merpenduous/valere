@@ -9,7 +9,7 @@ import { useStore } from '@/lib/auth';
 import { loadGymBarcode } from '@/lib/gym-barcode';
 
 /** Whether there is a barcode saved, looked up again each time the screen is. */
-function useHasBarcode(): boolean {
+export function useHasBarcode(): boolean {
   const { userId } = useStore();
   const [has, setHas] = useState(() => loadGymBarcode(userId) !== null);
   useFocusEffect(useCallback(() => setHas(loadGymBarcode(userId) !== null), [userId]));

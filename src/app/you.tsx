@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { useHasBarcode } from '@/components/gym-barcode-link';
 import { Button, Card, Chip, CoachCard, ErrorText, Loading, ProgressBar, Screen, StatTile } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
@@ -22,6 +23,7 @@ import { weekCount, weekCountLabel, withReason } from '@/lib/you';
 export default function YouScreen() {
   const store = useStore();
   const { signOut } = useAuth();
+  const hasBarcode = useHasBarcode();
   // Read again on every visit, so a workout fixed or deleted a moment ago is already right here.
   const { data, error, loading, reload } = useFocusData(async () => {
     const [sessions, plan, sleep, profile] = await Promise.all([
@@ -75,7 +77,11 @@ export default function YouScreen() {
 
       <Card>
         <Text style={type.heading}>Settings</Text>
-        <LinkRow title="Gym barcode" sub="Scan your gym keytag once, then check in with your phone." onPress={() => router.push('/gym-barcode')} />
+        <LinkRow
+          title="Gym barcode"
+          sub={hasBarcode ? 'Replace or remove the one saved on this phone.' : 'Scan your gym keytag once, then check in with your phone.'}
+          onPress={() => router.push({ pathname: '/gym-barcode', params: { manage: '1' } })}
+        />
         {answers ? (
           <LinkRow
             title="Your age and experience"

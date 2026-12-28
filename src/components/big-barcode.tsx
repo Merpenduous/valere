@@ -10,8 +10,8 @@ import { layoutBarcode } from '@/lib/barcode-layout';
 
 const AWAKE = 'gym-barcode';
 
-/** The whole screen given over to the barcode, white from edge to edge, and kept from going dark while it is up. */
-export function BigBarcode({ barcode, title, note, children }: { barcode: Barcode; title: string; note: string; children: ReactNode }) {
+/** The whole screen given over to the barcode, white from edge to edge, and kept from going dark while it is up. `note` is for the first look at one just scanned; a saved one is shown on its own. */
+export function BigBarcode({ barcode, title, note, children }: { barcode: Barcode; title: string; note?: string; children: ReactNode }) {
   const [room, setRoom] = useState<{ width: number; height: number } | null>(null);
 
   useEffect(() => {
@@ -43,9 +43,11 @@ export function BigBarcode({ barcode, title, note, children }: { barcode: Barcod
           {printed}
         </Text>
       )}
-      {drawing?.sideways ? <Text style={styles.turn}>Turn your phone sideways to scan it.</Text> : null}
-      <Text style={styles.note}>{drawing?.thin ? 'This barcode is long, so its lines are thin on your screen. Try it at the front desk before you leave your keytag at home.' : note}</Text>
-      <View style={styles.foot}>{children}</View>
+      {note && drawing?.sideways ? <Text style={styles.turn}>Turn your phone sideways to scan it.</Text> : null}
+      {note ? (
+        <Text style={styles.note}>{drawing?.thin ? 'This barcode is long, so its lines are thin on your screen. Try it at the front desk before you leave your keytag at home.' : note}</Text>
+      ) : null}
+      <View style={[styles.foot, !note && { paddingTop: space.xl }]}>{children}</View>
     </SafeAreaView>
   );
 }
