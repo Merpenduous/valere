@@ -32,8 +32,18 @@ export type SleepSuggestion = {
 const MIN = 60_000;
 const HOUR = 60 * MIN;
 
-/** Uses shorter than this (checking the time) don't end the night. */
+/** Uses shorter than this (checking the time) don't end the night by themselves. */
 export const BRIEF_USE_MS = 3 * MIN;
+/** From this hour, any unlock is the first unlock of the morning, however short. */
+export const MORNING_HOUR = 6;
+/** From this hour until MORNING_HOUR, a quick look is the start of the morning unless the phone is then left alone. */
+export const EARLY_HOUR = 4;
+/** Left alone this long after an early look, you went back to sleep. */
+export const BACK_TO_SLEEP_MS = HOUR;
+/** Lying awake: a use up to this long, between these hours, with the phone left alone before and after. */
+const AWAKE_SPELL_MS = 15 * MIN;
+const AWAKE_SPELL_HOUR = 2;
+const QUIET_BEFORE_SPELL_MS = 2 * HOUR;
 /** A screen-off gap shorter than this isn't a night's sleep. */
 export const MIN_NIGHT_MS = 3 * HOUR;
 /** Most people take a little while to fall asleep after putting the phone down. */
@@ -71,6 +81,12 @@ export function windowEnd(night: string): number {
   return start.getTime();
 }
 
+/** A clock hour on the morning after `night`, local time. */
+function morningAt(night: string, hour: number): number {
+  const [y, m, d] = night.split('-').map(Number);
+  return new Date(y, m - 1, d + 1, hour, 0, 0, 0).getTime();
+}
+
 /** The previous `count` nights, most recent first, as of `now`. Last night is only included once it's morning. */
 export function recentNights(now: number, count: number): string[] {
   const out: string[] = [];
@@ -85,78 +101,114 @@ export function recentNights(now: number, count: number): string[] {
   return out;
 }
 
-type Use = { start: number; end: number };
+/** A stretch of phone use. `unlocked` is set when it began with an unlock, not just the screen turning on. */
+type Use = { start: number; end: number; unlocked?: true };
 
 /**
  * Turns screen events into stretches when the phone was in use. A use starts
- * when the phone is unlocked (or the screen turns on, on phones with no lock
- * screen) and ends when the screen turns off. A screen that lights up for a
- * notification without an unlock isn't use.
+ * when the phone is unlocked, or when the screen turns on while the phone is
+ * still unlocked (it locks a while after the screen goes off, or has no lock
+ * screen). It ends when the screen turns off. A locked screen that lights up
+ * for a notification isn't use.
  */
 export function usesFrom(events: ScreenEvent[], rangeStart: number, rangeEnd: number): Use[] {
   const sorted = [...events].sort((a, b) => a.time - b.time);
   const hasLock = sorted.some((e) => e.kind === 'unlock' || e.kind === 'lock');
+  // Without lock events there's no telling when the phone locked again, so only unlocks count.
+  const reportsLocking = sorted.some((e) => e.kind === 'lock');
+  let open = !hasLock;
   const uses: Use[] = [];
-  let start: number | null = null;
+  let current: { start: number; unlocked?: true } | null = null;
   for (const e of sorted) {
     if (e.kind === 'screenOn') {
-      if (!hasLock && start === null) start = e.time;
+      if (open && current === null) current = { start: e.time };
     } else if (e.kind === 'unlock') {
-      if (start === null) start = e.time;
-    } else if (e.kind === 'screenOff' || e.kind === 'lock') {
-      if (start !== null) {
-        uses.push({ start, end: e.time });
-        start = null;
+      if (!current?.unlocked) current = { start: e.time, unlocked: true };
+      open = reportsLocking;
+    } else {
+      if (e.kind === 'lock') open = false;
+      if (current !== null) {
+        uses.push({ ...current, end: e.time });
+        current = null;
       }
     }
   }
   // Still in use when the range ends (for example, reading this screen now).
-  if (start !== null) uses.push({ start, end: Math.max(start, rangeEnd) });
+  if (current !== null) uses.push({ ...current, end: Math.max(current.start, rangeEnd) });
   return uses.filter((u) => u.end >= rangeStart && u.start <= rangeEnd);
 }
 
 /**
- * Finds the night: the longest stretch between 6 PM and 2 PM with no real phone
- * use, where brief checks (under 3 minutes) count as waking up for a moment
- * rather than getting up. Suggests sleep from 15 minutes after the phone went
- * down until the first real use in the morning.
+ * Finds the night: the longest stretch between 6 PM and 2 PM without getting up
+ * and using the phone. Suggests sleep from 15 minutes after the phone went down
+ * until the first unlock of the morning.
+ *
+ * A use of 3 minutes or more ends the night, except a short one in the small
+ * hours with the phone left alone before and after. A quicker look depends on
+ * the time: before 4 AM it's a check during the night, from 6 AM it's the first
+ * unlock, and in between it's the first unlock unless the phone was then left
+ * alone for an hour.
  */
 export function suggestSleep(night: string, events: ScreenEvent[]): SleepSuggestion | null {
   const ws = windowStart(night);
   const we = windowEnd(night);
   const all = usesFrom(events, ws, we);
   if (all.length === 0) return null;
-  const real = all.filter((u) => u.end - u.start >= BRIEF_USE_MS);
+  const early = morningAt(night, EARLY_HOUR);
+  const morning = morningAt(night, MORNING_HOUR);
+  const spellFrom = morningAt(night, AWAKE_SPELL_HOUR);
 
-  // Candidate gaps between real uses, clipped to the window.
+  const long = all.filter((u) => u.end - u.start >= BRIEF_USE_MS);
+  const real = long.filter((u, i) => {
+    if (u.start < spellFrom || u.start >= early || u.end - u.start > AWAKE_SPELL_MS) return true;
+    const quietBefore = u.start - (long[i - 1]?.end ?? ws);
+    const quietAfter = (long[i + 1]?.start ?? we) - u.end;
+    return quietBefore < QUIET_BEFORE_SPELL_MS || quietAfter < BACK_TO_SLEEP_MS;
+  });
+  const checks = all.filter((u) => !real.includes(u));
+
+  // Candidate nights between real uses, clipped to the window.
   const bounds: Use[] = [{ start: ws, end: ws }, ...real, { start: we, end: we }];
-  let best: { down: number; up: number } | null = null;
+  let best: { down: number; up: number; wakeUps: number } | null = null;
   for (let i = 0; i < bounds.length - 1; i++) {
-    const down = Math.max(ws, bounds[i].end);
-    const up = Math.min(we, bounds[i + 1].start);
-    // A gap that touches the window edge has no known phone-down or phone-up.
-    if (down <= ws || up >= we) continue;
-    if (up - down < MIN_NIGHT_MS) continue;
-    if (!best || up - down > best.up - best.down) best = { down, up };
+    let down = Math.max(ws, bounds[i].end);
+    let up = Math.min(we, bounds[i + 1].start);
+    // A gap that touches the window start has no known phone-down.
+    if (down <= ws) continue;
+    const inside = checks.filter((c) => c.start >= down && c.end <= up);
+
+    // One last look right after putting the phone down moves phone-down later.
+    for (const c of inside) {
+      if (c.start - down <= 20 * MIN) down = c.end;
+    }
+
+    // Quick looks that could be the first unlock: real unlocks, after a night's worth of quiet.
+    const looks = inside.filter((c) => c.unlocked && c.start - down >= MIN_NIGHT_MS);
+    up = looks.find((c) => c.start >= morning)?.start ?? up;
+    // An earlier look belongs to the morning too if the phone wasn't left alone in between.
+    for (const c of looks.reverse()) {
+      if (c.start >= up) continue;
+      if (c.start < early || up - c.end >= BACK_TO_SLEEP_MS) break;
+      up = c.start;
+    }
+
+    // Never picked up again by the end of the window: no known first unlock.
+    if (up >= we || up - down < MIN_NIGHT_MS) continue;
+    if (!best || up - down > best.up - best.down) {
+      best = { down, up, wakeUps: inside.filter((c) => c.start > down && c.start < up).length };
+    }
   }
   if (!best) return null;
 
-  // A brief check right after putting the phone down (one last look) moves phone-down later.
-  const brief = all.filter((u) => u.end - u.start < BRIEF_USE_MS && u.start >= best.down && u.end <= best.up);
-  let down = best.down;
-  for (const b of brief) {
-    if (b.start - down <= 20 * MIN) down = b.end;
-  }
-  const wakeUps = brief.filter((b) => b.start > down).length;
-  const bedtime = Math.min(down + FALL_ASLEEP_MS, best.up);
-  const wakeTime = best.up;
+  const { down, up, wakeUps } = best;
+  const bedtime = Math.min(down + FALL_ASLEEP_MS, up);
   return {
     night,
     phoneDown: down,
-    phoneUp: best.up,
+    phoneUp: up,
     bedtime,
-    wakeTime,
-    minutes: Math.round((wakeTime - bedtime) / MIN),
+    wakeTime: up,
+    minutes: Math.round((up - bedtime) / MIN),
     wakeUps,
   };
 }
