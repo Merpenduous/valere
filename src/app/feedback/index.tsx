@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -22,6 +22,8 @@ function score(f: FeedbackItem) {
 /** Everyone's bugs and ideas, with up and down votes. */
 export default function FeedbackBoard() {
   const store = useStore();
+  // writing=1: opened from the feedback form, which is still open underneath with whatever was typed in it.
+  const { writing } = useLocalSearchParams<{ writing?: string }>();
   const { data, error, loading, reload } = useFocusData(() => store.listFeedback());
   const [sort, setSort] = useState<Sort>('top');
   const [filter, setFilter] = useState<FeedbackKind | 'all'>('all');
@@ -72,14 +74,18 @@ export default function FeedbackBoard() {
   return (
     <Screen
       footer={
-        <>
-          <Button
-            label="Send feedback"
-            icon={<Icon name="plus" color="#FFFFFF" size={18} />}
-            onPress={() => router.push('/feedback/new')}
-          />
-          <Button label="Back" variant="ghost" onPress={() => router.back()} />
-        </>
+        writing === '1' ? (
+          <Button label="Back to my feedback" onPress={() => router.back()} />
+        ) : (
+          <>
+            <Button
+              label="Send feedback"
+              icon={<Icon name="plus" color="#FFFFFF" size={18} />}
+              onPress={() => router.push('/feedback/new')}
+            />
+            <Button label="Back" variant="ghost" onPress={() => router.back()} />
+          </>
+        )
       }>
       <Text style={type.display} accessibilityRole="header">
         Feedback
@@ -97,8 +103,12 @@ export default function FeedbackBoard() {
 
       <ErrorText>{error ?? voteError}</ErrorText>
 
-      {items.length === 0 ? (
-        <CoachCard title="Nothing here yet">Be the first to send a bug or an idea.</CoachCard>
+      {items.length === 0 && !error ? (
+        filter === 'all' ? (
+          <CoachCard title="Nothing here yet">Be the first to send a bug or an idea.</CoachCard>
+        ) : (
+          <CoachCard title={`No ${KIND_LABEL[filter].toLowerCase()} feedback yet`}>Pick All to see the rest.</CoachCard>
+        )
       ) : null}
 
       {items.map((f) => (

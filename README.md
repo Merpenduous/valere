@@ -19,7 +19,7 @@ Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Fire
 | Body & health | Weight, body fat, blood pressure, tape measurements and your own metrics, each with its history and a trend chart: pinch or tap to go from a week out to every year, averaged by week or month as you zoom out. Brings in weigh-ins from a scale's spreadsheet (CSV with `date` and `weight_lb` or `weight_kg`), one person's only. Opened from You. |
 | Weigh in | Step on a Lepulse or other Fitdays-family scale and the phone reads it over Bluetooth. Weigh-ins like your last weight save by themselves; anything else is asked about first, because a family shares a scale. Under 18s get weight and BMI only. Needs a store build that has the Bluetooth library. |
 | Gym barcode | Scan the barcode on a gym keytag once and show it big at check-in. Read and kept only on the phone, and works with no signal. Shown for 10 seconds each time the app starts. Added, replaced or removed under You, Settings. |
-| Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the feedback button at the top of any screen, or from You. |
+| Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the feedback button at the top of any screen, where Vote on feedback shows what everyone has sent, or from You. |
 
 ## Run it
 
