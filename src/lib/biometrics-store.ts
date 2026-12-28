@@ -28,8 +28,8 @@ export interface BioStore {
   removeMetric(metric: string, data: BioData): Promise<void>;
 }
 
-// A weigh-in on a smart scale is up to five readings, so this is a few years of them.
-const MAX_READINGS = 5000;
+// A weigh-in on a smart scale is up to five readings, so this is over five years of daily ones, for the chart to zoom out to.
+const MAX_READINGS = 10000;
 /** A Firestore batch holds 500 writes. */
 const BATCH = 400;
 

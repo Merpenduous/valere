@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { HealthSharing } from '@/components/health-sharing';
+import { TrendChart } from '@/components/trend-chart';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
@@ -297,7 +298,11 @@ function MetricDetail({ bio, def, data, onChange, onRemoved, onBack }: DetailPro
         </View>
       </Card>
 
-      {series.length >= 2 ? (
+      {!def.pair && entries.length >= 2 ? (
+        <Card>
+          <TrendChart def={def} entries={entries} />
+        </Card>
+      ) : series.length >= 2 ? (
         <Card>
           <Text style={type.heading}>Last {series.length} readings</Text>
           {trend ? <Text style={type.small}>{trendLabel(def, trend)}</Text> : null}
