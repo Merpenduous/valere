@@ -275,7 +275,7 @@ service cloud.firestore {
 
       match /posts/{postId} {
         allow read: if inFamily();
-        allow create: if inFamily()
+        allow create: if inFamily() && postId.matches('^[A-Za-z0-9]{20}$')
           && request.resource.data.keys().hasOnly(['authorId', 'text', 'question', 'media', 'reactions', 'createdAt'])
           && request.resource.data.keys().hasAll(['authorId', 'text', 'media', 'reactions', 'createdAt'])
           && request.resource.data.authorId == request.auth.uid
@@ -296,7 +296,7 @@ service cloud.firestore {
 
         match /comments/{commentId} {
           allow read: if inFamily();
-          allow create: if inFamily()
+          allow create: if inFamily() && commentId.matches('^[A-Za-z0-9]{20}$')
             && exists(/databases/$(database)/documents/families/$(familyId)/posts/$(postId))
             && request.resource.data.keys().hasOnly(['authorId', 'text', 'createdAt'])
             && request.resource.data.authorId == request.auth.uid

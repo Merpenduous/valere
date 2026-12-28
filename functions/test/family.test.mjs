@@ -11,6 +11,8 @@ import { getStorage } from 'firebase-admin/storage';
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 
+import { tidy } from '../lib/family.js';
+
 process.env.FIRESTORE_EMULATOR_HOST ??= '127.0.0.1:8080';
 process.env.FIREBASE_STORAGE_EMULATOR_HOST ??= '127.0.0.1:9199';
 const PROJECT = 'demo-valere';
@@ -47,8 +49,9 @@ async function upload(p, path, bytes = 1000, type = 'image/jpeg') {
   });
   return res.status;
 }
+const fileUrl = (path) => `http://127.0.0.1:9199/v0/b/${BUCKET}/o/${encodeURIComponent(path)}`;
 async function open(p, path) {
-  const res = await fetch(`http://127.0.0.1:9199/v0/b/${BUCKET}/o/${encodeURIComponent(path)}?alt=media`, { headers: { Authorization: `Firebase ${await p.user.getIdToken()}` } });
+  const res = await fetch(`${fileUrl(path)}?alt=media`, { headers: { Authorization: `Firebase ${await p.user.getIdToken()}` } });
   await res.arrayBuffer();
   return res.status;
 }
@@ -147,6 +150,7 @@ describe('running a family', () => {
     const theirs = await postWithPhoto(pip, fid);
     const own = await postWithPhoto(ona, fid);
     assert.equal(await open(ona, theirs.path), 200);
+    // (Links made by hand are closed too, but the emulator can't take a link's token away, so that is a check for the real bucket: SETUP.md.)
     await nan.call('removeFromFamily', { familyId: fid, userId: ona.uid });
     assert.notEqual(await open(ona, theirs.path), 200);
     await assert.rejects(getDocs(collection(ona.db, `families/${fid}/posts`)));
@@ -211,11 +215,60 @@ describe('posts and files', () => {
     assert.equal(reports.length, 3);
     const post = reports.find((r) => r.postId && !r.commentId);
     assert.deepEqual([post.aboutUserId, post.reason, post.copy.text, post.copy.media, post.reportedBy], [pip.uid, 'unsafe', 'Something unkind', [p.path], ona.uid]);
+    // The picture is kept with the report, and nobody in the family can open that copy or lose it.
+    await deleteDoc(p.ref);
+    await soon(async () => !(await exists(p.path)), 'the post’s file is deleted');
+    const [kept] = await bucket.getFiles({ prefix: `familyReports/${fid}_${p.id}` });
+    assert.equal(kept.length, 1);
+    assert.notEqual(await open(ona, kept[0].name), 200);
     assert.deepEqual([reports.find((r) => r.commentId).aboutUserId, reports.find((r) => r.commentId).reason], [nan.uid, 'other']);
   });
 });
 
+describe('the daily tidy', () => {
+  it('finishes half-done clean-ups and leaves everything else', async () => {
+    const { nan, pip, fid } = await robins();
+    const good = await postWithPhoto(pip, fid);
+    const lost = `families/${fid}/${pip.uid}/neverposted0000000000/0.jpg`;
+    assert.equal(await upload(pip, lost), 200);
+    // A family whose clean-up stopped half way.
+    const ghost = admin.doc(`families/ghost${Date.now()}`);
+    await ghost.set({ name: 'Ghost', memberIds: [], everMemberIds: [nan.uid], organizerIds: [], people: {}, mediaBytes: 0 });
+    await ghost.collection('posts').doc('p').set({ authorId: nan.uid, text: 'x' });
+    await bucket.file(`families/${ghost.id}/x/p/0.jpg`).save('x');
+    const year = 366 * 24 * 60 * 60 * 1000;
+    const reports = { open: ['open', year], closed: ['closed', year], recent: ['closed', 1000] };
+    for (const [k, [status, age]] of Object.entries(reports)) await admin.doc(`familyReports/tidy-${k}`).set({ status, createdAt: Timestamp.fromMillis(Date.now() - age) });
+    await bucket.file('familyReports/tidy-closed/0.jpg').save('x');
+
+    await tidy();
+    assert.equal(await exists(lost), true, 'a file sent just now may still get its post');
+    assert.equal((await ghost.get()).exists, false);
+    assert.equal((await ghost.collection('posts').get()).empty, true);
+    assert.equal(await exists(`families/${ghost.id}/x/p/0.jpg`), false);
+    const left = await Promise.all(Object.keys(reports).map(async (k) => (await admin.doc(`familyReports/tidy-${k}`).get()).exists));
+    assert.deepEqual(left, [true, false, true]);
+    assert.equal(await exists('familyReports/tidy-closed/0.jpg'), false);
+
+    await tidy(Date.now() + 2 * 24 * 60 * 60 * 1000);
+    assert.equal(await exists(lost), false);
+    assert.equal(await exists(good.path), true);
+    assert.deepEqual((await family(fid)).memberIds.length, 3);
+  });
+});
+
 describe('deleting an account', () => {
+  it('finds a family the person left having only reacted', async () => {
+    const { pip, ona, fid } = await robins();
+    const p = await postWithPhoto(pip, fid);
+    await updateDoc(doc(ona.db, `families/${fid}/posts/${p.id}`), { [`reactions.${ona.uid}`]: 'love' });
+    await ona.call('leaveFamily', { familyId: fid });
+    assert.equal((await family(fid)).people[ona.uid].name, 'Ona');
+    await ona.call('deleteAccount');
+    const f = await family(fid);
+    assert.deepEqual([f.people[ona.uid], f.everMemberIds.includes(ona.uid)], [undefined, false]);
+    assert.deepEqual((await admin.doc(`families/${fid}/posts/${p.id}`).get()).get('reactions'), {});
+  });
   it('removes everything the person posted, in families they are in and ones they left', async () => {
     const { nan, pip, ona, fid } = await robins();
     const other = await create(nan, 'Second family');

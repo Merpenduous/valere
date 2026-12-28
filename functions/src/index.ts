@@ -31,6 +31,7 @@ export {
   renameInFamily,
   reportInFamily,
   setFamilyOrganizer,
+  tidyFamilies,
   uncountFamilyFile,
 } from './family.js';
 
@@ -211,7 +212,7 @@ export const upgradeGroups = onCall(async (req) => {
 // votes, nudges you sent or got, everything you posted in a family space, and
 // your sign-in. Leaves your groups and families first so nobody keeps a link
 // to you.
-export const deleteAccount = onCall(async (req) => {
+export const deleteAccount = onCall({ timeoutSeconds: 540 }, async (req) => {
   const uid = uidOf(req);
   const userRef = db.collection('users').doc(uid);
   const user = await userRef.get();

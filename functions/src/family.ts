@@ -7,7 +7,7 @@
 //   families/{id}/posts/{id}         posts, with reactions on them and comments/ under them
 //   familyInvites/{code}             code -> family, server only
 //   familyJoins/{uid}                tries at a code today, server only
-//   familyReports/{id}               what members reported, server only
+//   familyReports/{id}               what members reported, server only, with copies of the files in Storage familyReports/{id}/
 //   Storage families/{id}/{uid}/{postId}/  the files of one post
 //
 // Who is in a family changes only here, so firestore.rules and storage.rules
@@ -17,6 +17,7 @@ import { getStorage } from 'firebase-admin/storage';
 import { logger } from 'firebase-functions/v2';
 import { onDocumentDeleted } from 'firebase-functions/v2/firestore';
 import { HttpsError, onCall, type CallableRequest } from 'firebase-functions/v2/https';
+import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onObjectDeleted, onObjectFinalized } from 'firebase-functions/v2/storage';
 import { randomBytes } from 'node:crypto';
 
@@ -34,6 +35,8 @@ type Person = { name: string; joinedAt: string; left?: boolean };
 type Family = {
   name: string;
   memberIds: string[];
+  /** Everyone who has been in it and may still have something here, so deleting an account finds every family. */
+  everMemberIds: string[];
   organizerIds: string[];
   /** Everyone's family nickname. Someone who left but kept their posts there stays, marked `left`, so the posts keep a name. */
   people: Record<string, Person>;
@@ -123,6 +126,7 @@ export const createFamily = onCall(async (req) => {
     tx.set(ref, {
       name,
       memberIds: [uid],
+      everMemberIds: [uid],
       organizerIds: [uid],
       people: { [uid]: { name: me, joinedAt: new Date().toISOString() } },
       mediaBytes: 0,
@@ -165,7 +169,7 @@ export const joinFamily = onCall(async (req) => {
     if (!family || !still.exists) throw notFound();
     if (family.memberIds.includes(uid)) return;
     if (family.memberIds.length >= MAX_MEMBERS) throw new HttpsError('failed-precondition', `A family can have up to ${MAX_MEMBERS} people.`);
-    tx.update(ref, 'memberIds', FieldValue.arrayUnion(uid), new FieldPath('people', uid), { name: me, joinedAt: new Date().toISOString() });
+    tx.update(ref, 'memberIds', FieldValue.arrayUnion(uid), 'everMemberIds', FieldValue.arrayUnion(uid), new FieldPath('people', uid), { name: me, joinedAt: new Date().toISOString() });
     rememberAgreement(tx, uid);
   });
   return { familyId: ref.id };
@@ -218,10 +222,31 @@ export const setFamilyOrganizer = onCall(async (req) => {
   return { ok: true };
 });
 
-/** Deletes files under a folder of the media bucket. Missing files are fine. */
-async function deleteFiles(prefix: string) {
-  await getStorage().bucket().deleteFiles({ prefix, force: true });
+type Bucket = ReturnType<ReturnType<typeof getStorage>['bucket']>;
+type File = ReturnType<Bucket['file']>;
+
+/** Does something to every file under a folder of the media bucket, a few at a time. A file deleted in the meantime is fine: the clean-up after a post runs beside this. */
+async function eachFile(prefix: string, what: (file: File) => Promise<unknown>) {
+  const [files] = await getStorage().bucket().getFiles({ prefix });
+  for (let i = 0; i < files.length; i += 50) {
+    await Promise.all(
+      files.slice(i, i + 50).map((f) =>
+        what(f).catch((e: { code?: number; message?: string }) => {
+          if (e.code !== 404 && !/No such object/.test(e.message ?? '')) throw e;
+        }),
+      ),
+    );
+  }
 }
+
+const deleteFiles = (prefix: string) => eachFile(prefix, (f) => f.delete());
+
+/**
+ * Cloud Storage lets anyone who may open a file ask for a link to it that needs
+ * no sign-in. The app never does, but someone could by hand. This makes any
+ * such links stop working when a person goes.
+ */
+const closeLinks = (familyId: string) => eachFile(`families/${familyId}/`, (f) => f.setMetadata({ metadata: { firebaseStorageDownloadTokens: null } }));
 
 /** Everything one person put in one family: posts (with what others wrote under them), comments, reactions and files. */
 async function deleteContributions(ref: DocumentReference, uid: string) {
@@ -236,49 +261,68 @@ async function deleteContributions(ref: DocumentReference, uid: string) {
   await deleteFiles(`families/${ref.id}/${uid}/`);
 }
 
+/** Deletes a family nobody is in. Its record goes last, so a clean-up that stops half way is picked up again by tidyFamilies. */
+async function deleteFamily(ref: DocumentReference) {
+  await deleteFiles(`families/${ref.id}/`);
+  for (const posts = ref.collection('posts'); ; ) {
+    const some = await posts.limit(100).get();
+    if (some.empty) break;
+    for (const post of some.docs) await db().recursiveDelete(post.ref);
+  }
+  await db().recursiveDelete(ref);
+}
+
 /**
  * Takes someone out. The door closes first, then their posts go if asked.
  * With nobody left, the family and everything in it is deleted. If the last
  * organizer leaves, whoever has been there longest takes over.
  */
 async function takeOut(ref: DocumentReference, uid: string, deletePosts: boolean, by: string | null) {
-  const gone = await db().runTransaction(async (tx) => {
+  const left = await db().runTransaction(async (tx) => {
     const family = by ? await organized(tx, ref, by) : asFamily(await tx.get(ref));
-    if (!family || (!family.memberIds.includes(uid) && !family.people[uid])) return false;
-    // A code they may know stops working with them. Only when an organizer removed them: leaving is not a security matter.
-    const invite = by ? await rotateInvite(tx, ref) : null;
+    if (!family || (!family.memberIds.includes(uid) && !(family.everMemberIds ?? []).includes(uid))) return 'nothing';
     const memberIds = family.memberIds.filter((m) => m !== uid);
     if (memberIds.length === 0) {
       const old = await tx.get(inviteRef(ref));
       if (old.exists) tx.delete(db().collection('familyInvites').doc(old.get('code') as string));
-      tx.delete(ref);
-      return true;
+      tx.update(ref, { memberIds: [], organizerIds: [] });
+      return 'empty';
     }
+    // A code they may know stops working with them. Only when an organizer removed them: leaving is not a security matter.
+    const invite = by ? await rotateInvite(tx, ref) : null;
     let organizerIds = family.organizerIds.filter((o) => o !== uid);
     if (organizerIds.length === 0) {
       organizerIds = [[...memberIds].sort((a, b) => (family.people[a]?.joinedAt ?? '').localeCompare(family.people[b]?.joinedAt ?? ''))[0]];
     }
     invite?.write();
     tx.update(ref, { memberIds, organizerIds });
-    if (deletePosts) tx.update(ref, new FieldPath('people', uid), FieldValue.delete());
-    else tx.update(ref, new FieldPath('people', uid, 'left'), true);
-    return false;
+    // With their posts gone their name goes too, once that has finished (below).
+    if (family.people[uid]) tx.update(ref, new FieldPath('people', uid, 'left'), true);
+    return 'others';
   });
-  if (gone) {
-    await db().recursiveDelete(ref);
-    await deleteFiles(`families/${ref.id}/`);
-  } else if (deletePosts) {
-    await deleteContributions(ref, uid);
+  if (left === 'nothing') return;
+  if (left === 'empty') {
+    await deleteFamily(ref);
+    return;
   }
+  if (deletePosts) {
+    await deleteContributions(ref, uid);
+    // Unless they came back while this ran.
+    await db().runTransaction(async (tx) => {
+      const family = asFamily(await tx.get(ref));
+      if (family && !family.memberIds.includes(uid)) tx.update(ref, new FieldPath('people', uid), FieldValue.delete(), 'everMemberIds', FieldValue.arrayRemove(uid));
+    });
+  }
+  await closeLinks(ref.id);
 }
 
-export const leaveFamily = onCall({ timeoutSeconds: 300 }, async (req) => {
+export const leaveFamily = onCall({ timeoutSeconds: 540 }, async (req) => {
   const uid = uidOf(req);
   await takeOut(familyRef(idFrom(req.data?.familyId, 'familyId')), uid, req.data?.deletePosts === true, null);
   return { ok: true };
 });
 
-export const removeFromFamily = onCall({ timeoutSeconds: 300 }, async (req) => {
+export const removeFromFamily = onCall({ timeoutSeconds: 540 }, async (req) => {
   const uid = uidOf(req);
   const userId = idFrom(req.data?.userId, 'userId');
   if (userId === uid) throw new HttpsError('invalid-argument', 'To go yourself, leave the family instead.');
@@ -288,25 +332,15 @@ export const removeFromFamily = onCall({ timeoutSeconds: 300 }, async (req) => {
 
 /** Part of deleting an account: every trace of the person, in families they are in and ones they left. */
 export async function leaveAllFamilies(uid: string) {
-  const ids = new Set<string>();
-  const add = (path: string) => {
-    const [top, id] = path.split('/');
-    if (top === 'families') ids.add(id);
-  };
-  const [current, posts, comments] = await Promise.all([
-    db().collection('families').where('memberIds', 'array-contains', uid).get(),
-    db().collectionGroup('posts').where('authorId', '==', uid).get(),
-    db().collectionGroup('comments').where('authorId', '==', uid).get(),
-  ]);
-  for (const d of [...current.docs, ...posts.docs, ...comments.docs]) add(d.ref.path);
-  for (const id of ids) await takeOut(familyRef(id), uid, true, null);
+  const families = await db().collection('families').where('everMemberIds', 'array-contains', uid).get();
+  for (const f of families.docs) await takeOut(f.ref, uid, true, null);
   await db().collection('familyJoins').doc(uid).delete();
 }
 
 /**
  * A member tells the people who run Valere about a post, a comment or a person.
- * Keeps a copy of the words, since the post may be deleted before anyone looks,
- * and writes a warning to the log so an alert can watch for it (see SETUP.md).
+ * Keeps a copy, files included, since the post may be deleted before anyone
+ * looks, and writes a warning to the log so an alert can watch for it (see SETUP.md).
  */
 export const reportInFamily = onCall(async (req) => {
   const uid = uidOf(req);
@@ -334,6 +368,14 @@ export const reportInFamily = onCall(async (req) => {
 
   // The same person reporting the same thing again replaces their first report.
   const id = [familyId, postId ?? 'person', commentId ?? about, uid].join('_');
+  const bucket = getStorage().bucket();
+  for (const path of copy?.media ?? []) {
+    // Metadata of its own, so no link to the original opens the copy.
+    await bucket
+      .file(path)
+      .copy(bucket.file(`familyReports/${id}/${path.split('/').pop()}`), { metadata: {} })
+      .catch((e) => logger.error('Could not copy a reported file', { reportId: id, error: String(e) }));
+  }
   await db().collection('familyReports').doc(id).set({
     familyId,
     postId,
@@ -350,12 +392,43 @@ export const reportInFamily = onCall(async (req) => {
 });
 
 /** When a post is deleted, from a phone or here, its comments and files go too. */
-export const cleanUpFamilyPost = onDocumentDeleted('families/{familyId}/posts/{postId}', async (event) => {
+export const cleanUpFamilyPost = onDocumentDeleted({ document: 'families/{familyId}/posts/{postId}', retry: true }, async (event) => {
   const { familyId, postId } = event.params;
   const authorId = event.data?.get('authorId') as string | undefined;
   await db().recursiveDelete(familyRef(familyId).collection('posts').doc(postId));
   if (authorId) await deleteFiles(`families/${familyId}/${authorId}/${postId}/`);
 });
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Finishes what a lost signal or a stopped clean-up left behind. Runs once a day; exported apart so it can be tested. */
+export async function tidy(now = Date.now()) {
+  // Families whose last person left but that were not fully deleted.
+  const empty = await db().collection('families').where('memberIds', '==', []).limit(50).get();
+  for (const f of empty.docs) await deleteFamily(f.ref);
+
+  // Files sent for a post that never went out, or that outlived it. A day's grace, because the post follows its files.
+  const [files] = await getStorage().bucket().getFiles({ prefix: 'families/' });
+  const checked = new Map<string, boolean>();
+  for (const file of files) {
+    const age = now - Date.parse(String(file.metadata.timeCreated));
+    // Older ones were checked on earlier days.
+    if (!(age > DAY_MS && age < 8 * DAY_MS)) continue;
+    const [, familyId, , postId] = file.name.split('/');
+    const key = `families/${familyId}/posts/${postId}`;
+    if (!checked.has(key)) checked.set(key, (await db().doc(key).get()).exists);
+    if (!checked.get(key)) await file.delete({ ignoreNotFound: true });
+  }
+
+  // Reports that have been dealt with, a year after they were made.
+  const old = await db().collection('familyReports').where('createdAt', '<', Timestamp.fromMillis(now - 365 * DAY_MS)).limit(200).get();
+  for (const r of old.docs.filter((d) => d.get('status') === 'closed')) {
+    await deleteFiles(`familyReports/${r.id}/`);
+    await r.ref.delete();
+  }
+}
+
+export const tidyFamilies = onSchedule({ schedule: 'every day 09:00', timeZone: 'UTC', timeoutSeconds: 540, memory: '512MiB' }, () => tidy());
 
 /** Keeps families/{id}.mediaBytes, which storage.rules checks before taking another file. */
 async function addBytes(name: string | undefined, bytes: number) {

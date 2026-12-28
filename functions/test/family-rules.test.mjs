@@ -4,6 +4,7 @@
 import { assertFails, assertSucceeds, initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { addDoc, collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, where } from 'firebase/firestore';
 import { deleteObject, getBytes, listAll, ref, uploadBytes } from 'firebase/storage';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, it } from 'node:test';
 
@@ -14,8 +15,10 @@ const rules = (name) => readFileSync(new URL(`../../${name}`, import.meta.url), 
 
 // Family R: nan runs it, with pip and ona. Family S: zed, alone. gus was in R and has left.
 const post = (by, extra = {}) => ({ authorId: by, text: 'First snow today!', media: [], reactions: {}, createdAt: serverTimestamp(), ...extra });
-const photo = (by, id, i = 0, extra = {}) => ({ kind: 'photo', path: `families/R/${by}/${id}/${i}.jpg`, width: 1600, height: 1200, ...extra });
-const video = (by, id, extra = {}) => ({ kind: 'video', path: `families/R/${by}/${id}/0.mp4`, width: 1280, height: 720, seconds: 24, ...extra });
+/** Post ids are the 20 letters and numbers the database makes up. */
+const long = (id) => id.padEnd(20, 'x');
+const photo = (by, id, i = 0, extra = {}) => ({ kind: 'photo', path: `families/R/${by}/${long(id)}/${i}.jpg`, width: 1600, height: 1200, ...extra });
+const video = (by, id, extra = {}) => ({ kind: 'video', path: `families/R/${by}/${long(id)}/0.mp4`, width: 1280, height: 720, seconds: 24, ...extra });
 
 before(async () => {
   env = await initializeTestEnvironment({
@@ -59,7 +62,7 @@ describe('who can see a family', () => {
       await assertFails(getDocs(collection(db, 'families/R/posts')));
       await assertFails(getDoc(doc(db, 'families/R/posts/p1')));
       await assertFails(getDocs(collection(db, 'families/R/posts/p1/comments')));
-      await assertFails(setDoc(doc(db, 'families/R/posts/new'), post('zed')));
+      await assertFails(setDoc(doc(db, `families/R/posts/${long('new')}`), post('zed')));
       await assertFails(addDoc(collection(db, 'families/R/posts/p1/comments'), { authorId: 'zed', text: 'Hi', createdAt: serverTimestamp() }));
       await assertFails(updateDoc(doc(db, 'families/R/posts/p1'), { 'reactions.zed': 'love' }));
     }
@@ -108,13 +111,13 @@ describe('running a family', () => {
 });
 
 describe('posting', () => {
-  const send = (uid, id, extra, by = uid) => setDoc(doc(as(uid), `families/R/posts/${id}`), post(by, extra));
+  const send = (uid, id, extra, by = uid) => setDoc(doc(as(uid), `families/R/posts/${long(id)}`), post(by, extra));
   it('words, up to four pictures, or one video', async () => {
     await assertSucceeds(send('pip', 'a'));
     await assertSucceeds(send('pip', 'b', { question: 'What made you laugh this week?' }));
     await assertSucceeds(send('pip', 'c', { text: '', media: [0, 1, 2, 3].map((i) => photo('pip', 'c', i)) }));
     await assertSucceeds(send('pip', 'd', { text: '', media: [video('pip', 'd')] }));
-    await assertSucceeds(send('pip', 'e', { media: [video('pip', 'e', { path: 'families/R/pip/e/0.mov' })] }));
+    await assertSucceeds(send('pip', 'e', { media: [video('pip', 'e', { path: `families/R/pip/${long('e')}/0.mov` })] }));
   });
   it('not empty, too long, back-dated, with reactions already on it, or as someone else', async () => {
     await assertFails(send('pip', 'a', { text: '' }));
@@ -122,6 +125,7 @@ describe('posting', () => {
     await assertFails(send('pip', 'a', { createdAt: new Date(2020, 1, 1) }));
     await assertFails(send('pip', 'a', { reactions: { nan: 'love' } }));
     await assertFails(send('pip', 'a', { weightLb: 180 }));
+    await assertFails(setDoc(doc(as('pip'), 'families/R/posts/a b!'), post('pip')));
     await assertFails(send('pip', 'a', {}, 'nan'));
   });
   it('not with too much, mixed or borrowed media', async () => {
@@ -165,6 +169,7 @@ describe('reactions and comments', () => {
     await assertFails(add('nan', { text: '' }));
     await assertFails(add('nan', { text: 'x'.repeat(1001) }));
     await assertFails(add('nan', { createdAt: new Date(2020, 1, 1) }));
+    await assertFails(setDoc(doc(as('nan'), 'families/R/posts/p1/comments/a b!'), { authorId: 'nan', text: 'Hi', createdAt: serverTimestamp() }));
     await assertFails(addDoc(collection(as('nan'), 'families/R/posts/ghost/comments'), { authorId: 'nan', text: 'Hi', createdAt: serverTimestamp() }));
   });
   it('only its author or an organizer deletes a comment, and nobody edits one', async () => {
@@ -209,15 +214,22 @@ describe('pictures and videos', () => {
     await assertSucceeds(put('pip', 'families/R/pip/c/0.mov', { contentType: 'video/quicktime' }));
     await assertFails(put('pip', 'families/R/pip/d/1.mp4', { contentType: 'video/mp4' }));
   });
-  it('a video over 150 MB is refused', async () => {
-    await assertFails(put('pip', 'families/R/pip/v/0.mp4', { contentType: 'video/mp4' }, 150 * 1024 * 1024 + 1));
+  it('a video over the limit is refused', async () => {
+    // The emulator chokes on files this big, so the same rule is tried with 1 MB in place of 150.
+    const small = rules('storage.rules').replace('size <= 150 * 1024', 'size <= 1 * 1024');
+    assert.notEqual(small, rules('storage.rules'));
+    const env1 = await initializeTestEnvironment({ projectId: 'demo-valere', storage: { rules: small } });
+    const put1 = (id, n) => uploadBytes(ref(env1.authenticatedContext('pip').storage(), `families/R/pip/${id}/0.mp4`), bytes(n), { contentType: 'video/mp4' });
+    await assertSucceeds(put1('fits', 1024 * 1024));
+    await assertFails(put1('over', 1024 * 1024 + 1));
+    await initializeTestEnvironment({ projectId: 'demo-valere', storage: { rules: rules('storage.rules') } });
   });
-  it('never written over, listed, or deleted by anyone but the sender', async () => {
+  it('never written over, swapped, listed or deleted from a phone, even by the sender', async () => {
     await put('pip', 'families/R/pip/once/0.jpg');
     await assertFails(put('pip', 'families/R/pip/once/0.jpg'));
     await assertFails(listAll(ref(files('nan'), 'families/R/pip/once')));
     await assertFails(deleteObject(ref(files('nan'), 'families/R/pip/once/0.jpg')));
-    await assertSucceeds(deleteObject(ref(files('pip'), 'families/R/pip/once/0.jpg')));
+    await assertFails(deleteObject(ref(files('pip'), 'families/R/pip/once/0.jpg')));
   });
   it('a full family can look but not add', async () => {
     await put('pip', 'families/R/pip/full/0.jpg');

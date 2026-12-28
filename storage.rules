@@ -5,10 +5,11 @@ rules_version = '2';
 //   families/{familyId}/{uid}/{postId}/0.mp4|mov    or 1 video
 //
 // Only the people in that family can open a file, checked against the family's
-// member list every time, so leaving or being removed closes the door at once.
-// The app opens files with the reader's own sign-in and never makes or shows a
-// public link. Files are deleted by Cloud Functions when their post goes, or by
-// the person who sent them.
+// member list every time. The app opens files with the reader's own sign-in and
+// never makes a public link. Someone allowed to open a file could make one by
+// hand, the way they could save a copy; Cloud Functions close every such link
+// whenever a person leaves or is removed. Files are deleted only by Cloud
+// Functions: with their post, or a day later if their post never went out.
 service firebase.storage {
   match /b/{bucket}/o {
     match /families/{familyId}/{uid}/{postId}/{file} {
@@ -37,9 +38,9 @@ service firebase.storage {
       }
 
       allow get: if member();
-      // Never written over ("create" also covers new contents for an old name): a new picture is a new post.
+      // Never written over ("create" also covers new contents for an old name),
+      // nor deleted from a phone, so a picture can't be swapped after people have seen it.
       allow create: if resource == null && mine() && member() && hasRoom() && (photoOk() || videoOk());
-      allow delete: if mine();
     }
   }
 }
