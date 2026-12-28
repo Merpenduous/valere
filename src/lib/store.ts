@@ -12,6 +12,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -74,6 +75,8 @@ export interface Store {
   createGroup(name: string, sharing: Sharing): Promise<Group>;
   joinGroup(code: string, sharing: Sharing): Promise<Group>;
   leaveGroup(groupId: string): Promise<void>;
+  /** Calls back with who is in the group, now and each time it changes, until the function it returns is called. `onLost` when it can't be followed. */
+  watchGroup(groupId: string, onMembers: (userIds: string[]) => void, onLost: () => void): () => void;
   nudge(groupId: string, toUserId: string): Promise<void>;
   /** Nudges sent to you in the last few days, the newest from each person. */
   listNudges(now?: Date): Promise<Nudge[]>;
@@ -182,6 +185,9 @@ export class LocalStore implements Store {
   }
   async leaveGroup() {
     throw new SocialUnavailableError();
+  }
+  watchGroup() {
+    return () => undefined;
   }
   async nudge() {
     throw new SocialUnavailableError();
@@ -540,6 +546,10 @@ export class FirestoreStore implements Store {
 
   async leaveGroup(groupId: string) {
     await this.call<{ groupId: string }, { ok: boolean }>('leaveGroup', { groupId });
+  }
+
+  watchGroup(groupId: string, onMembers: (userIds: string[]) => void, onLost: () => void) {
+    return onSnapshot(doc(this.db, 'groups', groupId), (snap) => onMembers((snap.data() as GroupDoc | undefined)?.memberIds ?? []), onLost);
   }
 
   async nudge(groupId: string, toUserId: string) {

@@ -11,3 +11,6 @@ const file = (name: string) => jest.requireActual<Fs>('node:fs').readFileSync(`$
 export const keytagPhoto = (kind: string): string => file(`${kind}.jpg`).toString('base64');
 /** What each one holds, by kind. */
 export const keytagValues = (): Record<string, string> => JSON.parse(file('values.json').toString('utf8'));
+
+/** A made-up photo of a phone showing an invite QR code, tilted and with some glare. */
+export const invitePhoto = (): Uint8Array => new Uint8Array(jest.requireActual<{ readFileSync(path: string): Uint8Array }>('node:fs').readFileSync(`${__dirname}/../__tests__/fixtures/invite.jpg`));

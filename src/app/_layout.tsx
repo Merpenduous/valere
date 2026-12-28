@@ -13,6 +13,7 @@ import { AuthProvider, useAuth } from '@/lib/auth';
 import type { Barcode } from '@/lib/barcode';
 import { ownerBarcode } from '@/lib/gym-barcode';
 import { takeLaunchBarcode } from '@/lib/launch-barcode';
+import { useHoldInviteLinks } from '@/lib/use-held-invite';
 
 SplashScreen.preventAutoHideAsync();
 
@@ -51,6 +52,7 @@ function Screens() {
   const signedIn = store !== null;
   const [early, setEarly] = useState<Barcode | null>(null);
   const [showingEarly, setShowingEarly] = useState(false);
+  useHoldInviteLinks(ready, signedIn);
 
   // With a weak signal, signing back in can take a minute. The gym barcode is on the phone, so don't make the front desk wait for it.
   useEffect(() => {

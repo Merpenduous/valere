@@ -3,13 +3,15 @@ import { Image } from 'expo-image';
 import { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 
-import { Button, ErrorText, Screen } from '@/components/ui';
+import { Button, ErrorText, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { googleConfigured, SignInCancelled, useAuth } from '@/lib/auth';
 import { backendConfigured } from '@/lib/firebase';
+import { useHeldInvite } from '@/lib/use-held-invite';
 
 export default function SignIn() {
   const { signInWithApple, signInWithGoogle, continueWithoutAccount } = useAuth();
+  const invited = useHeldInvite() !== null;
   const [appleAvailable, setAppleAvailable] = useState(false);
   const [busy, setBusy] = useState<'apple' | 'google' | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +36,7 @@ export default function SignIn() {
     <Screen
       footer={
         <View style={{ gap: space.md }}>
+          {invited ? <Tip>You’ve been invited to train with a partner. Sign in, and you’ll be asked to join.</Tip> : null}
           {appleAvailable && backendConfigured ? (
             <AppleAuthentication.AppleAuthenticationButton
               buttonType={AppleAuthentication.AppleAuthenticationButtonType.CONTINUE}

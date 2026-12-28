@@ -1,5 +1,6 @@
-import { Redirect } from 'expo-router';
+import { Redirect, router, useFocusEffect } from 'expo-router';
 import { Tabs } from 'expo-router/js-tabs';
+import { useCallback } from 'react';
 import { StyleSheet, Text, View, type ColorValue } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -8,11 +9,21 @@ import { Icon, type IconName } from '@/components/icon';
 import { Button, Loading, Screen } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import { takeInvite } from '@/lib/invite';
 import { useFocusData } from '@/lib/use-async';
 
 export default function TabsLayout() {
   const store = useStore();
   const { data: profile, error, loading, reload } = useFocusData(() => store.getProfile());
+  const setUp = !!profile?.answers;
+
+  // An invite opened before signing in or setting up has been waiting for this.
+  useFocusEffect(
+    useCallback(() => {
+      const code = setUp ? takeInvite() : null;
+      if (code) router.push({ pathname: '/group/join', params: { code } });
+    }, [setUp]),
+  );
 
   if (loading) {
     // With no signal this can take a while, and the gym barcode doesn't need one.
@@ -38,7 +49,7 @@ export default function TabsLayout() {
       </Screen>
     );
   }
-  if (!profile?.answers) return <Redirect href="/onboarding" />;
+  if (!setUp) return <Redirect href="/onboarding" />;
 
   return (
     <Tabs
