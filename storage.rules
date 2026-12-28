@@ -23,7 +23,7 @@ service firebase.storage {
       }
       // Kept by a Cloud Function. A family that is full can still read and delete.
       function hasRoom() {
-        return family().get('mediaBytes', 0) < 5 * 1024 * 1024 * 1024;
+        return family().get('mediaBytes', 0) < 10 * 1024 * 1024 * 1024;
       }
       function photoOk() {
         return file.matches('^[0-3][.]jpg$')
@@ -33,7 +33,7 @@ service firebase.storage {
       function videoOk() {
         return file.matches('^0[.](mp4|mov)$')
           && request.resource.contentType in ['video/mp4', 'video/quicktime']
-          && request.resource.size > 0 && request.resource.size <= 100 * 1024 * 1024;
+          && request.resource.size > 0 && request.resource.size <= 150 * 1024 * 1024;
       }
 
       allow get: if member();

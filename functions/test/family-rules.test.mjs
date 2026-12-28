@@ -209,8 +209,8 @@ describe('pictures and videos', () => {
     await assertSucceeds(put('pip', 'families/R/pip/c/0.mov', { contentType: 'video/quicktime' }));
     await assertFails(put('pip', 'families/R/pip/d/1.mp4', { contentType: 'video/mp4' }));
   });
-  it('a video over 100 MB is refused', async () => {
-    await assertFails(put('pip', 'families/R/pip/v/0.mp4', { contentType: 'video/mp4' }, 100 * 1024 * 1024 + 1));
+  it('a video over 150 MB is refused', async () => {
+    await assertFails(put('pip', 'families/R/pip/v/0.mp4', { contentType: 'video/mp4' }, 150 * 1024 * 1024 + 1));
   });
   it('never written over, listed, or deleted by anyone but the sender', async () => {
     await put('pip', 'families/R/pip/once/0.jpg');
@@ -221,7 +221,7 @@ describe('pictures and videos', () => {
   });
   it('a full family can look but not add', async () => {
     await put('pip', 'families/R/pip/full/0.jpg');
-    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'families/R'), { mediaBytes: 5 * 1024 ** 3 }));
+    await env.withSecurityRulesDisabled((ctx) => updateDoc(doc(ctx.firestore(), 'families/R'), { mediaBytes: 10 * 1024 ** 3 }));
     await assertFails(put('pip', 'families/R/pip/b/0.jpg'));
     await assertSucceeds(getBytes(ref(files('ona'), 'families/R/pip/full/0.jpg')));
   });
