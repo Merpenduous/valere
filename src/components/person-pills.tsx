@@ -27,7 +27,7 @@ export function PersonPills({ me, people, who, note, onPick, onAdd }: Props) {
             key={p.userId}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
-            accessibilityLabel={`${p.name}${extra ? `, ${extra} sets done` : ''}${p.allowed ? '' : ', can’t log for them yet'}`}
+            accessibilityLabel={`${p.name}${extra ? `, ${/\d/.test(extra) ? `${extra} sets done` : extra.toLowerCase()}` : ''}${p.allowed ? '' : ', can’t log for them yet'}`}
             onPress={() => onPick(p.userId)}
             style={({ pressed }) => [styles.pill, on && styles.on, !p.allowed && styles.off, pressed && { opacity: 0.7 }]}>
             <Text style={[styles.text, on && styles.textOn]} numberOfLines={1}>

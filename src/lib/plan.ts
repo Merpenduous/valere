@@ -198,12 +198,12 @@ export function withSchedule(answers: OnboardingAnswers): OnboardingAnswers {
 }
 
 /**
- * A day that is only a run from the running program: no lifts, and a planned
- * run as its cardio. Run days are placed around the lifting days by the
+ * A day that is only a run from the running program: no lifts, and no cardio
+ * but planned runs. Run days are placed around the lifting days by the
  * running program, so they are not part of the lifting schedule.
  */
 export function isRunOnlyDay(day: Pick<PlanDay, 'exercises' | 'cardio'>): boolean {
-  return day.exercises.length === 0 && (day.cardio ?? []).some((c) => c.run);
+  return day.exercises.length === 0 && Boolean(day.cardio?.length) && day.cardio!.every((c) => c.run);
 }
 
 /** The days the lifting schedule is made of: every day that is not only a run. */

@@ -229,11 +229,22 @@ export function bringBackPlan(
   return { answers: next, plan: withThisWeeksRuns(plan, next, today, sessions), fit };
 }
 
-/** The same workouts on the same days: every move, set, rep and starting weight. Runs and notes don't count. */
+/**
+ * The same workouts on the same days: every move, set, rep and starting
+ * weight, and the cardio in them. Runs and notes don't count. Next to a plan
+ * with runs on it only cardio the person added counts, since the running
+ * program takes Val's off.
+ */
 export function sameWorkouts(a: Pick<WeeklyPlan, 'days'>, b: Pick<WeeklyPlan, 'days'>): boolean {
+  const running = [a, b].some((p) => p.days.some((d) => d.cardio?.some((c) => c.run)));
   const key = (p: Pick<WeeklyPlan, 'days'>) =>
     JSON.stringify(
-      workoutsOf(p).map((d) => [d.dayOfWeek, d.title, d.exercises.map((e) => [e.name.toLowerCase(), e.sets, e.reps, e.startWeightLb ?? null])]),
+      workoutsOf(p).map((d) => [
+        d.dayOfWeek,
+        d.title,
+        d.exercises.map((e) => [e.name.toLowerCase(), e.sets, e.reps, e.startWeightLb ?? null]),
+        (d.cardio ?? []).filter((c) => c.own || !running).map((c) => [c.machine, c.minutes, c.distance ?? null, c.inclinePct ?? null, c.first === true]),
+      ]),
     );
   return key(a) === key(b);
 }

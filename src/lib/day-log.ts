@@ -257,6 +257,20 @@ export function cardioLogged(day: PlanDay, index: number, log: DayLog | null, ba
   return (base?.cardio ?? []).filter((c) => !c.run && c.machine === planned.machine)[nth] ?? null;
 }
 
+/** The start of what is kept on the phone for someone, for one workout. */
+export function newLog(day: Pick<PlanDay, 'id' | 'title'>, userId: string, name: string, now: Date, newId: () => string): DayLog {
+  return { v: 1, date: localDate(now), dayId: day.id, title: day.title, userId, name, sessionId: newId(), startedAt: now.toISOString(), flow: null, cardio: {}, unsaved: false, savedAt: now.toISOString() };
+}
+
+/** Keeps someone's cardio for a workout on the phone, next to any sets there are. With nothing left in it the log is cleared. */
+export function keepCardio(loggedBy: string, log: DayLog, cardio: Record<string, CardioForm>, now: Date): DayLog {
+  const anything = Object.keys(cardio).length > 0 || (log.flow?.items.some((i) => i.rows.some((r) => r.done)) ?? false);
+  const next: DayLog = { ...log, cardio, unsaved: anything, savedAt: now.toISOString() };
+  if (anything) saveDayLog(loggedBy, next);
+  else clearDayLog(loggedBy, log.userId, log.dayId);
+  return next;
+}
+
 // ---------- Finishing ----------
 
 /** One workout to save, and how: a new one, or a change to one already in the history. */

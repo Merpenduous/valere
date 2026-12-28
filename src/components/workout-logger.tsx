@@ -2,19 +2,23 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { RestBar, WorkoutClock } from '@/components/rest-bar';
 import { SetList } from '@/components/set-list';
 import { SuggestedLoad } from '@/components/suggested-load';
 import { Button, Card, ErrorText, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
+import { type CardioForm, formLikeLast, fromForm, lastPlainCardio, planGoal, startForm } from '@/lib/cardio';
 import { type CoachProfile, progressionFor, suggestLoad } from '@/lib/coach';
 import { confirmDestructive } from '@/lib/confirm';
 import { alternativesFor, type SwapAnswers } from '@/lib/plan';
+import { cardioEntriesOf } from '@/lib/day-log';
 import { startWith } from '@/lib/last-time';
+import { cardioInOrder } from '@/lib/plan-cardio';
 import { lastSetsFor } from '@/lib/progress';
 import { addRest, type Rest, restSecondsFor, startRest, workoutSeconds } from '@/lib/rest-timer';
-import type { Effort, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
+import type { Effort, PlanCardio, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
 import { clearDraft, loadDraft, saveDraft } from '@/lib/workout-draft';
 import {
   addSet,
@@ -71,6 +75,8 @@ type Props = {
   loggedBy: string;
   /** Shown above the workout, e.g. "Logging for Sam". */
   banner?: React.ReactNode;
+  /** The workout's cardio, done in with the exercises: what is checked off so far, by its place on the plan day. Left out where it is logged afterwards. */
+  cardio?: { done: Record<string, CardioForm>; onChange(done: Record<string, CardioForm>): void };
   onSave(session: WorkoutSession): Promise<void>;
   onCancel(): void;
   /** Puts a swapped-in move in the plan for good, in place of `from`. Offered only when given. */
@@ -95,6 +101,20 @@ export function WorkoutLogger(props: Props) {
     };
   });
   const { startedAt, sessionId } = boot;
+  // Its runs are not steps: they have a screen of their own, after the workout.
+  const plannedCardio = props.cardio ? cardioInOrder(day) : { before: [], after: [] };
+  const stepsBefore = plannedCardio.before.map((x) => x.i);
+  const stepsAfter = plannedCardio.after.filter((x) => !x.c.run).map((x) => x.i);
+  const [cardioDone, setCardioDone] = useState<Record<string, CardioForm>>(props.cardio?.done ?? {});
+  /** Numbers typed for cardio that isn't checked off. */
+  const [typed, setTyped] = useState<Record<string, CardioForm>>({});
+  /** The cardio on the screen, by its place on the plan day. Null while an exercise is. */
+  const [atCardio, setAtCardio] = useState<number | null>(() => {
+    const open = (list: number[]) => list.find((i) => !props.cardio?.done[i]) ?? null;
+    if (props.short || boot.flow.short) return null;
+    if (setsLeft(boot.flow) === 0) return open([...stepsBefore, ...stepsAfter]);
+    return boot.resumed ? null : open(stepsBefore);
+  });
 
   const [flow, setFlow] = useState<WorkoutFlow>(boot.flow);
   const [rest, setRest] = useState<Rest | null>(null);
@@ -136,7 +156,13 @@ export function WorkoutLogger(props: Props) {
   }, [persist]);
 
   const item = flow.items[flow.index];
+  // Everything in the workout, in the order it is done. The short version is the lifts, and any cardio that is done already.
+  const shown = (list: number[]) => (flow.short ? list.filter((i) => cardioDone[i]) : list).map((i) => ({ cardio: i }));
+  const steps: ({ cardio: number } | { move: number })[] = [...shown(stepsBefore), ...flow.items.map((_, i) => ({ move: i })), ...shown(stepsAfter)];
+  const at = Math.max(0, steps.findIndex((s) => ('cardio' in s ? s.cardio === atCardio : atCardio === null && s.move === flow.index)));
+  const onCardio = atCardio === null ? null : (day.cardio?.[atCardio] ?? null);
   const doneCount = setsDone(flow);
+  const anyCardio = Object.keys(cardioDone).length > 0;
   const scanned = answers?.scannedEquipment;
 
   function toggle(at: number) {
@@ -146,9 +172,36 @@ export function WorkoutLogger(props: Props) {
     setRest(row.done || setsLeft(flow) <= 1 ? null : startRest(Date.now(), restSecondsFor({ ...item.exercise, weightLb: row.weightLb })));
   }
 
+  function keepDone(next: Record<string, CardioForm>) {
+    setCardioDone(next);
+    props.cardio?.onChange(next);
+  }
+
+  /** Checks off the cardio on the screen. False when its numbers can't be saved yet, and says why. */
+  function checkCardio(form: CardioForm): boolean {
+    const res = fromForm(form);
+    if ('error' in res) {
+      setError(res.error);
+      return false;
+    }
+    setError(null);
+    keepDone({ ...cardioDone, [atCardio!]: form });
+    return true;
+  }
+
   function move(to: number) {
+    // Numbers typed and not checked off are what was done, so going on checks it off.
+    if (atCardio !== null && typed[atCardio] && !cardioDone[atCardio] && !checkCardio(typed[atCardio])) return;
+    const step = steps[to];
+    if (!step) return;
     setNote(null);
-    setFlow((f) => goTo(f, to));
+    setError(null);
+    if ('cardio' in step) {
+      setRest(null);
+      return setAtCardio(step.cardio);
+    }
+    setAtCardio(null);
+    setFlow((f) => goTo(f, step.move));
   }
 
   function swapTo(next: PlanExercise) {
@@ -168,8 +221,14 @@ export function WorkoutLogger(props: Props) {
 
   async function finish() {
     const sets = loggedSets(flow);
-    if (!sets.length) {
-      setError('Tick off at least one set before finishing.');
+    let forms = cardioDone;
+    if (atCardio !== null && typed[atCardio] && !cardioDone[atCardio]) {
+      if (!checkCardio(typed[atCardio])) return;
+      forms = { ...cardioDone, [atCardio]: typed[atCardio] };
+    }
+    const cardio = cardioEntriesOf({ cardio: forms });
+    if (!sets.length && !cardio.length) {
+      setError(steps.length > flow.items.length ? 'Tick off at least one set, or your cardio, before finishing.' : 'Tick off at least one set before finishing.');
       return;
     }
     setSaving(true);
@@ -185,6 +244,7 @@ export function WorkoutLogger(props: Props) {
         startedAt,
         finishedAt: new Date().toISOString(),
         sets,
+        ...(cardio.length ? { cardio } : {}),
         ...(flow.short ? { short: true } : {}),
       });
       clearDraft(userId, loggedBy, day.id);
@@ -197,10 +257,10 @@ export function WorkoutLogger(props: Props) {
   }
 
   async function discard() {
-    if (doneCount > 0) {
-      const sets = doneCount === 1 ? 'The set you ticked' : `The ${doneCount} sets you ticked`;
-      if (!(await confirmDestructive('Discard this workout?', `${sets} will not be saved.`, 'Discard'))) return;
-    }
+    const sets = doneCount === 0 ? '' : doneCount === 1 ? 'The set you ticked' : `The ${doneCount} sets you ticked`;
+    const what = anyCardio ? (sets ? `${sets} and your cardio` : 'Your cardio') : sets;
+    if (what && !(await confirmDestructive('Discard this workout?', `${what} will not be saved.`, 'Discard'))) return;
+    if (anyCardio) props.cardio?.onChange({});
     finished.current = true;
     clearDraft(userId, loggedBy, day.id);
     onCancel();
@@ -214,9 +274,9 @@ export function WorkoutLogger(props: Props) {
             <RestBar key={rest.startedAt} rest={rest} onMore={() => setRest((r) => (r ? addRest(r, Date.now(), 30) : r))} onDone={() => setRest(null)} />
           ) : null}
           <View style={{ flexDirection: 'row', gap: space.sm }}>
-            <Button label="Back" variant="outline" disabled={flow.index === 0} onPress={() => move(flow.index - 1)} style={{ flex: 1 }} />
-            {flow.index < flow.items.length - 1 ? (
-              <Button label="Next exercise" onPress={() => move(flow.index + 1)} style={{ flex: 2 }} />
+            <Button label="Back" variant="outline" disabled={at === 0} onPress={() => move(at - 1)} style={{ flex: 1 }} />
+            {at < steps.length - 1 ? (
+              <Button label={'cardio' in steps[at + 1] ? 'Next: cardio' : 'Next exercise'} onPress={() => move(at + 1)} style={{ flex: 2 }} />
             ) : (
               <Button label="Finish workout" variant="success" loading={saving} onPress={finish} style={{ flex: 2 }} />
             )}
@@ -231,7 +291,7 @@ export function WorkoutLogger(props: Props) {
             {day.title} · <WorkoutClock before={boot.before} openedAt={boot.openedAt} /> · {doneCount} {doneCount === 1 ? 'set' : 'sets'} done
           </Text>
           <Text style={type.title} accessibilityRole="header">
-            Exercise {flow.index + 1} of {flow.items.length}
+            Exercise {at + 1} of {steps.length}
           </Text>
         </View>
         <Button label="Pause" variant="ghost" onPress={onCancel} style={{ minHeight: 44 }} />
@@ -240,8 +300,8 @@ export function WorkoutLogger(props: Props) {
       {flow.short ? <Tip>Short version: one set of each main move, about 15 minutes. A short workout counts.</Tip> : null}
 
       <View style={{ flexDirection: 'row', gap: 6 }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        {flow.items.map((it, i) => (
-          <View key={`${it.slot}-${it.exercise.name}`} style={[styles.pip, { backgroundColor: i <= flow.index ? colors.blue : colors.line }]} />
+        {steps.map((_, i) => (
+          <View key={i} style={[styles.pip, { backgroundColor: i <= at ? colors.blue : colors.line }]} />
         ))}
       </View>
 
@@ -250,36 +310,59 @@ export function WorkoutLogger(props: Props) {
           {note}
         </Text>
       ) : null}
-      <ExerciseCard
-        key={`${item.slot}-${item.exercise.name}`}
-        item={item}
-        flow={flow}
-        first={flow.index === 0}
-        history={history}
-        coach={coach}
-        answers={answers}
-        forName={forName}
-        onToggle={toggle}
-        onWeight={(at, w) => setFlow((f) => setWeight(f, at, w))}
-        onReps={(at, n) => setFlow((f) => setReps(f, at, n))}
-        onLoad={(load) => setFlow((f) => setLoad(f, load))}
-        onAddSet={() => setFlow(addSet)}
-        onEffort={(e) => setFlow((f) => setEffort(f, e))}
-        onSwap={swapTo}
-        onLater={later}
-        onKeep={
-          onKeepSwap && item.from
-            ? async () => {
-                const from = item.from?.name ?? '';
-                await onKeepSwap(item.slot, from, item.exercise);
-                setFlow((f) => planNowUses(f, item.slot, item.exercise.name));
-                setNote(`${item.exercise.name} is in your plan now, in place of ${from}.`);
-              }
-            : undefined
-        }
-      />
+      {onCardio && atCardio !== null ? (
+        <CardioStep
+          key={`cardio-${atCardio}`}
+          planned={onCardio}
+          history={history}
+          done={cardioDone[atCardio] ?? null}
+          typed={typed[atCardio] ?? null}
+          onType={(form) => {
+            setError(null);
+            setTyped({ ...typed, [atCardio]: form });
+            // Fixing a number after it is checked off changes what is kept, as soon as it makes sense.
+            if (cardioDone[atCardio] && 'entry' in fromForm(form)) keepDone({ ...cardioDone, [atCardio]: form });
+          }}
+          onCheck={checkCardio}
+          onUncheck={() => {
+            const { [atCardio]: _gone, ...rest } = cardioDone;
+            const { [atCardio]: _typed, ...others } = typed;
+            setTyped(others);
+            keepDone(rest);
+          }}
+        />
+      ) : (
+        <ExerciseCard
+          key={`${item.slot}-${item.exercise.name}`}
+          item={item}
+          flow={flow}
+          first={at === 0}
+          history={history}
+          coach={coach}
+          answers={answers}
+          forName={forName}
+          onToggle={toggle}
+          onWeight={(at, w) => setFlow((f) => setWeight(f, at, w))}
+          onReps={(at, n) => setFlow((f) => setReps(f, at, n))}
+          onLoad={(load) => setFlow((f) => setLoad(f, load))}
+          onAddSet={() => setFlow(addSet)}
+          onEffort={(e) => setFlow((f) => setEffort(f, e))}
+          onSwap={swapTo}
+          onLater={later}
+          onKeep={
+            onKeepSwap && item.from
+              ? async () => {
+                  const from = item.from?.name ?? '';
+                  await onKeepSwap(item.slot, from, item.exercise);
+                  setFlow((f) => planNowUses(f, item.slot, item.exercise.name));
+                  setNote(`${item.exercise.name} is in your plan now, in place of ${from}.`);
+                }
+              : undefined
+          }
+        />
+      )}
 
-      {canShorten(flow, scanned) ? (
+      {atCardio === null && canShorten(flow, scanned) ? (
         <Button
           label="Only have 15 minutes?"
           variant="ghost"
@@ -290,7 +373,7 @@ export function WorkoutLogger(props: Props) {
           }}
         />
       ) : null}
-      {flow.short ? (
+      {atCardio === null && flow.short ? (
         <Button
           label="Do the full workout instead"
           variant="ghost"
@@ -300,8 +383,44 @@ export function WorkoutLogger(props: Props) {
           }}
         />
       ) : null}
-      {doneCount > 0 || boot.resumed ? <Button label="Discard this workout" variant="ghost" onPress={discard} /> : null}
+      {doneCount > 0 || anyCardio || boot.resumed ? <Button label="Discard this workout" variant="ghost" onPress={discard} /> : null}
     </Screen>
+  );
+}
+
+type StepProps = {
+  planned: PlanCardio;
+  history: WorkoutSession[];
+  done: CardioForm | null;
+  typed: CardioForm | null;
+  onType(form: CardioForm): void;
+  onCheck(form: CardioForm): void;
+  onUncheck(): void;
+};
+
+/** Cardio as one of the exercises: its numbers from last time, and a check when it is done. */
+function CardioStep({ planned, history, done, typed, onType, onCheck, onUncheck }: StepProps) {
+  const form = typed ?? done ?? startForm(planned, history);
+  const same = form.machine === planned.machine;
+  return (
+    <>
+      <CardioFields
+        form={form}
+        title={same ? planned.name : undefined}
+        cue={same ? planned.cue : undefined}
+        goal={same ? planGoal(planned) : undefined}
+        last={lastPlainCardio(history, form.machine)}
+        onChange={(next) => onType(next.machine === form.machine ? next : formLikeLast(next.machine, history))}
+      />
+      {done ? (
+        <View style={styles.checked} accessibilityLiveRegion="polite">
+          <Text style={[type.body, { flex: 1, color: colors.green, fontWeight: '700' }]}>Checked off</Text>
+          <Button label="Take the check off" variant="ghost" onPress={onUncheck} style={{ minHeight: 44 }} />
+        </View>
+      ) : (
+        <Button label="Check it off" variant="outline" accessibilityHint="Ticks your cardio off with these numbers." onPress={() => onCheck(form)} />
+      )}
+    </>
   );
 }
 
@@ -493,6 +612,7 @@ function EffortAsk({ item, forName, onEffort }: { item: FlowItem; forName?: stri
 
 const styles = StyleSheet.create({
   top: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  checked: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   pip: { flex: 1, height: 5, borderRadius: 3 },
   // Side by side when they fit, wrapped when they don't.
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },

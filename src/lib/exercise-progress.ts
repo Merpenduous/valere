@@ -440,6 +440,14 @@ export function liftProgress(index: ProgressIndex, id: string, now: Date): LiftP
 
 // ---------- One cardio machine, or all cardio ----------
 
+/** The latest of a number that isn't in every entry. */
+export type Reading = { value: number; at: string; before: number | null };
+
+function latestReading(entries: { entry: CardioEntry; at: string }[], key: 'inclinePct' | 'avgHeartRate'): Reading | null {
+  const [now, before] = entries.filter((c) => typeof c.entry[key] === 'number');
+  return now ? { value: now.entry[key] as number, at: now.at, before: before ? (before.entry[key] as number) : null } : null;
+}
+
 export type CardioProgress = {
   id: string;
   label: string;
@@ -460,6 +468,9 @@ export type CardioProgress = {
   farthest: string | null;
   /** Seconds per mile of the latest entry with a distance, on a treadmill or outside. */
   latestPaceSecPerMi: number | null;
+  /** The incline and the average heart rate, from the latest entry that has each, with the one before it. Null when none has, and for all cardio. */
+  incline: Reading | null;
+  heartRate: Reading | null;
   /** Each machine's longest and farthest, for all cardio. */
   machines: { machine: CardioMachine; label: string; longestSec: number; farthest: string | null }[];
   summary: string;
@@ -505,6 +516,8 @@ export function cardioProgress(index: ProgressIndex, id: string, now: Date): Car
     longestSec: all ? null : (bests[0]?.longestSec ?? null),
     farthest: all ? null : bests[0] ? far(bests[0]) : null,
     latestPaceSecPerMi: withPace ? paceSecPerMile(withPace.entry) : null,
+    incline: all ? null : latestReading(entries, 'inclinePct'),
+    heartRate: all ? null : latestReading(entries, 'avgHeartRate'),
     machines: all ? bests.map((b) => ({ machine: b.machine, label: machineSpec(b.machine).label, longestSec: b.longestSec, farthest: far(b) })) : [],
     summary,
   };

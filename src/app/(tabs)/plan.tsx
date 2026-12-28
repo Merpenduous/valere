@@ -8,11 +8,12 @@ import { buildChoice, PlanQuestion } from '@/components/plan-question';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { planCardioLabel } from '@/lib/cardio';
+import { planCardioDetail, planGoal } from '@/lib/cardio';
 import { alternativeFor, DAY_NAMES, mondayOf, replaceExercise, todaysDay } from '@/lib/plan';
+import { canAddCardio, cardioInOrder } from '@/lib/plan-cardio';
 import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
-import type { PlanDay } from '@/lib/types';
+import type { PlanCardio, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 import { runDraftDayId } from '@/lib/run-draft';
 import { pausedDays } from '@/lib/workout-draft';
@@ -38,17 +39,6 @@ export default function PlanScreen() {
   const [swapNote, setSwapNote] = useState<{ dayId: string; text: string; swapped?: { name: string; cue: string } } | null>(null);
 
   if (loading && !data) return <Loading />;
-  // Cardio that isn't on the plan (a walk on a rest day, a bike ride) is logged from here, plan or no plan.
-  const logCardio = (
-    <Button
-      label="Log cardio"
-      variant="outline"
-      icon={<Icon name="plus" color={colors.blue} size={18} />}
-      accessibilityHint="Add a treadmill, bike, rower or other cardio session you did, on any day."
-      onPress={() => router.push('/cardio')}
-      style={styles.half}
-    />
-  );
   const plan = data?.plan;
   if (!plan) {
     return (
@@ -56,7 +46,6 @@ export default function PlanScreen() {
         <Text style={type.display}>Plans</Text>
         <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
         <Button label="Set up my plan" onPress={() => router.push('/onboarding')} />
-        {logCardio}
       </Screen>
     );
   }
@@ -113,16 +102,12 @@ export default function PlanScreen() {
       {runNote ? <Tip>{runNote}</Tip> : null}
 
       <CoachCard title={plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
-      <View style={styles.pair}>
-        <Button
-          label="Saved plans"
-          variant="outline"
-          accessibilityHint="Save the plan you have now, or use one you saved before."
-          onPress={() => router.push('/saved-plans')}
-          style={styles.half}
-        />
-        {logCardio}
-      </View>
+      <Button
+        label="Saved plans"
+        variant="outline"
+        accessibilityHint="Save the plan you have now, or use one you saved before."
+        onPress={() => router.push('/saved-plans')}
+      />
 
       {plan.days.map((day) => {
         const isNext = today?.day.id === day.id;
@@ -140,6 +125,35 @@ export default function PlanScreen() {
         const open = () => router.push(lifts || !withRun ? { pathname: '/workout', params: { day: day.id } } : runRoute(day.id));
         const isOpen = opened.includes(day.id);
         const label = `${isNext && today?.isToday ? 'TODAY · ' : isNext ? 'NEXT · ' : ''}${DAY_NAMES[day.dayOfWeek].toUpperCase()}${done ? ' · DONE' : partDone}`;
+        const cardio = cardioInOrder(day);
+        const cardioRow = ({ c, i }: { c: PlanCardio; i: number }) => {
+          // Each run on the day has its own tick (a day has two only when two were done on it).
+          const tick = c.run ? (dp?.runs[runIndex(day, i)] ?? 'open') : null;
+          return (
+            <View key={`cardio-${i}`} style={styles.exRow}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
+                <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioDetail(c)}</Text>
+                {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
+                <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+              </View>
+              <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
+                {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : planGoal(c)}
+              </Text>
+              {c.run ? null : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Change ${c.name}`}
+                  accessibilityHint="Changes its time or distance, moves it, or takes it out."
+                  onPress={() => router.push({ pathname: '/plan-cardio', params: { day: day.id, index: String(i) } })}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.edit, pressed && { opacity: 0.6 }]}>
+                  <Text style={[type.small, styles.link]}>Edit</Text>
+                </Pressable>
+              )}
+            </View>
+          );
+        };
         return (
           <Card key={day.id} highlight={isNext && !done}>
             <Pressable
@@ -159,6 +173,7 @@ export default function PlanScreen() {
             </Pressable>
             {isOpen ? (
               <>
+                {cardio.before.map(cardioRow)}
                 {day.exercises.map((e, i) => (
                   <View key={`${i}-${e.name}`} style={styles.exRow}>
                     <View style={{ flex: 1, gap: 2 }}>
@@ -183,23 +198,18 @@ export default function PlanScreen() {
                     ) : null}
                   </View>
                 ))}
-                {(day.cardio ?? []).map((c, i) => {
-                  // Each run on the day has its own tick (a day has two only when two were done on it).
-                  const tick = c.run ? (dp?.runs[runIndex(day, i)] ?? 'open') : null;
-                  return (
-                    <View key={`cardio-${i}`} style={styles.exRow}>
-                      <View style={{ flex: 1, gap: 2 }}>
-                        <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
-                        <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
-                        {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
-                        <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
-                      </View>
-                      <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
-                        {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
-                      </Text>
-                    </View>
-                  );
-                })}
+                {cardio.after.map(cardioRow)}
+                {canAddCardio(day) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Add cardio to ${day.title}`}
+                    accessibilityHint="Puts it in this workout every week. Your exercises stay as they are."
+                    onPress={() => router.push({ pathname: '/plan-cardio', params: { day: day.id } })}
+                    style={({ pressed }) => [styles.add, pressed && { opacity: 0.6 }]}>
+                    <Icon name="plus" color={colors.blue} size={18} />
+                    <Text style={[type.body, styles.link]}>Add cardio</Text>
+                  </Pressable>
+                ) : null}
                 {swapNote?.dayId === day.id ? (
                   <View style={styles.swapNote} accessibilityLiveRegion="polite">
                     <Text style={[type.small, { flexShrink: 1 }]}>{swapNote.text}</Text>
@@ -297,9 +307,9 @@ const styles = StyleSheet.create({
   head: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.md },
   headText: { flex: 1, minWidth: 0, gap: 2 },
   turned: { transform: [{ rotate: '90deg' }] },
-  // Side by side when they fit, wrapped when they don't.
-  pair: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
-  half: { flexGrow: 1, paddingHorizontal: space.md },
+  add: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.sm, borderTopWidth: 1, borderTopColor: colors.line },
+  edit: { minHeight: 36, minWidth: 36, alignItems: 'center', justifyContent: 'center' },
+  link: { color: colors.blue, fontWeight: '700' },
   swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft },
   swapNote: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: 4 },
   exRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },

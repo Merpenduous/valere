@@ -144,9 +144,38 @@ export function formFromPlan(c: PlanCardio): CardioForm {
   const values: CardioForm['values'] = {};
   const spec = machineSpec(c.machine);
   if (c.inclinePct != null && spec.fields.some((f) => f.key === 'inclinePct')) values.inclinePct = String(c.inclinePct);
+  if (c.distance != null && c.distance > 0) values.distance = String(c.distance);
   const form: CardioForm = { machine: spec.id, time: c.minutes > 0 ? String(c.minutes) : '', values };
   if (c.run && isRunMachine(spec.id)) form.run = { kind: c.run.kind, source: 'manual', plannedMinutes: plannedMinutes(c.run), plannedRunMinutes: runningMinutes(c.run) };
   return form;
+}
+
+/** What you set on a machine. The rest (heart rate, calories, floors) is what it measured, and is new each time. */
+const SETTINGS: CardioField[] = ['inclinePct', 'distance', 'speedMph', 'level'];
+
+/** The last time someone did this kind of cardio as cardio. Runs are left out: they are a different thing on the same machine. */
+export function lastPlainCardio(sessions: WorkoutSession[], machine: CardioMachine): CardioEntry | null {
+  return cardioEntries(sessions).find((c) => c.entry.machine === machine && !c.entry.run)?.entry ?? null;
+}
+
+/**
+ * What a planned item starts at when it is opened to log: last time's time,
+ * distance and settings, or the plan's when there was no last time. Heart rate
+ * and the other measured numbers start empty, so an old one is never saved again.
+ */
+export function startForm(c: PlanCardio, sessions: WorkoutSession[]): CardioForm {
+  const plan = formFromPlan({ ...c, run: null });
+  return formLikeLast(c.machine, sessions, plan);
+}
+
+/** A form for a machine with last time's numbers in it, or `otherwise` when there was no last time. */
+export function formLikeLast(machine: CardioMachine, sessions: WorkoutSession[], otherwise: CardioForm = emptyForm(machine)): CardioForm {
+  const last = lastPlainCardio(sessions, machine);
+  if (!last) return otherwise;
+  const all = toForm(last);
+  const values: CardioForm['values'] = {};
+  for (const k of SETTINGS) if (all.values[k] !== undefined) values[k] = all.values[k];
+  return { machine: all.machine, time: all.time, values };
 }
 
 export function toForm(e: CardioEntry): CardioForm {
@@ -324,7 +353,8 @@ export function cleanPlanCardio(list: unknown): PlanCardio[] {
   const out: PlanCardio[] = [];
   for (const c of list) {
     if (!c || typeof c !== 'object' || !isCardioMachine(c.machine)) continue;
-    if (typeof c.minutes !== 'number' || !(c.minutes > 0)) continue;
+    const distance = cleanGoal(c.machine, c.distance);
+    if (typeof c.minutes !== 'number' || !(c.minutes > 0 || (c.minutes === 0 && distance !== null))) continue;
     const run = isRunMachine(c.machine) ? cleanPlanRun(c.run) : null;
     if (c.minutes > (run ? PLAN_RUN_MAX_MINUTES : PLAN_CARDIO_MAX_MINUTES)) continue;
     const item: PlanCardio = {
@@ -336,15 +366,38 @@ export function cleanPlanCardio(list: unknown): PlanCardio[] {
       cue: typeof c.cue === 'string' ? c.cue.slice(0, 200) : '',
     };
     if (run) item.run = run;
+    else {
+      if (distance !== null) item.distance = distance;
+      if (c.first === true) item.first = true;
+      if (c.own === true) item.own = true;
+    }
     out.push(item);
     if (out.length >= PLAN_CARDIO_MAX_PER_DAY) break;
   }
   return out;
 }
 
-/** "Treadmill · 12 min · 6% incline" for the plan screen. */
+/** A distance to reach that fits the machine, or null. */
+function cleanGoal(machine: CardioMachine, distance: unknown): number | null {
+  const spec = machineSpec(machine).fields.find((f) => f.key === 'distance');
+  return spec && typeof distance === 'number' && distance > 0 && distance <= spec.max ? distance : null;
+}
+
+/** "20 min", "2 mi", or "20 min · 2 mi": what the plan asks for. */
+export function planGoal(c: PlanCardio): string {
+  return [c.minutes > 0 ? `${c.minutes} min` : '', c.distance ? `${num(c.distance)} ${machineSpec(c.machine).distanceUnit}` : ''].filter(Boolean).join(' · ');
+}
+
+/** What to say about planned cardio next to its goal: the machine when the name doesn't, and the incline. */
+export function planCardioDetail(c: PlanCardio): string {
+  const label = machineSpec(c.machine).label;
+  return [c.name === label ? '' : label, c.inclinePct != null ? `${num(c.inclinePct)}% incline` : ''].filter(Boolean).join(' · ') || 'Cardio';
+}
+
+/** "Treadmill · 12 min · 6% incline" for the plan screen. The machine is left out when it is also the name. */
 export function planCardioLabel(c: PlanCardio): string {
-  const parts = [machineSpec(c.machine).label, `${c.minutes} min`];
+  const label = machineSpec(c.machine).label;
+  const parts = [c.name === label ? '' : label, planGoal(c)].filter(Boolean);
   if (c.inclinePct != null) parts.push(`${num(c.inclinePct)}% incline`);
   return parts.join(' · ');
 }

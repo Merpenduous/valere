@@ -120,7 +120,7 @@ export default function GroupLogScreen() {
           const plannedCardio = planDay?.cardio?.[0];
           setDraft(
             plannedCardio
-              ? { ...next, cardio: groupCardioFromPlan(plannedCardio, people) }
+              ? { ...next, cardio: groupCardioFromPlan(plannedCardio, people, loaded) }
               : next,
           );
         }}

@@ -82,7 +82,7 @@ export default function ProgressScreen() {
             Finish your first workout and every exercise in it shows up here, with how it is going over time. Lifts, runs and cardio all count. Used another app before? Tap You at the top to bring your history in.
           </CoachCard>
         )}
-        <Button label="Open my plan" variant="outline" accessibilityHint="Start a workout or log cardio from your plan." onPress={() => router.navigate('/plan')} />
+        <Button label="Open my plan" variant="outline" accessibilityHint="Start a workout from your plan." onPress={() => router.navigate('/plan')} />
       </Screen>
     );
   }
@@ -197,6 +197,10 @@ function CardioCard({ p, now }: { p: CardioProgress; now: Date }) {
       <Row label="Latest" value={minutesLabel(p.latest.durationSec)} sub={`${dayLabel(p.lastAt)} · ${p.latestLine}`} />
       {p.farthest ? <Row label="Farthest" value={p.farthest} /> : null}
       {p.latestPaceSecPerMi !== null ? <Row label="Latest pace" value={paceLabel(p.latestPaceSecPerMi)} sub="From the time and distance you logged" /> : null}
+      {p.incline ? <Row label="Incline" value={`${p.incline.value}%`} sub={`${dayLabel(p.incline.at)}${p.incline.before === null ? '' : ` · ${p.incline.before}% the time before`}`} /> : null}
+      {p.heartRate ? (
+        <Row label="Average heart rate" value={`${p.heartRate.value} bpm`} sub={`${dayLabel(p.heartRate.at)}${p.heartRate.before === null ? '' : ` · ${p.heartRate.before} bpm the time before`}`} />
+      ) : null}
       {p.machines.map((m) => (
         <Row key={m.machine} label={m.label} value={`${m.farthest ? `${m.farthest} · ` : ''}${minutesLabel(m.longestSec)}`} sub="Farthest and longest" />
       ))}

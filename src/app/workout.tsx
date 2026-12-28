@@ -1,11 +1,13 @@
 import { Redirect, router, useLocalSearchParams } from 'expo-router';
 
 import { Loading } from '@/components/ui';
-import { WorkoutLogger } from '@/components/workout-logger';
+import { newSessionId, WorkoutLogger } from '@/components/workout-logger';
 import { useStore } from '@/lib/auth';
+import { allDayLogs, clearDayLog, dayLogsFor, keepCardio, newLog } from '@/lib/day-log';
 import { keepSwap } from '@/lib/keep-plan';
 import { swapAnswersFrom, todaysDay } from '@/lib/plan';
 import { dayParts, hasRun, runRoute } from '@/lib/run-plan';
+import { dateKey } from '@/lib/sleep';
 import { useFocusData } from '@/lib/use-async';
 
 export default function WorkoutScreen() {
@@ -31,6 +33,10 @@ export default function WorkoutScreen() {
   // A run already logged for this day this week is not offered again after the lifts.
   const runDone = plan ? dayParts(day, data.history, new Date(), plan).run === true : false;
 
+  const me = store.userId;
+  // The workout's cardio is kept where Today keeps it, so it can be checked off on either screen.
+  const log = () => dayLogsFor(allDayLogs(me), day.id, dateKey(new Date())).find((l) => l.userId === me) ?? null;
+
   return (
     <WorkoutLogger
       day={day}
@@ -40,20 +46,20 @@ export default function WorkoutScreen() {
       short={short === '1'}
       userId={store.userId}
       loggedBy={store.userId}
+      cardio={{
+        done: log()?.cardio ?? {},
+        onChange: (next) => keepCardio(me, log() ?? newLog(day, me, 'You', new Date(), newSessionId), next, new Date()),
+      }}
       onCancel={() => router.back()}
       onKeepSwap={async (slot, from, next) => {
         await keepSwap(store, day.id, slot, from, next);
       }}
       onSave={async (session) => {
         await store.saveSession(session);
-        // The short version is the lifts and nothing more: a run or cardio stays on the day for whoever wants it.
-        const cardioNext = !session.short && Boolean(day.cardio?.length);
-        // Val planned cardio after the lifts: log it into the same workout.
-        if (cardioNext && hasRun(day) && !runDone) {
-          // The day's run comes after the lifts, through the same door as "Start run".
+        clearDayLog(me, me, day.id);
+        // The day's run comes after the workout, through the same door as "Start run". The short version leaves it for whoever wants it.
+        if (!session.short && hasRun(day) && !runDone) {
           router.replace(runRoute(day.id, session.id));
-        } else if (cardioNext && !hasRun(day)) {
-          router.replace({ pathname: '/cardio', params: { day: day.id, session: session.id } });
         } else router.replace({ pathname: '/finish', params: { session: session.id } });
       }}
     />

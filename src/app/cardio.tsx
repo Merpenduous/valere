@@ -7,7 +7,7 @@ import { Button, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components
 import { newSessionId } from '@/components/workout-logger';
 import { space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { type CardioForm, cardioTitle, emptyForm, formFromPlan, fromForm, lastCardioOn } from '@/lib/cardio';
+import { type CardioForm, cardioTitle, emptyForm, formFromPlan, formLikeLast, fromForm, lastPlainCardio, planGoal, startForm } from '@/lib/cardio';
 import { RUNNING_ID } from '@/lib/exercise-progress';
 import { saveProgressPick } from '@/lib/progress-pick';
 import type { Store } from '@/lib/store';
@@ -63,7 +63,7 @@ type LoggerProps = {
 
 function Logger({ store, forUser, name, day, base, history }: LoggerProps) {
   const planned = day?.cardio ?? [];
-  const [forms, setForms] = useState<CardioForm[]>(() => (planned.length ? planned.map(formFromPlan) : [emptyForm()]));
+  const [forms, setForms] = useState<CardioForm[]>(() => (planned.length ? planned.map((c) => (c.run ? formFromPlan(c) : startForm(c, history))) : [emptyForm()]));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const first = name ? name.split(' ')[0] : null;
@@ -133,8 +133,10 @@ function Logger({ store, forUser, name, day, base, history }: LoggerProps) {
           form={form}
           title={planned[i] && planned[i].machine === form.machine ? planned[i].name : undefined}
           cue={planned[i] && planned[i].machine === form.machine ? planned[i].cue : undefined}
-          last={lastCardioOn(history, form.machine)}
-          onChange={(next) => setForms((all) => all.map((f, j) => (j === i ? next : f)))}
+          goal={planned[i] && planned[i].machine === form.machine ? planGoal(planned[i]) : undefined}
+          last={lastPlainCardio(history, form.machine)}
+          // Another machine starts at its own last time, not at this one's numbers.
+          onChange={(next) => setForms((all) => all.map((f, j) => (j !== i ? f : next.machine === f.machine || next.run ? next : formLikeLast(next.machine, history))))}
           onRemove={forms.length > 1 ? () => setForms((all) => all.filter((_, j) => j !== i)) : undefined}
         />
       ))}

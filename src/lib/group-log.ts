@@ -4,7 +4,7 @@
 // phone's owner. Kept on the device as it goes, like a solo workout draft.
 import './local-storage';
 
-import { type CardioForm, cardioTitle, formFromPlan, fromForm } from './cardio';
+import { type CardioForm, cardioTitle, startForm, fromForm } from './cardio';
 import { type CoachProfile, suggestLoad } from './coach';
 import { lastSetsFor } from './progress';
 import type { CardioEntry, Effort, Group, LoggedSet, PlanCardio, PlanExercise, WorkoutSession } from './types';
@@ -167,8 +167,8 @@ export function newGroupDraft(opts: {
  * included: the run belongs to the owner's running program, and partners must
  * not have it logged as theirs. (Runs are not logged with partners yet.)
  */
-export function groupCardioFromPlan(planned: PlanCardio, people: GroupPerson[]): Record<string, CardioForm> {
-  return Object.fromEntries(people.map((p) => [p.userId, formFromPlan({ ...planned, run: null })]));
+export function groupCardioFromPlan(planned: PlanCardio, people: GroupPerson[], histories: Record<string, WorkoutSession[]> = {}): Record<string, CardioForm> {
+  return Object.fromEntries(people.map((p) => [p.userId, startForm(planned, histories[p.userId] ?? [])]));
 }
 
 /** A person's cardio counts once a time is typed in. */

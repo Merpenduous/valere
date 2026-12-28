@@ -6,7 +6,7 @@ import { Icon } from '@/components/icon';
 import { Button, Card, ErrorText } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { entrySummary, planCardioLabel } from '@/lib/cardio';
+import { entrySummary, machineSpec, minutesLabel, planCardioDetail, planCardioLabel, planGoal } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
 import {
   allDayLogs,
@@ -25,7 +25,8 @@ import {
 } from '@/lib/day-log';
 import { warmUpLine } from '@/lib/first-day';
 import { startWith } from '@/lib/last-time';
-import { DAY_NAMES } from '@/lib/plan';
+import { DAY_NAMES, isRunOnlyDay } from '@/lib/plan';
+import { cardioInOrder, extraCardio, nextExtra } from '@/lib/plan-cardio';
 import { type DayParts, hasRun, runIndex, runRoute, runRowLabel } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
 import { dateKey } from '@/lib/sleep';
@@ -81,10 +82,16 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
 
   const moves = flow.items.map((item) => ({ item, done: item.rows.filter((r) => r.done).length }));
   const cardio = (day.cardio ?? []).map((c, i) => ({ c, i, entry: isToday && !c.run ? cardioLogged(day, i, myLog, base) : null, tick: c.run ? (parts.runs[runIndex(day, i)] ?? 'open') : null }));
+  // Cardio done today that the plan didn't ask for.
+  const extras = isToday ? extraCardio(day, myLog, base) : [];
+  // Someone else's cardio for today that you have none of: still a row, so it can be opened again.
+  const theirExtras = isToday
+    ? [...new Set(theirs.flatMap((l) => extraCardio(day, l, null).flatMap((x) => (x.index === null ? [] : [x.index]))))].filter((i) => !extras.some((x) => x.index === i))
+    : [];
   const allDone = moves.every((m) => m.done >= m.item.rows.length) && cardio.every((x) => x.entry !== null || x.tick === 'done');
-  const some = moves.some((m) => m.done > 0) || cardio.some((x) => x.entry !== null || x.tick !== null && x.tick !== 'open');
-  const count = moves.filter((m) => m.done >= m.item.rows.length).length + cardio.filter((x) => x.entry !== null || x.tick === 'done').length;
-  const total = moves.length + cardio.length;
+  const some = moves.some((m) => m.done > 0) || cardio.some((x) => x.entry !== null || (x.tick !== null && x.tick !== 'open')) || extras.length > 0;
+  const count = moves.filter((m) => m.done >= m.item.rows.length).length + cardio.filter((x) => x.entry !== null || x.tick === 'done').length + extras.length;
+  const total = moves.length + cardio.length + extras.length;
   const state = !isToday ? '' : doneOn && !some ? ` · DONE ${doneOn.toUpperCase()}` : allDone ? ' · DONE' : count ? ` · ${count} OF ${total} DONE` : some ? ' · STARTED' : '';
   const lifts = day.exercises.length > 0;
   const warmUp = isToday && !some && !doneOn ? warmUpLine(day, data.profile?.answers?.equipment) : null;
@@ -151,6 +158,26 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
 
   const startRun = () => router.push(runRoute(day.id));
 
+  const order = cardioInOrder(day);
+  const cardioRow = (at: number) => {
+    const { c, i, entry, tick } = cardio[at];
+    const others = theirs.filter((l) => cardioLogged(day, i, l, null) !== null).map((l) => l.name);
+    const progress = [...(entry ? [`Done, ${entrySummary(entry, false)}`] : tick === 'done' ? ['Done'] : tick === 'started' ? ['Part of it logged'] : []), ...others.map((n) => `${n} did it`)].join(' · ');
+    return (
+      <Row
+        key={`cardio-${i}`}
+        tick={isToday ? (entry || tick === 'done' ? 'all' : tick === 'started' ? 'some' : 'none') : null}
+        name={c.run ? runLabel(c.run) : c.name}
+        right={planGoal(c)}
+        sub={c.run ? runRowLabel(c) : planCardioDetail(c)}
+        progress={progress}
+        spoken={`${c.run ? runLabel(c.run) : c.name}, ${c.run ? runRowLabel(c) : planCardioLabel(c)}${progress ? `, ${progress}` : ''}`}
+        hint={c.run ? 'Opens the run.' : 'Opens its time and numbers.'}
+        onPress={() => (c.run && isToday ? startRun() : open({ cardio: String(i) }))}
+      />
+    );
+  };
+
   return (
     <Card highlight={isToday && !allDone && !doneOn}>
       <Text style={[type.label, { color: colors.blue }]}>
@@ -160,6 +187,7 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
       <Text style={type.title}>{day.title}</Text>
       {warmUp ? <Text style={type.small}>{warmUp}</Text> : null}
 
+      {order.before.map(({ i }) => cardioRow(i))}
       {moves.map(({ item, done }, i) => {
         const { exercise: e, rows } = item;
         const amount = `${rows.length} × ${rows.find((r) => !r.done)?.reps ?? rows[0].reps}${e.timed ? ' sec' : ''}`;
@@ -185,23 +213,49 @@ export function DayList({ page, day, data, parts, doneOn, runPaused, onToday, on
         );
       })}
 
-      {cardio.map(({ c, i, entry, tick }) => {
-        const others = theirs.filter((l) => cardioLogged(day, i, l, null) !== null).map((l) => l.name);
-        const progress = [...(entry ? [`Done, ${entrySummary(entry, false)}`] : tick === 'done' ? ['Done'] : tick === 'started' ? ['Part of it logged'] : []), ...others.map((n) => `${n} did it`)].join(' · ');
+      {order.after.map(({ i }) => cardioRow(i))}
+
+      {extras.map(({ index, entry }, n) => (
+        <Row
+          key={`extra-${n}`}
+          tick="all"
+          name={machineSpec(entry.machine).label}
+          right={minutesLabel(entry.durationSec)}
+          sub="Added today"
+          progress={['Done, ' + entrySummary(entry, false), ...theirs.filter((l) => index !== null && cardioLogged(day, index, l, null) !== null).map((l) => `${l.name} did it`)].join(' · ')}
+          spoken={`${machineSpec(entry.machine).label}, added today, ${entrySummary(entry, false)}`}
+          hint="Opens its time and numbers."
+          onPress={() => (index !== null ? open({ cardio: String(index) }) : base && router.push({ pathname: '/session/[id]', params: { id: base.id } }))}
+        />
+      ))}
+      {theirExtras.map((index) => {
+        const who = theirs.filter((l) => cardioLogged(day, index, l, null) !== null);
+        const entry = cardioLogged(day, index, who[0], null)!;
+        const names = who.map((l) => `${l.name} did it`).join(' · ');
         return (
           <Row
-            key={`cardio-${i}`}
-            tick={isToday ? (entry || tick === 'done' ? 'all' : tick === 'started' ? 'some' : 'none') : null}
-            name={c.run ? runLabel(c.run) : c.name}
-            right={c.minutes > 0 ? `${c.minutes} min` : ''}
-            sub={c.run ? runRowLabel(c) : planCardioLabel(c)}
-            progress={progress}
-            spoken={`${c.run ? runLabel(c.run) : c.name}, ${c.run ? runRowLabel(c) : planCardioLabel(c)}${progress ? `, ${progress}` : ''}`}
-            hint={c.run ? 'Opens the run.' : 'Opens its time and numbers.'}
-            onPress={() => (c.run && isToday ? startRun() : open({ cardio: String(i) }))}
+            key={`theirs-${index}`}
+            tick="none"
+            name={machineSpec(entry.machine).label}
+            right=""
+            sub="Added today"
+            progress={names}
+            spoken={`${machineSpec(entry.machine).label}, added today, ${names}`}
+            hint="Opens its time and numbers."
+            onPress={() => open({ cardio: String(index) })}
           />
         );
       })}
+      {isToday && !isRunOnlyDay(day) ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Adds it to today’s workout only. Your plan stays as it is."
+          onPress={() => open({ cardio: String(Math.max(...[...logs, null].map((l) => nextExtra(l)))) })}
+          style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}>
+          <Icon name="plus" color={colors.blue} size={20} />
+          <Text style={[type.body, { color: colors.blue, fontWeight: '700' }]}>Add cardio for today</Text>
+        </Pressable>
+      ) : null}
 
       {isToday ? (
         <>
