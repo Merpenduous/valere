@@ -25,8 +25,9 @@ type Params = {
 };
 
 /**
- * Log cardio: a treadmill walk on its own, the cardio part of a plan day, or
- * the finisher after the lifts.
+ * Log cardio: a plan day that is only cardio, or the finisher after the lifts
+ * when logging someone's own plan for them. Other cardio is logged in the
+ * workout it belongs to.
  */
 export default function CardioScreen() {
   const params = useLocalSearchParams<Params>();

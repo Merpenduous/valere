@@ -76,7 +76,7 @@ export default function YouScreen() {
           <TotalsSection stats={stats} week={week} />
         )
       ) : null}
-      {data ? <HistoryCard sessions={data.sessions} /> : null}
+      {data?.sessions.length ? <HistoryCard sessions={data.sessions} /> : null}
 
       {data ? <HealthCard sleep={data.sleep} /> : null}
 
@@ -254,8 +254,7 @@ function HistoryCard({ sessions }: { sessions: WorkoutSession[] }) {
       <Text style={type.heading} accessibilityRole="header">
         Workout history
       </Text>
-      <Text style={type.small}>{shown.length ? 'Tap a workout to fix a typo or delete it.' : 'Every workout you log is kept here.'}</Text>
-      <LinkRow title="Log other cardio" sub="A walk, a ride or anything else that wasn’t in a workout." onPress={() => router.push('/cardio')} />
+      <Text style={type.small}>Tap a workout to fix a typo or delete it.</Text>
       {shown.map((s) => (
         <Pressable
           key={s.id}
