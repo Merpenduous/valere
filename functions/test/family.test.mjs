@@ -1,14 +1,16 @@
 // Runs the family functions in the emulators the way the app calls them: real
 // sign-ins, real uploads with the person's own token, and the clean-up that
 // follows. Run from functions/: npm run test:family
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, initializeAuth, inMemoryPersistence } from 'firebase/auth';
-import { addDoc, collection, connectFirestoreEmulator, deleteDoc, doc, getDoc, getDocs, getFirestore, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
+import { collection, connectFirestoreEmulator, deleteDoc, doc, getDocs, getFirestore, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore';
 import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
 import { getApps, initializeApp as initializeAdmin } from 'firebase-admin/app';
 import { getFirestore as adminFirestore, Timestamp } from 'firebase-admin/firestore';
 import { getStorage } from 'firebase-admin/storage';
 import assert from 'node:assert/strict';
+import { createCipheriv, randomBytes } from 'node:crypto';
 import { after, describe, it } from 'node:test';
 
 import { tidy } from '../lib/family.js';
@@ -33,19 +35,36 @@ async function person(nickname) {
   const fns = getFunctions(app);
   connectFunctionsEmulator(fns, '127.0.0.1', 5001);
   const call = async (name, data = {}) => (await httpsCallable(fns, name)(data)).data;
-  return { uid: user.uid, user, db, call, nickname };
+  return { uid: user.uid, user, db, call, nickname, phone: `phone-${n}-${Date.now()}` };
 }
-const create = async (p, name = 'The Robins') => (await p.call('createFamily', { name, nickname: p.nickname, agreed: true })).familyId;
-const codeOf = async (p, fid) => (await getDoc(doc(p.db, `families/${fid}/organizer/invite`))).data().code;
-const join = (p, code, extra = {}) => p.call('joinFamily', { code, nickname: p.nickname, agreed: true, ...extra });
+// Phones lock things before they get here, and the server only passes them on,
+// so for most of this any letters will do. What phones make of them is tested in
+// src/lib/__tests__/family-keys.test.ts.
+const box = (what) => Buffer.from(`${what}-`.padEnd(60, 'x')).toString('base64url');
+const device = (p, id = p.phone) => ({ id, pub: box('pub'), card: box(`card ${id}`) });
+const newId = (p) => doc(collection(p.db, 'families')).id;
+const create = async (p, name = 'The Robins') => (await p.call('createFamily', { familyId: newId(p), name, nickname: p.nickname, agreed: true, phone: device(p) })).familyId;
+const invite = async (p, fid, extra = {}) => {
+  const id = randomBytes(18).toString('base64url');
+  await p.call('newFamilyInvite', { familyId: fid, epoch: (await family(fid))?.keyEpoch ?? 1, invite: id, sealed: box('key'), shown: box('code'), ...extra });
+  return id;
+};
+const join = (p, code, extra = {}) => p.call('joinFamily', { invite: code, epoch: 1, nickname: p.nickname, agreed: true, phone: device(p), ...extra });
+const phones = async (fid) => Object.fromEntries((await admin.collection(`families/${fid}/phones`).get()).docs.map((d) => [d.id, d.data()]));
+/** Changes the key from someone's phone, as it does after anyone goes. */
+const rekey = async (p, fid, { epoch, drop = [], leaveOut = [] } = {}) => {
+  const to = epoch ?? (await family(fid)).keyEpoch + 1;
+  const all = Object.keys(await phones(fid)).filter((id) => !drop.includes(id) && !leaveOut.includes(id));
+  return p.call('newFamilyKey', { familyId: fid, epoch: to, previous: box('previous'), drop, phones: Object.fromEntries(all.map((id) => [id, { card: box(`card ${to}`), sealed: box(`sealed ${to}`) }])) });
+};
 const fails = (promise, code) => assert.rejects(promise, (e) => (assert.equal(e.code, `functions/${code}`, e.message), true));
 const family = async (fid) => (await admin.doc(`families/${fid}`).get()).data();
 /** Sends a file the way the app does: one plain request with the person's own token. */
-async function upload(p, path, bytes = 1000, type = 'image/jpeg') {
+async function upload(p, path, bytes = 1000, type = 'application/octet-stream') {
   const res = await fetch(`http://127.0.0.1:9199/v0/b/${BUCKET}/o?uploadType=media&name=${encodeURIComponent(path)}`, {
     method: 'POST',
     headers: { Authorization: `Firebase ${await p.user.getIdToken()}`, 'Content-Type': type },
-    body: new Uint8Array(bytes),
+    body: typeof bytes === 'number' ? new Uint8Array(bytes) : bytes,
   });
   return res.status;
 }
@@ -55,14 +74,45 @@ async function open(p, path) {
   await res.arrayBuffer();
   return res.status;
 }
-async function postWithPhoto(p, fid, text = 'Look!') {
+
+/** A post as a phone locks it: src/lib/family-crypto.ts and family-cipher.ts. `key` is what a report sends. */
+const lockItem = (kind, where, uid, epoch, value) => {
+  const key = randomBytes(32);
+  const nonce = randomBytes(24);
+  const plain = new TextEncoder().encode(JSON.stringify(value).padEnd(128));
+  const sealed = xchacha20poly1305(new Uint8Array(key), new Uint8Array(nonce), new TextEncoder().encode(`${kind}|${where}|${uid}|${epoch}`)).encrypt(plain);
+  return { key: key.toString('base64url'), body: Buffer.concat([nonce, sealed]).toString('base64url') };
+};
+const PIECE = 1024 * 1024;
+const lockFile = (plain, key, at) => {
+  const out = [];
+  const pieces = Math.max(1, Math.ceil(plain.length / PIECE));
+  for (let n = 0; n < pieces; n++) {
+    const nonce = randomBytes(12);
+    const c = createCipheriv('aes-256-gcm', key, nonce);
+    c.setAAD(Buffer.from(`file|${at}|${n}|${n === pieces - 1 ? 'last' : 'more'}`));
+    out.push(nonce, c.update(plain.subarray(n * PIECE, (n + 1) * PIECE)), c.final(), c.getAuthTag());
+  }
+  return Buffer.concat(out);
+};
+async function postWithPhoto(p, fid, text = 'Look!', photo = randomBytes(972), type = 'jpg') {
   const ref = doc(collection(p.db, `families/${fid}/posts`));
-  const path = `families/${fid}/${p.uid}/${ref.id}/0.jpg`;
-  assert.equal(await upload(p, path), 200);
-  await setDoc(ref, { authorId: p.uid, text, media: [{ kind: 'photo', path, width: 100, height: 80 }], reactions: {}, createdAt: serverTimestamp() });
-  return { ref, path, id: ref.id };
+  const path = `families/${fid}/${p.uid}/${ref.id}/0.bin`;
+  const fileKey = randomBytes(32);
+  assert.equal(await upload(p, path, lockFile(photo, fileKey, `${fid}/${ref.id}/0`)), 200);
+  const epoch = (await family(fid)).keyEpoch;
+  const { key, body } = lockItem('post', `${fid}/${ref.id}`, p.uid, epoch, { text, question: 'What made you laugh?', media: [{ type, key: fileKey.toString('base64url'), width: 1, height: 1 }] });
+  await setDoc(ref, { authorId: p.uid, epoch, body, reactions: {}, createdAt: serverTimestamp() });
+  return { ref, path, id: ref.id, key, photo };
 }
-const comment = (p, fid, postId, text = 'Lovely') => addDoc(collection(p.db, `families/${fid}/posts/${postId}/comments`), { authorId: p.uid, text, createdAt: serverTimestamp() });
+async function comment(p, fid, postId, text = 'Lovely') {
+  const ref = doc(collection(p.db, `families/${fid}/posts/${postId}/comments`));
+  const epoch = (await family(fid)).keyEpoch;
+  const { key, body } = lockItem('comment', `${fid}/${postId}/${ref.id}`, p.uid, epoch, { text });
+  await setDoc(ref, { authorId: p.uid, epoch, body, createdAt: serverTimestamp() });
+  return { ref, id: ref.id, key };
+}
+const react = async (p, fid, postId) => updateDoc(doc(p.db, `families/${fid}/posts/${postId}`), { [`reactions.${p.uid}`]: `${(await family(fid)).keyEpoch}.${box('reaction')}` });
 const exists = async (path) => (await bucket.file(path).exists())[0];
 /** Triggers run a moment later. */
 async function soon(check, what) {
@@ -76,23 +126,31 @@ async function soon(check, what) {
 after(() => setTimeout(() => process.exit(), 200).unref());
 
 describe('starting and joining', () => {
-  it('needs the family rules agreed to and a name to go by', async () => {
+  it('needs the family rules agreed to, a name to go by and a phone with a key', async () => {
     const nan = await person('Nan');
-    await fails(nan.call('createFamily', { name: 'R', nickname: 'Nan' }), 'failed-precondition');
-    await fails(nan.call('createFamily', { name: 'R', nickname: '  ', agreed: true }), 'invalid-argument');
+    const start = (extra) => nan.call('createFamily', { familyId: newId(nan), name: 'R', nickname: 'Nan', agreed: true, phone: device(nan), ...extra });
+    await fails(start({ agreed: false }), 'failed-precondition');
+    await fails(start({ nickname: '  ' }), 'invalid-argument');
+    await fails(start({ phone: undefined }), 'invalid-argument');
+    await fails(start({ phone: { ...device(nan), card: 'not locked!' } }), 'invalid-argument');
+    await fails(start({ familyId: '../users' }), 'invalid-argument');
     const fid = await create(nan);
+    // An id that is taken is never written over.
+    await fails(start({ familyId: fid }), 'already-exists');
     const f = await family(fid);
-    assert.deepEqual([f.memberIds, f.organizerIds, f.people[nan.uid].name], [[nan.uid], [nan.uid], 'Nan']);
+    assert.deepEqual([f.memberIds, f.organizerIds, f.people[nan.uid].name, f.keyEpoch, f.rekey], [[nan.uid], [nan.uid], 'Nan', 1, false]);
+    assert.deepEqual([(await phones(fid))[nan.phone].uid, (await phones(fid))[nan.phone].kind], [nan.uid, 'phone']);
     assert.ok((await admin.doc(`users/${nan.uid}/private/family`).get()).get('rulesAgreedAt'));
   });
-  it('a relative joins with the code however they type it, and only adds themselves', async () => {
+  it('a relative gets the locked key with the code, joins, and only adds themselves', async () => {
     const [nan, pip] = [await person('Nan'), await person('Pip')];
     const fid = await create(nan);
-    const code = await codeOf(nan, fid);
-    assert.match(code, /^[A-HJ-NP-Z2-9]{8}$/);
+    const code = await invite(nan, fid);
+    assert.deepEqual(await pip.call('openFamilyInvite', { invite: code }), { familyId: fid, epoch: 1, sealed: box('key'), member: false });
     await fails(join(pip, code, { agreed: false }), 'failed-precondition');
-    await join(pip, ` ${code.slice(0, 4).toLowerCase()}-${code.slice(4)} `);
+    await join(pip, code);
     await join(pip, code, { nickname: 'Someone else' });
+    assert.equal((await pip.call('openFamilyInvite', { invite: code })).member, true);
     const f = await family(fid);
     assert.deepEqual(f.memberIds.sort(), [nan.uid, pip.uid].sort());
     assert.deepEqual(f.organizerIds, [nan.uid]);
@@ -103,19 +161,21 @@ describe('starting and joining', () => {
   it('a wrong, old or replaced code does nothing, and guessing runs out', async () => {
     const [nan, pip] = [await person('Nan'), await person('Pip')];
     const fid = await create(nan);
-    const first = await codeOf(nan, fid);
-    await fails(join(pip, 'ZZZZZZZZ'), 'not-found');
-    await fails(join(pip, 'abc'), 'invalid-argument');
-    await fails(pip.call('newFamilyInvite', { familyId: fid }), 'not-found');
-    await nan.call('newFamilyInvite', { familyId: fid });
-    const second = await codeOf(nan, fid);
-    assert.notEqual(first, second);
+    const first = await invite(nan, fid);
+    const open = (code) => pip.call('openFamilyInvite', { invite: code });
+    for (const what of [join.bind(null, pip), open]) {
+      await fails(what('zzzzzzzzzzzz'), 'not-found');
+      await fails(what('../x'), 'invalid-argument');
+    }
+    await fails(invite(pip, fid), 'not-found');
+    const second = await invite(nan, fid);
+    await fails(open(first), 'not-found');
     await fails(join(pip, first), 'not-found');
     await admin.doc(`familyInvites/${second}`).update({ expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    await fails(open(second), 'not-found');
     await fails(join(pip, second), 'not-found');
     await admin.doc(`familyJoins/${pip.uid}`).set({ day: new Date().toISOString().slice(0, 10), count: 20 });
-    await nan.call('newFamilyInvite', { familyId: fid });
-    await fails(join(pip, await codeOf(nan, fid)), 'resource-exhausted');
+    await fails(open(await invite(nan, fid)), 'resource-exhausted');
   });
   it('ids that are really paths are refused', async () => {
     const nan = await person('Nan');
@@ -124,10 +184,72 @@ describe('starting and joining', () => {
   });
 });
 
+describe('the family’s key', () => {
+  it('nobody can post, invite or join after someone goes until it has changed, and then only with the new one', async () => {
+    const { nan, pip, ona, fid, code } = await robins();
+    const zed = await person('Zed');
+    await nan.call('removeFromFamily', { familyId: fid, userId: ona.uid });
+    assert.equal((await family(fid)).rekey, true);
+    assert.equal(Object.values(await phones(fid)).some((p) => p.uid === ona.uid), false);
+    await fails(zed.call('openFamilyInvite', { invite: code }), 'not-found');
+    await assert.rejects(postWithPhoto(pip, fid));
+    await fails(invite(nan, fid), 'aborted');
+    // Any phone that is still in may change it, once.
+    await rekey(pip, fid);
+    assert.deepEqual([(await family(fid)).keyEpoch, (await family(fid)).rekey], [2, false]);
+    await fails(rekey(nan, fid, { epoch: 2 }), 'aborted');
+    await fails(rekey(nan, fid, { epoch: 4 }), 'aborted');
+    for (const p of Object.values(await phones(fid))) assert.deepEqual([p.epoch, p.sealed], [2, box('sealed 2')]);
+    assert.equal((await admin.doc(`families/${fid}/keys/2`).get()).get('previous'), box('previous'));
+    await postWithPhoto(pip, fid);
+    await fails(join(zed, await invite(nan, fid)), 'aborted');
+    await join(zed, await invite(nan, fid), { epoch: 2 });
+  });
+  it('is changed by members only, for every phone, and only an organizer shuts out someone else’s', async () => {
+    const { nan, pip, ona, fid } = await robins();
+    const zed = await person('Zed');
+    await fails(rekey(zed, fid), 'not-found');
+    // A phone that was added meanwhile must not be forgotten.
+    await fails(rekey(pip, fid, { leaveOut: [ona.phone] }), 'aborted');
+    await fails(rekey(pip, fid, { drop: [ona.phone] }), 'permission-denied');
+    await rekey(pip, fid, { drop: [pip.phone] });
+    await rekey(nan, fid, { drop: [ona.phone] });
+    assert.deepEqual(Object.keys(await phones(fid)), [nan.phone]);
+  });
+  it('a code for your own other phone lets in that phone and nobody else', async () => {
+    const { pip, ona, fid } = await robins();
+    const zed = await person('Zed');
+    const own = await invite(pip, fid, { own: true, shown: undefined });
+    for (const p of [zed, ona]) {
+      await fails(p.call('openFamilyInvite', { invite: own }), 'not-found');
+      await fails(join(p, own), 'not-found');
+    }
+    assert.equal((await pip.call('openFamilyInvite', { invite: own })).member, true);
+    const add = (id, extra = {}) => pip.call('addFamilyPhone', { familyId: fid, epoch: 1, phone: device(pip, id), ...extra });
+    await add('tablet');
+    await fails(add('late', { epoch: 2 }), 'aborted');
+    await fails(zed.call('addFamilyPhone', { familyId: fid, epoch: 1, phone: device(zed) }), 'not-found');
+    for (const id of ['c', 'd', 'e', 'f']) await add(id);
+    const theirs = Object.entries(await phones(fid)).filter(([, p]) => p.uid === pip.uid).map(([id]) => id);
+    // Five at most: the oldest makes way.
+    assert.deepEqual(theirs.sort(), ['c', 'd', 'e', 'f', 'tablet']);
+  });
+  it('one spare key at a time, made by an organizer, kept through a change', async () => {
+    const { nan, pip, fid } = await robins();
+    const spare = (p, id) => p.call('addFamilyPhone', { familyId: fid, epoch: 1, spare: true, phone: { ...device(p, id), sealed: box('sealed') } });
+    await fails(spare(pip, 's1'), 'permission-denied');
+    await spare(nan, 's1');
+    await spare(nan, 's2');
+    await rekey(pip, fid);
+    const spares = Object.entries(await phones(fid)).filter(([, p]) => p.kind === 'spare');
+    assert.deepEqual(spares.map(([id, p]) => [id, p.epoch]), [['s2', 2]]);
+  });
+});
+
 async function robins() {
   const [nan, pip, ona] = [await person('Nan'), await person('Pip'), await person('Ona')];
   const fid = await create(nan);
-  const code = await codeOf(nan, fid);
+  const code = await invite(nan, fid);
   await join(pip, code);
   await join(ona, code);
   return { nan, pip, ona, fid, code };
@@ -164,15 +286,15 @@ describe('running a family', () => {
     const mine = await postWithPhoto(pip, fid);
     const own = await postWithPhoto(ona, fid);
     await comment(ona, fid, mine.id);
-    await comment(pip, fid, mine.id, 'Thanks');
-    await updateDoc(doc(ona.db, `families/${fid}/posts/${mine.id}`), { [`reactions.${ona.uid}`]: 'love' });
-    await updateDoc(doc(nan.db, `families/${fid}/posts/${mine.id}`), { [`reactions.${nan.uid}`]: 'hug' });
+    const thanks = await comment(pip, fid, mine.id, 'Thanks');
+    await react(ona, fid, mine.id);
+    await react(nan, fid, mine.id);
     await nan.call('removeFromFamily', { familyId: fid, userId: ona.uid, deletePosts: true });
     assert.equal((await admin.doc(`families/${fid}/posts/${own.id}`).get()).exists, false);
     assert.equal(await exists(own.path), false);
     const comments = await admin.collection(`families/${fid}/posts/${mine.id}/comments`).get();
-    assert.deepEqual(comments.docs.map((d) => d.get('text')), ['Thanks']);
-    assert.deepEqual((await admin.doc(`families/${fid}/posts/${mine.id}`).get()).get('reactions'), { [nan.uid]: 'hug' });
+    assert.deepEqual(comments.docs.map((d) => d.id), [thanks.id]);
+    assert.deepEqual(Object.keys((await admin.doc(`families/${fid}/posts/${mine.id}`).get()).get('reactions')), [nan.uid]);
     assert.equal((await family(fid)).people[ona.uid], undefined);
     assert.equal(await exists(mine.path), true);
   });
@@ -201,27 +323,48 @@ describe('posts and files', () => {
     await soon(async () => (await admin.collection(`families/${fid}/posts/${p.id}/comments`).get()).empty, 'the comments are deleted');
     await soon(async () => (await family(fid)).mediaBytes === 0, 'the room is given back');
   });
-  it('a report keeps the words, says who, and only from inside the family', async () => {
+  it('nothing the server keeps says what was posted', async () => {
+    const { pip, fid } = await robins();
+    const photo = Buffer.from('a very particular picture '.repeat(40));
+    const p = await postWithPhoto(pip, fid, 'A very particular secret', photo);
+    const kept = JSON.stringify((await admin.doc(`families/${fid}/posts/${p.id}`).get()).data());
+    const [file] = await bucket.file(p.path).download();
+    for (const word of ['particular', 'secret', 'laugh', 'jpg']) assert.equal(kept.includes(word) || file.includes(word), false, word);
+  });
+  it('a report opens that one post, words and pictures, says who, and only from inside the family', async () => {
     const { nan, pip, ona, fid } = await robins();
-    const p = await postWithPhoto(pip, fid, 'Something unkind');
+    // Two and a bit pieces, so opening it a piece at a time is tried.
+    const p = await postWithPhoto(pip, fid, 'Something unkind', randomBytes(2 * PIECE + 99), 'mp4');
     const c = await comment(nan, fid, p.id, 'Worse');
     const zed = await person('Zed');
-    await fails(zed.call('reportInFamily', { familyId: fid, postId: p.id, reason: 'unkind' }), 'not-found');
-    await ona.call('reportInFamily', { familyId: fid, postId: p.id, reason: 'unkind' });
-    await ona.call('reportInFamily', { familyId: fid, postId: p.id, reason: 'unsafe' });
-    await ona.call('reportInFamily', { familyId: fid, postId: p.id, commentId: c.id, reason: 'made up' });
+    await fails(zed.call('reportInFamily', { familyId: fid, postId: p.id, itemKey: p.key, reason: 'unkind' }), 'not-found');
+    await ona.call('reportInFamily', { familyId: fid, postId: p.id, itemKey: p.key, reason: 'unkind' });
+    await ona.call('reportInFamily', { familyId: fid, postId: p.id, itemKey: p.key, reason: 'unsafe' });
+    await ona.call('reportInFamily', { familyId: fid, postId: p.id, commentId: c.id, itemKey: c.key, reason: 'made up' });
     await ona.call('reportInFamily', { familyId: fid, userId: pip.uid, reason: 'stranger' });
     const reports = (await admin.collection('familyReports').where('familyId', '==', fid).get()).docs.map((d) => d.data());
     assert.equal(reports.length, 3);
     const post = reports.find((r) => r.postId && !r.commentId);
-    assert.deepEqual([post.aboutUserId, post.reason, post.copy.text, post.copy.media, post.reportedBy], [pip.uid, 'unsafe', 'Something unkind', [p.path], ona.uid]);
-    // The picture is kept with the report, and nobody in the family can open that copy or lose it.
+    assert.deepEqual([post.aboutUserId, post.reason, post.copy.text, post.copy.question, post.copy.files.length, post.unreadable, post.reportedBy], [pip.uid, 'unsafe', 'Something unkind', 'What made you laugh?', 1, false, ona.uid]);
+    const reply = reports.find((r) => r.commentId);
+    assert.deepEqual([reply.aboutUserId, reply.reason, reply.copy.text], [nan.uid, 'other', 'Worse']);
+    assert.deepEqual([reports.find((r) => !r.postId).copy, reports.find((r) => !r.postId).unreadable], [null, false]);
+    // The video is kept with the report, readable, and nobody in the family can open that copy or lose it.
     await deleteDoc(p.ref);
     await soon(async () => !(await exists(p.path)), 'the post’s file is deleted');
-    const [kept] = await bucket.getFiles({ prefix: `familyReports/${fid}_${p.id}` });
-    assert.equal(kept.length, 1);
-    assert.notEqual(await open(ona, kept[0].name), 200);
-    assert.deepEqual([reports.find((r) => r.commentId).aboutUserId, reports.find((r) => r.commentId).reason], [nan.uid, 'other']);
+    const kept = bucket.file(post.copy.files[0]);
+    assert.equal(Buffer.compare((await kept.download())[0], p.photo), 0);
+    assert.match(kept.name, /\/0\.mp4$/);
+    assert.notEqual(await open(ona, kept.name), 200);
+  });
+  it('a report still counts when the key is missing, wrong or for something else', async () => {
+    const { pip, ona, fid } = await robins();
+    const [p, q] = [await postWithPhoto(pip, fid, 'One'), await postWithPhoto(pip, fid, 'Two')];
+    for (const itemKey of [undefined, q.key, box('nonsense')]) {
+      await ona.call('reportInFamily', { familyId: fid, postId: p.id, itemKey, reason: 'unkind' });
+      const r = (await admin.collection('familyReports').where('postId', '==', p.id).get()).docs[0].data();
+      assert.deepEqual([r.copy, r.unreadable, r.aboutUserId], [null, true, pip.uid]);
+    }
   });
 });
 
@@ -229,23 +372,28 @@ describe('the daily tidy', () => {
   it('finishes half-done clean-ups and leaves everything else', async () => {
     const { nan, pip, fid } = await robins();
     const good = await postWithPhoto(pip, fid);
-    const lost = `families/${fid}/${pip.uid}/neverposted0000000000/0.jpg`;
+    const lost = `families/${fid}/${pip.uid}/neverposted0000000000/0.bin`;
     assert.equal(await upload(pip, lost), 200);
     // A family whose clean-up stopped half way.
     const ghost = admin.doc(`families/ghost${Date.now()}`);
     await ghost.set({ name: 'Ghost', memberIds: [], everMemberIds: [nan.uid], organizerIds: [], people: {}, mediaBytes: 0 });
-    await ghost.collection('posts').doc('p').set({ authorId: nan.uid, text: 'x' });
-    await bucket.file(`families/${ghost.id}/x/p/0.jpg`).save('x');
+    await ghost.collection('posts').doc('p').set({ authorId: nan.uid, body: 'x' });
+    await bucket.file(`families/${ghost.id}/x/p/0.bin`).save('x');
     const year = 366 * 24 * 60 * 60 * 1000;
     const reports = { open: ['open', year], closed: ['closed', year], recent: ['closed', 1000] };
     for (const [k, [status, age]] of Object.entries(reports)) await admin.doc(`familyReports/tidy-${k}`).set({ status, createdAt: Timestamp.fromMillis(Date.now() - age) });
     await bucket.file('familyReports/tidy-closed/0.jpg').save('x');
 
+    await admin.doc('familyInvites/tidy-old').set({ familyId: fid, expiresAt: Timestamp.fromMillis(Date.now() - 1000) });
+    const live = await invite(nan, fid);
+
     await tidy();
+    assert.equal((await admin.doc('familyInvites/tidy-old').get()).exists, false);
+    assert.equal((await admin.doc(`familyInvites/${live}`).get()).exists, true);
     assert.equal(await exists(lost), true, 'a file sent just now may still get its post');
     assert.equal((await ghost.get()).exists, false);
     assert.equal((await ghost.collection('posts').get()).empty, true);
-    assert.equal(await exists(`families/${ghost.id}/x/p/0.jpg`), false);
+    assert.equal(await exists(`families/${ghost.id}/x/p/0.bin`), false);
     const left = await Promise.all(Object.keys(reports).map(async (k) => (await admin.doc(`familyReports/tidy-${k}`).get()).exists));
     assert.deepEqual(left, [true, false, true]);
     assert.equal(await exists('familyReports/tidy-closed/0.jpg'), false);
@@ -261,7 +409,7 @@ describe('deleting an account', () => {
   it('finds a family the person left having only reacted', async () => {
     const { pip, ona, fid } = await robins();
     const p = await postWithPhoto(pip, fid);
-    await updateDoc(doc(ona.db, `families/${fid}/posts/${p.id}`), { [`reactions.${ona.uid}`]: 'love' });
+    await react(ona, fid, p.id);
     await ona.call('leaveFamily', { familyId: fid });
     assert.equal((await family(fid)).people[ona.uid].name, 'Ona');
     await ona.call('deleteAccount');
@@ -272,7 +420,7 @@ describe('deleting an account', () => {
   it('removes everything the person posted, in families they are in and ones they left', async () => {
     const { nan, pip, ona, fid } = await robins();
     const other = await create(nan, 'Second family');
-    await join(ona, await codeOf(nan, other));
+    await join(ona, await invite(nan, other));
     const here = await postWithPhoto(ona, fid);
     const there = await postWithPhoto(ona, other);
     const mine = await postWithPhoto(pip, fid);

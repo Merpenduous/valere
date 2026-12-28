@@ -21,12 +21,15 @@ import { leaveAllFamilies } from './family.js';
 import { buildPrompt, parseRunWeek, planSystemPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT } from './prompt.js';
 
 export {
+  addFamilyPhone,
   cleanUpFamilyPost,
   countFamilyFile,
   createFamily,
   joinFamily,
   leaveFamily,
   newFamilyInvite,
+  newFamilyKey,
+  openFamilyInvite,
   removeFromFamily,
   renameInFamily,
   reportInFamily,
