@@ -140,7 +140,7 @@ export function PostCard({ store, family, post, now, onChange, onGone, onOpen }:
       {menu ? (
         <Sheet title={menu === 'report' ? 'What’s wrong with this post?' : mine ? 'Your post' : `${name}’s post`} onClose={() => setMenu(null)}>
           {menu === 'report' ? (
-            <ReportChoices what="post" onReport={(reason) => act(() => store.report(family.id, { post }, reason))} />
+            <ReportChoices what="post" locked={post.locked} onReport={(reason) => act(() => store.report(family.id, { post }, reason))} />
           ) : (
             <>
               {canDelete(post.authorId, family, me) ? <SheetRow label="Delete this post" danger onPress={remove} /> : null}
@@ -163,13 +163,15 @@ export function PostCard({ store, family, post, now, onChange, onGone, onOpen }:
 }
 
 /** What to report, inside a Sheet. Says what leaves the family: this is the one time anything does. */
-export function ReportChoices({ what, onReport }: { what: 'post' | 'reply' | 'person'; onReport: (reason: ReportReason) => void }) {
+export function ReportChoices({ what, locked, onReport }: { what: 'post' | 'reply' | 'person'; locked?: boolean; onReport: (reason: ReportReason) => void }) {
   return (
     <>
       <Text style={big.small}>
         {what === 'person'
           ? 'Your family’s posts are locked, so the people who run Valere can’t read them. They’ll see who you’re reporting, why, and that it was you. To show them something, report that post instead.'
-          : `Your family’s posts are locked, so the people who run Valere can’t read them. Reporting sends them a copy of this one ${what}${what === 'post' ? ', with its pictures or video' : ''}. They’ll see who wrote it and that you sent it.`}{' '}
+          : locked
+            ? `This phone can’t open this ${what}, so it can’t send a copy. The people who run Valere will see who wrote it, when, and that you reported it.`
+            : `Your family’s posts are locked, so the people who run Valere can’t read them. Reporting sends them a copy of this one ${what}${what === 'post' ? ', with its pictures or video' : ''}. They’ll see who wrote it and that you sent it.`}{' '}
         Your family isn’t told. If someone is in danger right now, call your local emergency number first.
       </Text>
       {REPORT_REASONS.map((r) => (

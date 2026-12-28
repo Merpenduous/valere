@@ -27,7 +27,7 @@ import {
   unlockReaction,
 } from '../family-crypto';
 
-jest.mock('expo-crypto', () => jest.requireActual('./fixtures/phone-crypto'));
+jest.mock('expo-crypto', () => jest.requireActual('../test-support/phone-crypto'));
 
 const bytes = (n: number, f = (i: number) => i * 7) => Uint8Array.from({ length: n }, (_, i) => f(i) & 255);
 const place: Place = { familyId: 'A', postId: 'p1', authorId: 'nana', epoch: 3 };

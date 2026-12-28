@@ -3,7 +3,7 @@ import { expect, it, jest } from '@jest/globals';
 import { LIMITS, REPORT_REASONS } from '../family';
 import { lockedSize } from '../family-cipher';
 
-jest.mock('expo-crypto', () => jest.requireActual('./fixtures/phone-crypto'));
+jest.mock('expo-crypto', () => jest.requireActual('../test-support/phone-crypto'));
 
 // The app, the database rules, the file rules and the server each hold these
 // limits and formats. A change to one that misses another would fail on
@@ -21,6 +21,10 @@ const MB = 1024 * 1024;
 
 it('the same reasons for a report', () => {
   expect(server).toContain(`const REASONS = [${REPORT_REASONS.map((r) => `'${r.id}'`).join(', ')}]`);
+});
+
+it('the same stand-in for the spare key’s owner', () => {
+  for (const f of [server, read('src/lib/family-keys.ts')]) expect(f).toContain("const SPARE = 'spare';");
 });
 
 it('the same limits', () => {

@@ -53,16 +53,17 @@ export default function FamilyKeysScreen() {
   }
 
   async function drop(id: string, name: string) {
-    if (!(await confirmDestructive(`Shut out ${name}?`, 'It can’t open anything posted from now on, and invite codes you’ve sent but nobody has used stop working. It keeps what it already had.', 'Shut it out'))) return;
+    if (!(await confirmDestructive(`Shut out ${name}?`, 'It can’t open anything your family posts from now on, and invite codes that nobody has used yet stop working. What was already on it stays, so erase it from afar too if you can.', 'Shut it out'))) return;
     await act(id, async () => {
-      await store!.dropPhone(familyId, id);
+      const left = await store!.dropPhone(id);
+      if (left.length) throw new Error(`${name} could not be shut out of ${left.join(' and ')}. Try again.`);
       setMessage(`${name} is shut out.`);
     });
   }
 
   async function makeSpare() {
     if (spare && !(await confirmDestructive('Make a new spare key?', 'The one written down before stops working.', 'Make a new one'))) return;
-    await act('spare', async () => setShown({ kind: 'spare', code: await store!.makeSpare(family) }));
+    await act('spare', async () => setShown({ kind: 'spare', code: await store!.makeSpare(familyId) }));
   }
 
   return (
@@ -94,7 +95,7 @@ export default function FamilyKeysScreen() {
           </Text>
         </Card>
       ) : (
-        <Button label="Add another phone" variant="outline" loading={busy === 'phone'} disabled={busy !== null} onPress={() => act('phone', async () => setShown({ kind: 'phone', code: (await store.codeForMyPhone(family)).code }))} />
+        <Button label="Add another phone" variant="outline" loading={busy === 'phone'} disabled={busy !== null} onPress={() => act('phone', async () => setShown({ kind: 'phone', code: (await store.codeForMyPhone(familyId)).code }))} />
       )}
 
       <Text style={[type.title, { marginTop: space.md }]} accessibilityRole="header">

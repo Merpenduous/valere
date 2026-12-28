@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fromText, lockItem, newKey, newPhoneKeys, sealKey, toText, unlockItem } from '../family-crypto';
 import { FamilyKeys, type FamilyState, type KeyServer, type PhoneDoc } from '../family-keys';
 
-jest.mock('expo-crypto', () => jest.requireActual('./fixtures/phone-crypto'));
+jest.mock('expo-crypto', () => jest.requireActual('../test-support/phone-crypto'));
 jest.mock('../local-storage', () => ({}));
 
 // What functions/src/family.ts does with keys, in memory. The real one is
@@ -44,8 +44,9 @@ class Server {
     };
   }
   private add(f: Server['families'][string], uid: string, kind: 'phone' | 'spare', epoch: number, p: Data) {
-    if (f.rekey || f.keyEpoch !== epoch) throw no('aborted');
-    f.phones[p.id] = { uid, kind, pub: p.pub, epoch, card: p.card, sealed: p.sealed ?? '', addedAt: String(this.n++) };
+    if (f.keyEpoch !== epoch) throw no('aborted');
+    if (kind === 'spare') for (const [id, x] of Object.entries(f.phones)) if (x.kind === 'spare') delete f.phones[id];
+    f.phones[p.id] = { uid: kind === 'spare' ? 'spare' : uid, kind, pub: p.pub, epoch, card: p.card, sealed: p.sealed ?? '', addedAt: String(this.n++) };
   }
   createFamily(uid: string, d: Data) {
     this.families[d.familyId] = { id: d.familyId, memberIds: [uid], keyEpoch: 1, rekey: false, phones: {}, chain: {} };
@@ -66,6 +67,7 @@ class Server {
   joinFamily(uid: string, d: Data) {
     const f = this.families[this.invites[d.invite]?.familyId];
     if (!f) throw no('not-found');
+    if (f.rekey) throw no('aborted');
     this.add(f, uid, 'phone', d.epoch, d.phone);
     f.memberIds.push(uid);
   }
@@ -76,7 +78,7 @@ class Server {
     const f = this.families[d.familyId];
     if (f.keyEpoch + 1 !== d.epoch) throw no('aborted');
     for (const [id, p] of Object.entries(f.phones)) {
-      if (d.drop.includes(id) || !f.memberIds.includes(p.uid)) delete f.phones[id];
+      if (d.drop.includes(id) || (p.kind === 'phone' && !f.memberIds.includes(p.uid))) delete f.phones[id];
       else if (!d.phones[id]) throw no('aborted');
       else f.phones[id] = { ...p, ...d.phones[id], epoch: d.epoch };
     }
@@ -107,7 +109,7 @@ function phone(uid: string, name = `${uid}'s phone`) {
 type Phone = ReturnType<typeof phone>;
 const family = (p: Phone) => server.for(p.uid).family(F);
 const start = (p: Phone) => p.keys.start(F, (ph) => server.for(p.uid).call('createFamily', { familyId: F, phone: ph }));
-const invite = async (p: Phone, own = false) => (await p.keys.makeInvite(await family(p), own)).code;
+const invite = async (p: Phone, own = false) => (await p.keys.makeInvite(F, own)).code;
 const join = (p: Phone, code: string) => p.keys.useCode(code, { nickname: p.uid, agreed: true });
 
 type Post = { body: string; place: { familyId: string; postId: string; authorId: string; epoch: number } };
@@ -285,7 +287,7 @@ describe('phones', () => {
   });
   it('the spare key opens everything when every phone is gone, also after the key has changed', async () => {
     const old = await write(mom, 'Keep this');
-    const spare = await mom.keys.makeSpare(await family(mom));
+    const spare = await mom.keys.makeSpare(F);
     server.takeOut(F, 'ray');
     await nana.keys.change(F);
     const newer = await write(nana, 'And this');
@@ -299,9 +301,92 @@ describe('phones', () => {
     await expect(join(phone('zed'), spare)).rejects.toMatchObject({ code: 'functions/not-found' });
   });
   it('keys to a family you are out of leave the phone', () => {
-    expect(ray.keys.keepOnly([F])).toBe(false);
-    expect(ray.keys.keepOnly([])).toBe(true);
+    expect(ray.keys.beforeListing()([F])).toBe(false);
+    expect(ray.keys.beforeListing()([])).toBe(true);
     expect(ray.keys.key(F, 1)).toBeNull();
+  });
+  it('but not the key to one just joined, when a list asked for earlier arrives late', async () => {
+    const josie = phone('josie');
+    const late = josie.keys.beforeListing();
+    await join(josie, await invite(mom));
+    expect(late([])).toBe(false);
+    expect(josie.keys.key(F, 1)).not.toBeNull();
+  });
+  it('a phone whose joining never reached the server puts itself on the list before the key changes', async () => {
+    const again = phone('nana', 'New phone');
+    const code = await invite(mom);
+    server.before.addFamilyPhone = async () => {
+      throw new Error('no signal');
+    };
+    await expect(again.keys.useCode(code, null)).rejects.toThrow('no signal');
+    expect(await catchUp(again)).toBe(true);
+    await mom.keys.change(F, ['x']);
+    expect(await catchUp(again)).toBe(true);
+    expect(read(again, await write(mom, 'Still here'))).toBe('Still here');
+  });
+  it('a phone the key passed by needs a code, and then it is back', async () => {
+    delete server.families[F].phones[nana.id()];
+    await mom.keys.change(F, ['x']);
+    // The key moved on without it, so this one does need a code.
+    expect(await catchUp(nana)).toBe(false);
+    await nana.keys.useCode(await invite(mom), null);
+    expect(read(nana, await write(mom, 'Back'))).toBe('Back');
+  });
+  it('the key a phone just made reaches it even if the answer is lost', async () => {
+    server.takeOut(F, 'ray');
+    const real = server.newFamilyKey.bind(server);
+    server.newFamilyKey = (uid, d) => {
+      real(uid, d);
+      throw new Error('timed out');
+    };
+    await expect(mom.keys.change(F)).rejects.toThrow('timed out');
+    server.newFamilyKey = real;
+    expect(await catchUp(mom)).toBe(true);
+    await catchUp(nana);
+    expect(read(nana, await write(mom, 'Same key'))).toBe('Same key');
+  });
+  it('the spare key works while the key waits to be changed, and after whoever made it has gone', async () => {
+    const old = await write(mom, 'Ours');
+    const spare = await mom.keys.makeSpare(F);
+    server.takeOut(F, 'mom');
+    server.takeOut(F, 'ray');
+    const fresh = phone('nana', 'New phone');
+    await fresh.keys.useCode(spare, null);
+    const post = await write(fresh, 'On we go');
+    expect([read(fresh, old), post.place.epoch]).toEqual(['Ours', 2]);
+    // And again, now that the key has changed.
+    const another = phone('nana', 'Third phone');
+    await another.keys.useCode(spare, null);
+    expect(read(another, post)).toBe('On we go');
+  });
+  it('a new spare key replaces the old one', async () => {
+    const first = await mom.keys.makeSpare(F);
+    const second = await mom.keys.makeSpare(F);
+    await expect(phone('nana', 'x').keys.useCode(first, null)).rejects.toMatchObject({ code: 'functions/not-found' });
+    await phone('nana', 'x').keys.useCode(second, null);
+  });
+  it('says so when it can’t tell whether a spare key was kept', async () => {
+    server.before.addFamilyPhone = async () => {
+      throw Object.assign(new Error('internal'), { code: 'functions/internal' });
+    };
+    await expect(mom.keys.makeSpare(F)).rejects.toThrow('couldn’t tell');
+  });
+  it('making a code goes through though the key changes meanwhile', async () => {
+    server.before.newFamilyInvite = () => ray.keys.change(F, ['x']);
+    const code = await invite(mom);
+    const josie = phone('josie');
+    await join(josie, code);
+    expect(read(josie, await write(mom, 'Hi'))).toBe('Hi');
+  });
+  it('a new phone filled from the old one’s backup counts as another phone', async () => {
+    const restored = phone('nana', 'Newer model');
+    Object.assign(restored.kept, nana.kept);
+    expect(await catchUp(restored)).toBe(true);
+    expect((await restored.keys.phones(F)).mine.map((p) => [p.name, p.here])).toEqual([['Newer model', true], ["nana's phone", false]]);
+    await restored.keys.change(F, [nana.id()]);
+    const post = await write(mom, 'New only');
+    await catchUp(restored);
+    expect([await catchUp(nana), read(nana, post), read(restored, post)]).toEqual([false, null, 'New only']);
   });
 });
 

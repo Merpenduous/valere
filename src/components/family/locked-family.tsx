@@ -12,7 +12,7 @@ import { CodeInput } from './code-input';
 import { big } from './text';
 
 /** In the family, but on a phone that hasn't got its key: a new phone, or Valere put back on an old one. */
-export function LockedFamily({ store, family, onOpened }: { store: FamilyStore; family: Family; onOpened: () => void }) {
+export function LockedFamily({ store, family, onOpened }: { store: FamilyStore; family: Family; onOpened: () => Promise<unknown> | void }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -22,10 +22,12 @@ export function LockedFamily({ store, family, onOpened }: { store: FamilyStore; 
     setBusy(true);
     setError(null);
     try {
-      await store.useCode(code);
-      onOpened();
+      const opened = await store.useCode(code);
+      if (opened !== family.id) setError('That code opened another of your families. This one needs its own.');
+      await onOpened();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'That didn’t work. Try again.');
+    } finally {
       setBusy(false);
     }
   }

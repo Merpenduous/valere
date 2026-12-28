@@ -100,6 +100,7 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
     return (
       <Screen tab={tab} refresh={refresh}>
         <Switcher families={data.families} on={data.family.id} onPick={setPicked} />
+        <ErrorText>{error}</ErrorText>
         <LockedFamily key={data.family.id} store={store} family={data.family} onOpened={reload} />
       </Screen>
     );

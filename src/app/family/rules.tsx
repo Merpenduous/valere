@@ -35,7 +35,7 @@ export default function FamilyRules() {
       <Card>
         <Text style={big.name}>Who can see what you post</Text>
         <Text style={big.body}>
-          The people in this family, and nobody else. What you post is locked on your phone and opened on theirs, so the people who run Valere can’t read it either. They can see who is in the family, and when someone posts. Your family can save a copy, so share what you’d be happy for them to keep.
+          The people in this family, and nobody else. What you post is locked on your phone and opened on theirs, so the people who run Valere can’t read it either. They can see the family’s name, who is in it, and when someone posts, replies or reacts. Your family can save a copy, so share what you’d be happy for them to keep.
         </Text>
       </Card>
     </Screen>

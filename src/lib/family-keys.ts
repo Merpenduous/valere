@@ -28,6 +28,12 @@ import { randomBytes } from './random';
 // They are kept in Valere's own storage on the phone, which other apps can't
 // read. Deleting the app deletes them. Then a code from someone in the family,
 // from another phone of your own, or the spare key brings everything back.
+//
+// A limit to know about: the server can't open what it passes on, so it can't
+// tell a real key from nonsense. Someone in the family with a doctored app
+// could hand out nonsense when the key changes, and lock the others out. They
+// gain nothing they couldn't read already, but the others would have to start
+// a new family space.
 
 export type FamilyState = { id: string; memberIds: string[]; keyEpoch: number; rekey: boolean };
 export type PhoneDoc = { uid: string; kind: 'phone' | 'spare'; pub: string; epoch: number; card: string; sealed: string; addedAt: string };
@@ -45,7 +51,7 @@ export type KeyServer = {
 };
 
 type Held = { epoch: number; keys: Record<number, string>; check: string };
-type Ring = { phone?: PhoneKeys & { id: string }; families: Record<string, Held> };
+type Ring = { phone?: PhoneKeys & { id: string; name?: string }; families: Record<string, Held> };
 export type MyPhone = { id: string; name: string; here: boolean; addedAt: string };
 
 /** Something to tell the person, in words written for them. */
@@ -62,10 +68,15 @@ export const isKeyMoved = (e: unknown) => (e as { code?: string })?.code === 'fu
 const isNoSuchCode = (e: unknown) => (e as { code?: string })?.code === 'functions/not-found';
 
 const TRIES = 4;
+/** Stands where a person's id would, for the spare key. functions/src/family.ts has the same. */
+const SPARE = 'spare';
 
 /** Changes of key under way, by family, and codes being used. Shared by every screen's FamilyKeys. */
 const changing = new Map<string, Promise<unknown>>();
 let usingCode = 0;
+let codesUsed = 0;
+/** Phones known to be on the server's list for a family's current key, so that is asked once. */
+const listed = new Set<string>();
 
 export class FamilyKeys {
   private storageKey: string;
@@ -128,20 +139,31 @@ export class FamilyKeys {
     this.write((ring) => delete ring.families[familyId]);
   }
 
-  /** Drops the keys to families this person is no longer in. Returns whether there were any. Not while joining: that one isn't on the list yet. */
-  keepOnly(familyIds: string[]): boolean {
-    if (usingCode) return false;
-    const gone = Object.keys(this.read().families).filter((id) => !familyIds.includes(id));
-    if (gone.length) this.write((ring) => gone.forEach((id) => delete ring.families[id]));
-    return gone.length > 0;
+  /**
+   * Call before asking the server which families this person is in, then call
+   * the answer with them: it drops the keys to the others, and says whether
+   * there were any. A family joined in the meantime isn't on that list, and its
+   * key is left alone.
+   */
+  beforeListing(): (familyIds: string[]) => boolean {
+    const had = Object.keys(this.read().families);
+    const mark = codesUsed;
+    return (familyIds) => {
+      if (usingCode || codesUsed !== mark) return false;
+      const gone = had.filter((id) => !familyIds.includes(id));
+      if (gone.length) this.write((ring) => gone.forEach((id) => delete ring.families[id]));
+      return gone.length > 0;
+    };
   }
 
   private async thisPhone(): Promise<PhoneKeys & { id: string }> {
     const have = this.read().phone;
-    if (have) return have;
-    const made = { id: toText(randomBytes(12)), ...(await newPhoneKeys()) };
+    // A new phone filled from the old one's backup arrives with its keys. It becomes a phone of its own, so the old one can still be shut out.
+    const usable = (p: Ring['phone']) => p && (p.name ?? this.phoneName) === this.phoneName;
+    if (have && usable(have)) return have;
+    const made = { id: toText(randomBytes(12)), name: this.phoneName, ...(await newPhoneKeys()) };
     this.write((ring) => {
-      ring.phone ??= made;
+      if (!usable(ring.phone)) ring.phone = made;
     });
     return this.read().phone!;
   }
@@ -160,12 +182,32 @@ export class FamilyKeys {
 
   /** Makes a new family's first key. */
   async start<T>(familyId: string, create: (phone: { id: string; pub: string; card: string }) => Promise<T>): Promise<T> {
+    return this.whileUsingCode(async () => create(await this.introduce(familyId, 1, newKey())));
+  }
+
+  private async whileUsingCode<T>(what: () => Promise<T>): Promise<T> {
     usingCode++;
     try {
-      return await create(await this.introduce(familyId, 1, newKey()));
+      return await what();
     } finally {
       usingCode--;
+      codesUsed++;
     }
+  }
+
+  /**
+   * Makes sure the server lists this phone, or the next change of key would
+   * pass it by. It may not: the signal went just as it joined, or it made way
+   * for newer phones. Holding the current key is all it takes to be put back.
+   */
+  private async stayListed(familyId: string, epoch: number, key: Key) {
+    const { id } = await this.thisPhone();
+    const mark = `${familyId}/${id}/${epoch}`;
+    if (listed.has(mark)) return;
+    if (!(await this.server.phone(familyId, id))) {
+      await this.server.call('addFamilyPhone', { familyId, epoch, phone: await this.introduce(familyId, epoch, key) });
+    }
+    listed.add(mark);
   }
 
   /** Fetches the family's newest key if it changed, and the older ones. False when this phone has no way to: it needs a code. */
@@ -188,6 +230,8 @@ export class FamilyKeys {
       }
     }
     await this.fetchOlder(family.id, held.epoch);
+    // Not worth holding up the family for: it is tried again next time, and before this phone changes the key.
+    if (held.epoch === family.keyEpoch) await this.stayListed(family.id, held.epoch, held.key).catch(() => undefined);
     return true;
   }
 
@@ -237,13 +281,15 @@ export class FamilyKeys {
       // Someone else's phone got there first.
       if (!family.rekey && !drop.length) return;
       const { epoch, key, check } = this.newest(familyId)!;
+      // If the answer to this change is lost, the server's copy is how this phone gets the key it just made.
+      await this.stayListed(familyId, epoch, key);
       const docs = await this.server.phones(familyId);
       const next = newKey();
       const to = epoch + 1;
       const phones: Record<string, { card: string; sealed: string }> = {};
       const out = new Set(drop);
       for (const [id, doc] of Object.entries(docs)) {
-        if (out.has(id) || !family.memberIds.includes(doc.uid)) continue;
+        if (out.has(id) || (doc.kind === 'phone' && !family.memberIds.includes(doc.uid))) continue;
         const card = doc.epoch === epoch ? readCard(key, doc.card, familyId, id, epoch, doc) : null;
         if (card) phones[id] = { card: lockCard(next, card, familyId, id, to), sealed: await sealKey(card.pub, next, familyId, id, to) };
         else out.add(id);
@@ -260,19 +306,32 @@ export class FamilyKeys {
 
   // ---------- Codes ----------
 
+  /** Does something with the family's newest key, again if the key changes meanwhile. */
+  private async withNewest<T>(familyId: string, what: (epoch: number, key: Key) => Promise<T>): Promise<T> {
+    for (let i = 1; ; i++) {
+      const { epoch, key } = await this.ready(await this.server.family(familyId));
+      try {
+        return await what(epoch, key);
+      } catch (e) {
+        if (!isKeyMoved(e) || i >= TRIES) throw e;
+      }
+    }
+  }
+
   /** A new invite, or with `own` a code for another phone of yours that lets nobody else in. */
-  async makeInvite(family: FamilyState, own = false): Promise<{ code: string; expiresAt: string }> {
-    const { epoch, key } = await this.ready(family);
+  async makeInvite(familyId: string, own = false): Promise<{ code: string; expiresAt: string }> {
     const code = newCode();
     const c = await codeKeys(code);
-    const { expiresAt } = await this.server.call<{ expiresAt: string }>('newFamilyInvite', {
-      familyId: family.id,
-      epoch,
-      invite: c.id,
-      sealed: lockInvite(c, family.id, key, epoch),
-      ...(own ? { own } : { shown: lockCode(key, code, family.id, epoch) }),
+    return this.withNewest(familyId, async (epoch, key) => {
+      const { expiresAt } = await this.server.call<{ expiresAt: string }>('newFamilyInvite', {
+        familyId,
+        epoch,
+        invite: c.id,
+        sealed: lockInvite(c, familyId, key, epoch),
+        ...(own ? { own } : { shown: lockCode(key, code, familyId, epoch) }),
+      });
+      return { code, expiresAt };
     });
-    return { code, expiresAt };
   }
 
   /** The invite code an organizer made, on any organizer's phone. Null if this phone can't read it. */
@@ -286,17 +345,21 @@ export class FamilyKeys {
   }
 
   /** A code to write down and keep somewhere safe. It opens the family again if everyone's phones are gone. Replaces the last one. */
-  async makeSpare(family: FamilyState): Promise<string> {
-    const { epoch, key } = await this.ready(family);
+  async makeSpare(familyId: string): Promise<string> {
     const code = newCode();
     const c = await codeKeys(code);
     const { pub } = await c.phone();
-    const card: PhoneCard = { userId: this.userId, kind: 'spare', pub, check: c.check, name: 'Spare key' };
-    await this.server.call('addFamilyPhone', {
-      familyId: family.id,
-      epoch,
-      spare: true,
-      phone: { id: c.id, pub, card: lockCard(key, card, family.id, c.id, epoch), sealed: await sealKey(pub, key, family.id, c.id, epoch) },
+    // Nobody's in particular: it outlasts whoever made it.
+    const card: PhoneCard = { userId: SPARE, kind: 'spare', pub, check: c.check, name: 'Spare key' };
+    await this.withNewest(familyId, async (epoch, key) => {
+      const phone = { id: c.id, pub, card: lockCard(key, card, familyId, c.id, epoch), sealed: await sealKey(pub, key, familyId, c.id, epoch) };
+      try {
+        await this.server.call('addFamilyPhone', { familyId, epoch, spare: true, phone });
+      } catch (e) {
+        if (['aborted', 'permission-denied', 'not-found', 'invalid-argument'].some((x) => (e as { code?: string })?.code === `functions/${x}`)) throw e;
+        // It may have worked, and then the one before is dead.
+        throw new FamilyError('We couldn’t tell whether that worked. Make another when your signal is back. Until then, don’t count on a spare key you wrote down before.');
+      }
     });
     return code;
   }
@@ -307,12 +370,7 @@ export class FamilyKeys {
    * out for someone already in it.
    */
   async useCode(code: string, join: { nickname: string; agreed: boolean } | null): Promise<string> {
-    usingCode++;
-    try {
-      return await this.doUseCode(code, join);
-    } finally {
-      usingCode--;
-    }
+    return this.whileUsingCode(() => this.doUseCode(code, join));
   }
 
   private async doUseCode(code: string, join: { nickname: string; agreed: boolean } | null): Promise<string> {

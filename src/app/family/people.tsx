@@ -139,7 +139,7 @@ export default function FamilyPeople() {
             <ReportChoices what="person" onReport={(reason) => act(() => store.report(familyId, { userId: open.userId }, reason), 'Reported. Thank you.')} />
           ) : sheet === 'remove' ? (
             <>
-              <Text style={big.small}>They can’t see or post anything here from this moment, invite codes stop working, and the family gets a new key.</Text>
+              <Text style={big.small}>They can’t see or post anything here from this moment, invite codes stop working, and the family gets a new key. If they know the spare key, make a new one under Your phones.</Text>
               <SheetRow label="Remove, and keep their posts" onPress={() => act(() => store.remove(familyId, open.userId, false), `${who} was removed.`)} />
               <SheetRow label="Remove, and delete everything they posted" sub="Their posts, pictures, replies and reactions. This can’t be undone." danger onPress={() => act(() => store.remove(familyId, open.userId, true), `${who} and their posts were removed.`)} />
             </>
@@ -207,7 +207,7 @@ function InviteCard({ store, family, invite, onNew }: { store: FamilyStore; fami
   return (
     <Card highlight>
       <Text style={big.name}>Invite your family</Text>
-      <Text style={big.small}>Send this code to family only. It opens everything here, old posts too, and Valere never sees it. It works until {until}.</Text>
+      <Text style={big.small}>Send this code to family only. It opens everything here, old posts too, and Valere never sees it. It works until {until}, or until someone leaves.</Text>
       <Text style={styles.code} selectable accessibilityLabel={`Invite code ${invite.code.split('').join(' ')}`}>
         {showCode(invite.code)}
       </Text>

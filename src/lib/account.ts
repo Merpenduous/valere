@@ -20,6 +20,8 @@ export async function deleteAccountAndData(store: Store): Promise<void> {
   const keys: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
     const k = localStorage.key(i);
+    // Someone else who signs in on this phone would need a new code from their family without theirs.
+    if (k?.startsWith('valere.family.keys.') && !k.endsWith(store.userId)) continue;
     if (k?.startsWith('valere.')) keys.push(k);
   }
   keys.forEach((k) => localStorage.removeItem(k));

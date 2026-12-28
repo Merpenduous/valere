@@ -139,7 +139,7 @@ function Comment({ comment, name, when, color, mine, deletable, onDelete, onRepo
       {menu ? (
         <Sheet title={menu === 'report' ? 'What’s wrong with this reply?' : mine ? 'Your reply' : `${name}’s reply`} onClose={() => setMenu(null)}>
           {menu === 'report' ? (
-            <ReportChoices what="reply" onReport={(reason) => act(() => onReport(reason), 'Reported. Thank you.')} />
+            <ReportChoices what="reply" locked={comment.locked} onReport={(reason) => act(() => onReport(reason), 'Reported. Thank you.')} />
           ) : (
             <>
               {deletable ? (

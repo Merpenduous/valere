@@ -84,8 +84,8 @@ function friendly(e: unknown): Error {
   if (e instanceof FamilyError) return e;
   const err = e as { code?: string; message?: string };
   const code = err.code?.replace(/^(functions|firestore)\//, '');
-  // The server's own sentences are written for people. A bare code (an old server, a lost signal) is not.
-  if (err.code?.startsWith('functions/') && code !== 'internal' && err.message && /[a-z] [a-z]/.test(err.message)) return new Error(err.message);
+  // The server's own sentences are written for people, once the number the package adds ("[404]") is off. A bare code (an old server, a lost signal) is not.
+  if (err.code?.startsWith('functions/') && code !== 'internal' && err.message && /[a-z] [a-z]/.test(err.message)) return new Error(err.message.replace(/ \[\d{3}\]$/, ''));
   if (code === 'permission-denied') return new Error('You don’t have access to that. You may have left this family.');
   return new Error('That didn’t work. Check your signal and try again.');
 }
@@ -171,9 +171,10 @@ export class FamilyStore {
 
   list(): Promise<Family[]> {
     return this.say(async () => {
+      const keepOnly = this.keys.beforeListing();
       const list = await this.families();
       // Out of a family: its keys and its pictures leave this phone too.
-      if (this.keys.keepOnly(list.map((f) => f.id))) clearFamilyFiles();
+      if (keepOnly(list.map((f) => f.id))) clearFamilyFiles();
       return list;
     });
   }
@@ -244,7 +245,7 @@ export class FamilyStore {
         // Not one that dies while it's in the mail.
         if (code && Date.parse(expiresAt) > Date.now() + 24 * 60 * 60 * 1000) return { code, expiresAt };
       }
-      return this.keys.makeInvite(family);
+      return this.keys.makeInvite(family.id);
     });
   }
 
@@ -254,15 +255,23 @@ export class FamilyStore {
     return this.say(() => this.keys.phones(familyId));
   }
   /** A code, good for a day, that opens the family on another phone of yours and lets nobody else in. */
-  codeForMyPhone(family: Family) {
-    return this.say(() => this.keys.makeInvite(family, true));
+  codeForMyPhone(familyId: string) {
+    return this.say(() => this.keys.makeInvite(familyId, true));
   }
-  /** Shuts out a phone of yours that is lost or gone, by changing the family's key. */
-  dropPhone(familyId: string, phoneId: string) {
-    return this.say(() => this.keys.change(familyId, [phoneId]));
+  /** Shuts a phone of yours that is lost or gone out of every family it could open, by changing their keys. Returns the names of any it couldn't be done for. */
+  dropPhone(phoneId: string): Promise<string[]> {
+    return this.say(async () => {
+      const left: string[] = [];
+      for (const f of await this.families()) {
+        const { mine } = await this.keys.phones(f.id);
+        if (!mine.some((p) => p.id === phoneId)) continue;
+        await this.keys.change(f.id, [phoneId]).catch(() => left.push(f.name));
+      }
+      return left;
+    });
   }
-  makeSpare(family: Family): Promise<string> {
-    return this.say(() => this.keys.makeSpare(family));
+  makeSpare(familyId: string): Promise<string> {
+    return this.say(() => this.keys.makeSpare(familyId));
   }
 
   // ---------- Posts ----------
