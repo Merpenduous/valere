@@ -1,17 +1,19 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { CardioFields, Field } from '@/components/cardio-fields';
 import { DayChoice } from '@/components/day-choice';
 import { OwnList } from '@/components/own-list';
+import { TypeCheck } from '@/components/type-check';
 import { Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { newSessionId } from '@/components/workout-logger';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type CardioForm, fromForm, lastPlainCardio, machineSpec } from '@/lib/cardio';
+import { retype, suggestType, typeLabel, type TypeSuggestion } from '@/lib/cardio-type';
 import { daysBetween } from '@/lib/days';
-import { MAX_OWN_NAME, type OwnExercise, ownExercisesFor, type OwnKind, type Picked } from '@/lib/own-exercises';
+import { keepOwnCardio, MAX_OWN_NAME, type OwnExercise, ownExercisesFor, type OwnKind, type Picked } from '@/lib/own-exercises';
 import { saveProgressPick } from '@/lib/progress-pick';
 import {
   activityForm,
@@ -42,9 +44,11 @@ import { useFocusData } from '@/lib/use-async';
 /**
  * Log something done on the spot: a family walk, a bike ride, a few push-ups.
  * It needs no plan and never changes one. Pick what it was, say how much, on
- * which day and, for cardio, who came along.
+ * which day and, for cardio, who came along. A quick button on Today says what
+ * it was with `cardio`, so only the rest is asked.
  */
 export default function LogActivityScreen() {
+  const { cardio } = useLocalSearchParams<{ cardio?: string }>();
   const store = useStore();
   const { data, error, reload } = useFocusData(async () => {
     const [sessions, own] = await Promise.all([
@@ -63,7 +67,7 @@ export default function LogActivityScreen() {
     );
   }
   if (!data) return <Loading />;
-  return <LogActivity store={store} sessions={data.sessions} own={data.own} reload={reload} />;
+  return <LogActivity store={store} sessions={data.sessions} own={data.own} from={cardio} reload={reload} />;
 }
 
 function close() {
@@ -71,11 +75,14 @@ function close() {
   else router.replace('/');
 }
 
-type Props = { store: Store; sessions: WorkoutSession[]; own: OwnExercise[]; reload(): void };
+type Props = { store: Store; sessions: WorkoutSession[]; own: OwnExercise[]; from?: string; reload(): void };
 type Saved = { title: string; sum: string; where: string; mineId: string | null };
 
-function LogActivity({ store, sessions, own, reload }: Props) {
-  const [picked, setPicked] = useState<Picked | null>(null);
+function LogActivity({ store, sessions, own, from, reload }: Props) {
+  const [start] = useState(() => (from ? pickActivity(from, 'cardio', own, sessions, new Date()) : null));
+  const [picked, setPicked] = useState<Picked | null>(start && !('error' in start) ? start : null);
+  // Picked by the button that opened this, so going back goes back to Today.
+  const [byButton, setByButton] = useState(picked !== null);
   const [saved, setSaved] = useState<Saved | null>(null);
 
   if (saved) {
@@ -90,6 +97,7 @@ function LogActivity({ store, sessions, own, reload }: Props) {
               onPress={() => {
                 setSaved(null);
                 setPicked(null);
+                setByButton(false);
                 reload();
               }}
             />
@@ -116,16 +124,22 @@ function LogActivity({ store, sessions, own, reload }: Props) {
       </Screen>
     );
   }
-  if (!picked) return <Pick sessions={sessions} own={own} reload={reload} onPick={setPicked} />;
-  return <Fill store={store} sessions={sessions} picked={picked} onBack={() => setPicked(null)} onSaved={setSaved} />;
+  if (!picked) return <Pick sessions={sessions} own={own} problem={start && 'error' in start ? start.error : null} reload={reload} onPick={setPicked} />;
+  const again = () => {
+    setPicked(null);
+    setByButton(false);
+  };
+  return <Fill store={store} sessions={sessions} picked={picked} onBack={byButton ? close : again} onSwitch={again} onSaved={setSaved} />;
 }
 
 // ---------- What was it? ----------
 
-function Pick({ sessions, own, reload, onPick }: { sessions: WorkoutSession[]; own: OwnExercise[]; reload(): void; onPick(p: Picked): void }) {
+type PickProps = { sessions: WorkoutSession[]; own: OwnExercise[]; problem: string | null; reload(): void; onPick(p: Picked): void };
+
+function Pick({ sessions, own, problem, reload, onPick }: PickProps) {
   const [kind, setKind] = useState<OwnKind>('cardio');
   const [name, setName] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(problem);
   const [managing, setManaging] = useState(false);
   const mine = own.filter((e) => e.kind === kind);
 
@@ -205,9 +219,9 @@ function Pick({ sessions, own, reload, onPick }: { sessions: WorkoutSession[]; o
 
 // ---------- How much, when and who ----------
 
-type FillProps = { store: Store; sessions: WorkoutSession[]; picked: Picked; onBack(): void; onSaved(s: Saved): void };
+type FillProps = { store: Store; sessions: WorkoutSession[]; picked: Picked; onBack(): void; onSwitch(): void; onSaved(s: Saved): void };
 
-function Fill({ store, sessions, picked, onBack, onSaved }: FillProps) {
+function Fill({ store, sessions, picked, onBack, onSwitch, onSaved }: FillProps) {
   const me = store.userId;
   const timed = picked.kind === 'weights' && picked.exercise.timed === true;
   // The day it was opened on, so "Yesterday" still means the same day if midnight passes before it is saved.
@@ -220,6 +234,9 @@ function Fill({ store, sessions, picked, onBack, onSaved }: FillProps) {
   const [note, setNote] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The pace says it was something else, so that is asked once before it is saved. */
+  const [ask, setAsk] = useState<TypeSuggestion | null>(null);
+  const answered = useRef(false);
   // One id per person for as long as this is open, so trying again after a lost signal never logs it twice.
   const ids = useRef<Record<string, string>>({});
   const done = useRef<string[]>([]);
@@ -249,23 +266,30 @@ function Fill({ store, sessions, picked, onBack, onSaved }: FillProps) {
     if (p.allowed) setWho((all) => (all.includes(p.userId) ? all.filter((id) => id !== p.userId) : [...all, p.userId]));
   }
 
-  async function save() {
+  /** `as` is what they said it was, when the numbers looked like something else. */
+  async function save(as?: TypeSuggestion | null) {
     if (busy.current) return;
+    setAsk(null);
+    if (as !== undefined) answered.current = true;
+    const now = new Date();
+    const filled = form && as ? retype(form, as.to) : form;
+    if (as) setForm(filled);
     let what: QuickEntry;
     if (picked.kind === 'weights') {
       const res = setsFrom(rows, picked.exercise.name, timed);
       if ('error' in res) return setError(res.error);
       what = { name: picked.exercise.name, sets: res.sets };
     } else {
-      const res = fromForm(form!);
+      const res = fromForm(filled!);
       if ('error' in res) return setError(res.error);
       what = { cardio: res.entry };
     }
     if (!who.length) return setError('Pick who did it.');
+    const doubt = filled && !answered.current ? suggestType(filled) : null;
+    if (doubt) return setAsk(doubt);
     busy.current = true;
     setSaving(true);
     setError(null);
-    const now = new Date();
     const ago = back + Math.max(0, daysBetween(opened, now));
     const when = whenDone(now, ago, 'cardio' in what ? what.cardio.durationSec : 0, sessions);
     const left = who.filter((id) => !done.current.includes(id));
@@ -285,7 +309,9 @@ function Fill({ store, sessions, picked, onBack, onSaved }: FillProps) {
       return;
     }
     // Only so it is offered again. It is in the history already, so this failing loses nothing.
-    if (picked.own) await ownExercisesFor(store).put(picked.own).catch(() => undefined);
+    if (picked.kind === 'cardio' && filled && typeLabel(filled) !== pickedName(picked)) {
+      if (filled.name) await keepOwnCardio(store, filled.name, now).catch(() => undefined);
+    } else if (picked.own) await ownExercisesFor(store).put(picked.own).catch(() => undefined);
     const others = who.filter((id) => id !== me).map(nameOf);
     const mine = who.includes(me);
     onSaved({
@@ -301,12 +327,12 @@ function Fill({ store, sessions, picked, onBack, onSaved }: FillProps) {
       footer={
         <View style={{ gap: space.sm }}>
           <ErrorText>{error}</ErrorText>
-          <Button label="Save" variant="success" onPress={save} loading={saving} />
+          <Button label="Save" variant="success" onPress={() => save()} loading={saving} />
           <Button label="Back" variant="ghost" onPress={onBack} disabled={saving} />
         </View>
       }>
       <Text style={type.display} accessibilityRole="header">
-        {pickedName(picked)}
+        {form ? typeLabel(form) : pickedName(picked)}
       </Text>
 
       <Card>
@@ -337,10 +363,11 @@ function Fill({ store, sessions, picked, onBack, onSaved }: FillProps) {
       ) : null}
 
       {form ? (
-        <CardioFields form={form} onChange={(f) => { setForm(f); setError(null); }} title="How long, how far" last={last} onSwitch={onBack} />
+        <CardioFields form={form} onChange={(f) => { setForm(f); setError(null); }} title="How long, how far" last={last} onSwitch={onSwitch} />
       ) : (
         <Sets rows={rows} timed={timed} onChange={(r) => { setRows(r); setError(null); }} />
       )}
+      {ask ? <TypeCheck ask={ask} onYes={() => save(ask)} onNo={() => save(null)} onClose={() => setAsk(null)} /> : null}
     </Screen>
   );
 }

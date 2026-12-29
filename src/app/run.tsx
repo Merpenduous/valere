@@ -5,12 +5,17 @@ import { AppState, Platform, StyleSheet, Text, Vibration, View } from 'react-nat
 import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { RunFeel } from '@/components/run-feel';
+import { TypeCheck } from '@/components/type-check';
 import { Button, Card, Chip, CoachCard, ErrorText, Loading, ProgressBar, Screen, Tip } from '@/components/ui';
 import { newSessionId } from '@/components/workout-logger';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { type CardioForm, fromForm, lastCardioOn } from '@/lib/cardio';
+import { type CardioForm, fromForm, lastCardioOn, toForm } from '@/lib/cardio';
+import { retype, suggestType, type TypeSuggestion } from '@/lib/cardio-type';
 import { confirmDestructive } from '@/lib/confirm';
+import { keepOwnCardio } from '@/lib/own-exercises';
+import { saveProgressPick } from '@/lib/progress-pick';
+import { quickProgressId } from '@/lib/quick-log';
 import { clearRunDraft, loadRunDraft, saveRunDraft } from '@/lib/run-draft';
 import { formPace, manualRunForm, manualRunStart, paceLabel, runMachine, runWhenChoices, saveRun, timerRunForm, withRunFeel } from '@/lib/run-log';
 import { runKindName, runRowLabel, runToStart } from '@/lib/run-plan';
@@ -137,6 +142,8 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
   const [form, setForm] = useState<CardioForm>(() => manualRunForm(planned, planMachine));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The pace says it was something else, so that is asked before it is saved. */
+  const [ask, setAsk] = useState<TypeSuggestion | null>(null);
   // For a run typed in afterwards: how many days ago it was. Today unless they say otherwise.
   const [daysAgo, setDaysAgo] = useState(0);
   const [earlier, setEarlier] = useState(false);
@@ -271,17 +278,30 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
     setMode('guided');
   }
 
-  async function save() {
+  /** `as` is the answer about what it was: null keeps it a run. */
+  async function save(as?: TypeSuggestion | null) {
+    setAsk(null);
     const res = fromForm(form);
     if ('error' in res) return setError(res.error);
+    const doubt = as === undefined ? suggestType(form) : null;
+    if (doubt) return setAsk(doubt);
     setSaving(true);
     setError(null);
     try {
       const at = new Date();
+      const ran = res.entry;
+      const changed = as ? fromForm(retype(toForm(ran), as.to)) : null;
+      const entry = changed && 'entry' in changed ? changed.entry : ran;
       // A guided run is dated by when its timer started. A run typed in afterwards is dated by the day picked.
-      const startedAt = res.entry.run?.source === 'timer' && clock ? new Date(clock.startedAt) : manualRunStart(at, daysAgo);
-      await saveRun(store, { entry: res.entry, day, base: joins, forUser, sessionId: newSessionId(), now: at, startedAt });
+      const startedAt = ran.run?.source === 'timer' && clock ? new Date(clock.startedAt) : manualRunStart(at, daysAgo);
+      await saveRun(store, { entry, day, base: joins, forUser, sessionId: newSessionId(), now: at, startedAt });
       clearRunDraft(forUser, store.userId);
+      // Not a run any more, so Running is not where it is found.
+      if (!entry.run && forUser === store.userId) {
+        saveProgressPick(store.userId, quickProgressId({ cardio: entry }));
+        if (entry.name) await keepOwnCardio(store, entry.name, at).catch(() => undefined);
+      }
+      if (!entry.run && !first && !joins) return router.replace('/progress');
       done();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
@@ -472,7 +492,7 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
     <Screen
       footer={
         <View style={{ gap: space.sm }}>
-          <Button label="Save run" variant="success" onPress={save} loading={saving} />
+          <Button label="Save run" variant="success" onPress={() => save()} loading={saving} />
           <Button
             label={timed ? 'Discard this run' : run ? 'Back' : 'Cancel'}
             variant="ghost"
@@ -555,6 +575,15 @@ function RunFlow({ store, forUser, name, day, planned, base, history, machine: p
         onEffort={(effort) => setForm((f) => withRunFeel(f, { effort }))}
         onNotes={(notes) => setForm((f) => withRunFeel(f, { notes }))}
       />
+      {ask ? (
+        <TypeCheck
+          ask={ask}
+          note={planned ? 'The run on your plan then stays open, to do another day.' : undefined}
+          onYes={() => save(ask)}
+          onNo={() => save(null)}
+          onClose={() => setAsk(null)}
+        />
+      ) : null}
     </Screen>
   );
 }

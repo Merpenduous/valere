@@ -153,8 +153,8 @@ export async function saveRun(store: SaveStore, { entry, day, base, forUser, ses
     userId: forUser,
     loggedBy: store.userId,
     planDayId: day?.id ?? null,
-    // A run-only plan day keeps the name it has on the plan.
-    title: day && day.exercises.length === 0 ? day.title : cardioTitle([entry]),
+    // A run-only plan day keeps the name it has on the plan, unless it turned out not to be a run.
+    title: day && day.exercises.length === 0 && entry.run ? day.title : cardioTitle([entry]),
     startedAt: new Date(begin).toISOString(),
     finishedAt: new Date(end).toISOString(),
     sets: [],

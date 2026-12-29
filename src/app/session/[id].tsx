@@ -3,15 +3,18 @@ import { Fragment, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { DayChoice } from '@/components/day-choice';
+import { CardioChoice } from '@/components/cardio-choice';
 import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { RunFeel } from '@/components/run-feel';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { type CardioForm, cardioTitle, emptyForm, fromForm, toForm } from '@/lib/cardio';
+import { type CardioForm, emptyForm, fromForm, toForm } from '@/lib/cardio';
+import { retype, titleAfter, typeLabel } from '@/lib/cardio-type';
 import { confirmDestructive } from '@/lib/confirm';
-import { daysBackOf, movedTo, quickTitle } from '@/lib/quick-log';
+import { keepOwnCardio } from '@/lib/own-exercises';
+import { daysBackOf, movedTo } from '@/lib/quick-log';
 import { withRunFeel } from '@/lib/run-log';
 import { runKindName } from '@/lib/run-plan';
 import type { CardioEntry, WorkoutSession } from '@/lib/types';
@@ -19,7 +22,7 @@ import { useFocusData } from '@/lib/use-async';
 
 type Row = { key: string; exercise: string; setIndex: number; weight: string; reps: string; effort: WorkoutSession['sets'][number]['effort'] };
 
-/** Fix a logged workout: correct a typo'd weight, rep count or cardio number, change how a run felt or its notes, drop a set or a cardio entry, or delete the whole workout. */
+/** Fix a logged workout: correct a typo'd weight, rep count or cardio number, change what kind of cardio it was, how a run felt or its notes, drop a set or a cardio entry, or delete the whole workout. */
 export default function EditSession() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const store = useStore();
@@ -69,6 +72,8 @@ function Editor({ session, sessions }: { session: WorkoutSession; sessions: Work
   const [cardio, setCardio] = useState<CardioForm[]>(() => (session.cardio ?? []).map(toForm));
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** The cardio whose kind is being picked. One past the last is one being added. */
+  const [typing, setTyping] = useState<number | null>(null);
 
 
   const update = (key: string, patch: Partial<Row>) =>
@@ -94,8 +99,8 @@ function Editor({ session, sessions }: { session: WorkoutSession; sessions: Work
     setBusy('save');
     setError(null);
     try {
-      // It is named after what it was, so it follows a change to that.
-      const title = session.extra && !list.length ? (entries.length === 1 ? quickTitle({ cardio: entries[0] }) : cardioTitle(entries)) : session.title;
+      // Cardio on its own is named after what it was, so it follows a change to that.
+      const title = list.length ? session.title : titleAfter(session, entries);
       await store.updateSession({
         ...(session.extra ? movedTo({ ...session, cardio: entries }, now, back, sessions) : session),
         title,
@@ -108,6 +113,9 @@ function Editor({ session, sessions }: { session: WorkoutSession; sessions: Work
         })),
         cardio: entries,
       });
+      // Only so it can be renamed like any other. The change is saved, so this failing loses nothing.
+      const before = (session.cardio ?? []).map((e) => e.name);
+      for (const { name } of entries) if (name && !before.includes(name)) await keepOwnCardio(store, name, now).catch(() => undefined);
       router.back();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save. Try again.');
@@ -204,7 +212,7 @@ function Editor({ session, sessions }: { session: WorkoutSession; sessions: Work
         const change = (next: CardioForm) => setCardio((all) => all.map((f, j) => (j === i ? next : f)));
         return (
           <Fragment key={`cardio-${i}`}>
-            <CardioFields form={form} onChange={change} onRemove={() => setCardio((all) => all.filter((_, j) => j !== i))} />
+            <CardioFields form={form} title={form.run ? (form.machine === 'treadmill' ? 'Treadmill run' : 'Run') : undefined} onChange={change} onSwitch={() => setTyping(i)} switchLabel="Change what it was" onRemove={() => setCardio((all) => all.filter((_, j) => j !== i))} />
             {/* A logged run: how it felt and its notes. Its other details ride along untouched. */}
             {form.run ? (
               <RunFeel
@@ -214,6 +222,11 @@ function Editor({ session, sessions }: { session: WorkoutSession; sessions: Work
                 onEffort={(effort) => change(withRunFeel(form, { effort }))}
                 onNotes={(notes) => change(withRunFeel(form, { notes }))}
               />
+            ) : form.wasRun ? (
+              <Card>
+                <Text style={type.small}>This was logged as a run. What went with that is kept, and comes back if you change it to a run again.</Text>
+                {form.wasRun.notes ? <Text style={type.body}>{form.wasRun.notes}</Text> : null}
+              </Card>
             ) : null}
           </Fragment>
         );
@@ -221,10 +234,23 @@ function Editor({ session, sessions }: { session: WorkoutSession; sessions: Work
       <Button
         label="+ Add cardio"
         variant="ghost"
-        onPress={() => setCardio((all) => [...all, emptyForm(all[all.length - 1]?.machine)])}
+        onPress={() => setTyping(cardio.length)}
         disabled={busy !== null}
       />
 
+      {typing !== null ? (
+        <CardioChoice
+          title={cardio[typing] ? 'What was it?' : 'Add cardio'}
+          sessions={sessions}
+          current={cardio[typing] ? typeLabel(cardio[typing]) : undefined}
+          onPick={(to) => {
+            setCardio((all) => (all[typing] ? all.map((f, j) => (j === typing ? retype(f, to) : f)) : [...all, retype(emptyForm(), to)]));
+            setError(null);
+            setTyping(null);
+          }}
+          onClose={() => setTyping(null)}
+        />
+      ) : null}
       <ErrorText>{error}</ErrorText>
 
       <Button label={session.extra ? 'Delete this' : 'Delete workout'} variant="outline" onPress={remove_} loading={busy === 'delete'} disabled={busy !== null} />

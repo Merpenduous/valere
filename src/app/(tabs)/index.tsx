@@ -5,6 +5,7 @@ import { AppState, Text, View } from 'react-native';
 import { DayList } from '@/components/day-list';
 import { DayPager } from '@/components/day-pager';
 import { LogActivityButton, LoggedToday } from '@/components/logged-today';
+import { QuickButtons } from '@/components/quick-buttons';
 import { TodayBody } from '@/components/today-body';
 import { ComebackCard, FirstDayCard, MissedCard, NothingTodayCard, NudgeCard } from '@/components/today-cards';
 import { Button, Card, ErrorText, Loading, Screen, Tip } from '@/components/ui';
@@ -133,6 +134,8 @@ export default function TodayScreen() {
     </View>
   );
 
+  const quick = <QuickButtons sessions={data?.sessions ?? []} runGoing={false} />;
+
   if (!data || !plan) {
     return (
       <Screen tab={{ label: 'Today', icon: 'workout' }}>
@@ -148,6 +151,7 @@ export default function TodayScreen() {
             </Card>
             <LoggedToday sessions={data.sessions} now={now} />
             <LogActivityButton />
+            {quick}
           </>
         ) : (
           <>
@@ -272,6 +276,7 @@ export default function TodayScreen() {
         below={
           <>
             <LogActivityButton />
+            {quick}
             <Button
               label="Change my plan"
               variant="ghost"

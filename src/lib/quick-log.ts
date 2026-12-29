@@ -22,8 +22,8 @@ const IDEAS: Record<OwnKind, string[]> = {
 export const GYM_MACHINES: CardioMachine[] = ['treadmill', 'bike', 'elliptical', 'rower', 'stairs'];
 const OFFERED = 9;
 
-/** Names to tap: what they did last first, then ones on their list, then the moves of their workouts, then the ideas. Each once, however it was spelled. */
-export function quickPicks(kind: OwnKind, own: OwnExercise[], sessions: WorkoutSession[]): string[] {
+/** Names to tap: what they did last first, then ones on their list, then the moves of their workouts, then the ideas. Each once, however it was spelled, up to `most` of them. */
+export function quickPicks(kind: OwnKind, own: OwnExercise[], sessions: WorkoutSession[], most = OFFERED): string[] {
   const moves = (extra: boolean) =>
     sessions
       .filter((s) => s.finishedAt && (s.extra === true) === extra)
@@ -33,7 +33,7 @@ export function quickPicks(kind: OwnKind, own: OwnExercise[], sessions: WorkoutS
   const done = cardio ? cardioEntries(sessions).flatMap(({ entry }) => (entry.run ? ['Run'] : (ownCardioName(entry) ?? []))) : moves(true);
   const out: string[] = [];
   for (const name of [...done, ...own.filter((e) => e.kind === kind).map((e) => e.name), ...(cardio ? [] : moves(false)), ...IDEAS[kind]]) {
-    if (out.length >= OFFERED) break;
+    if (out.length >= most) break;
     if (!out.some((n) => sameName(n, name))) out.push(name);
   }
   return out;

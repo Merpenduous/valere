@@ -14,6 +14,7 @@ import { firebase } from './firebase';
 import { startWith } from './last-time';
 import { isRunOnlyDay, libraryMove } from './plan';
 import { lastSetsFor } from './progress';
+import { renameQuickButton } from './quick-buttons';
 import type { SavedPlanStore } from './saved-plans';
 import type { Store } from './store';
 import type { CardioMachine, PlanDay, PlanExercise, WeeklyPlan, WorkoutSession } from './types';
@@ -168,6 +169,13 @@ export function pickByName(typed: string, kind: OwnKind, list: OwnExercise[], se
   return { kind, exercise: ownMove(name), own: newOwn(name, kind, now) };
 }
 
+/** Puts a cardio that something was changed to on the list, when it is a new name, so it can be renamed there like any other. */
+export async function keepOwnCardio(store: Pick<Store, 'social' | 'userId'>, name: string, now: Date): Promise<void> {
+  const mine = ownExercisesFor(store);
+  const list = await mine.list();
+  if (list.length < MAX_OWN && !list.some((e) => sameName(e.name, name))) await mine.put(newOwn(name, 'cardio', now));
+}
+
 // ---------- On the plan ----------
 
 export const MAX_MOVES = PLAN_MAX_EXERCISES;
@@ -310,6 +318,7 @@ export async function renameOwn(
 
 /** The workouts under way on this phone, yours and the ones you are logging for others. */
 function renameOnPhone(me: string, days: PlanDay[], own: OwnExercise, to: string): void {
+  if (own.kind === 'cardio') renameQuickButton(me, (name) => sameName(name, own.name), to);
   if (own.kind === 'weights') {
     for (const d of days) {
       try {
