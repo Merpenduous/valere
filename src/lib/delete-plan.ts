@@ -9,10 +9,9 @@ import { dropExtraDays } from './extra-day';
 import { hasWorkouts, runsOnly, sameWorkouts, savePlanChange, withoutWorkout } from './keep-plan';
 import { saveLeftovers } from './leftovers';
 import { runDraftDayId } from './run-draft';
-import { OPEN_RUN_ID } from './run-timer';
 import { dateKey } from './sleep';
 import type { Store } from './store';
-import { forgetToday, notePlan } from './today-data';
+import { forgetToday } from './today-data';
 import type { PlanDay, Profile, WeeklyPlan, WorkoutSession } from './types';
 import { clearDraft } from './workout-draft';
 
@@ -21,10 +20,10 @@ export class StopError extends Error {}
 
 export const RUN_UNDER_WAY = 'You have a planned run under way. Finish it or throw it away first, then delete.';
 
-/** A planned run that was started and not saved yet. Its plan can't go from under it. A run of any length has no plan to lose. */
+/** A planned run that was started and not saved yet. Its plan can't go from under it. */
 export function plannedRunUnderWay(userId: string): boolean {
   const id = runDraftDayId(userId, userId);
-  return id !== null && id !== OPEN_RUN_ID;
+  return id !== null;
 }
 
 // ---------- Ticked and never finished ----------
@@ -93,7 +92,7 @@ async function readAgain(store: Store, opened: WeeklyPlan): Promise<Now> {
   return { profile, plan, sessions };
 }
 
-/** What the phone kept about workouts that are gone: half-done ones, ones put on a date by hand, and the gym reminder's notes. */
+/** What the phone kept about workouts that are gone: half-done ones and ones put on a date by hand. */
 function tidy(store: Store, gone: PlanDay[], plan: WeeklyPlan | null, sessions: WorkoutSession[], now: Date): void {
   const me = store.userId;
   for (const day of gone) clearDraft(me, me, day.id);
@@ -103,7 +102,6 @@ function tidy(store: Store, gone: PlanDay[], plan: WeeklyPlan | null, sessions: 
     dateKey(now),
   );
   forgetToday();
-  notePlan(me, plan, sessions, now);
 }
 
 /** Takes one workout out of the plan for good. The last one can't go this way: that is deleting the plan. */

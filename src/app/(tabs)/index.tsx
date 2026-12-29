@@ -133,17 +133,6 @@ export default function TodayScreen() {
     </View>
   );
 
-  // Any run, any length: it needs no plan.
-  const trackRun = (
-    <Button
-      label={data?.pausedRunDayId === OPEN_RUN_ID ? 'Resume your run' : 'Track a run'}
-      variant="outline"
-      accessibilityHint="Shows where you are on a map, with your time, distance and pace."
-      onPress={() => router.push({ pathname: '/run', params: { open: '1' } })}
-      style={{ minHeight: 48 }}
-    />
-  );
-
   if (!data || !plan) {
     return (
       <Screen tab={{ label: 'Today', icon: 'workout' }}>
@@ -159,7 +148,6 @@ export default function TodayScreen() {
             </Card>
             <LoggedToday sessions={data.sessions} now={now} />
             <LogActivityButton />
-            {trackRun}
           </>
         ) : (
           <>

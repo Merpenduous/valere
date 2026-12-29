@@ -5,7 +5,6 @@ import { lastTwoFeltBad } from '../coach';
 import { buildBackup, parseImport } from '../data-transfer';
 import { buildProgressIndex, cardioProgress, listProgressEntries, liftProgress, runningProgress } from '../exercise-progress';
 import { pickWin, workoutNumber } from '../finish';
-import { loadNote, makeNote, noteSaved, saveNote } from '../gym-plan-note';
 import { missedDay } from '../missed';
 import { type OwnExercise, type Picked, renamedSession } from '../own-exercises';
 import { computeStats } from '../progress';
@@ -194,13 +193,6 @@ describe('what it counts toward', () => {
     expect(workoutNumber(first, [walk(1), first])).toBe(1);
     expect(pickWin(first, [walk(1), first], PLAN, NOW).kind).toBe('first');
     expect(extrasThisWeek(null, [walk()], NOW)).toBe(1);
-  });
-
-  it('doesn’t quiet the gym reminder', () => {
-    expect(makeNote(PLAN, [], [pushUps()], NOW).trained).toBeNull();
-    saveNote('me', makeNote(PLAN, [], [], NOW));
-    noteSaved('me', pushUps());
-    expect(loadNote('me')?.trained).toBeNull();
   });
 
   it('says nothing about how the lifts have felt', () => {

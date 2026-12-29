@@ -3,19 +3,17 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { allDayLogs, dayLogsFor, flowFor, keepMine, mineFor, newLog, saveDayLog } from '../day-log';
 import { deletePlan, deleteWorkout, plannedRunUnderWay, unfinishedLine } from '../delete-plan';
 import { loadExtraDays, setExtraDay } from '../extra-day';
-import { loadNote, waitingToday } from '../gym-plan-note';
 import { hasWorkouts, RUNS_ONLY_NOTE, workoutsOf } from '../keep-plan';
 import { missedDay } from '../missed';
 import { buildRulePlan, scheduleFor } from '../plan';
 import { saveRunDraft } from '../run-draft';
 import { ensureRunWeek, hasRun, runsOf } from '../run-plan';
 import { planRunWeek } from '../run-program';
-import { OPEN_RUN, OPEN_RUN_ID, start } from '../run-timer';
+import { start } from '../run-timer';
 import { defaultRunnerForm, newRunnerProfile, runnerPlan, stopRunner } from '../runner-setup';
 import { dateKey } from '../sleep';
 import { LocalStore } from '../store';
 import { todayView } from '../today';
-import { notePlan } from '../today-data';
 import type { OnboardingAnswers, PlanExercise, WeeklyPlan, WorkoutSession } from '../types';
 import { loadDraft } from '../workout-draft';
 import { toggleSet } from '../workout-flow';
@@ -83,9 +81,8 @@ describe('deleting one workout', () => {
     expect(now.answers).toEqual({ ...lifter, daysPerWeek: 2, trainingDays: [0, 4] });
     expect(now.sessions).toEqual([monday]);
     expect(weekCount(now.plan, now.sessions, NOW)).toEqual({ done: 1, planned: 2 });
-    // Wednesday is a rest day now, for Today and for the gym reminder.
+    // Wednesday is a rest day now.
     expect(todayView({ plan: now.plan!, sessions: now.sessions, now: NOW }).pages[0].day).toBeNull();
-    expect(waitingToday(loadNote('local'), [], NOW)).toBe('rest');
   });
 
   it('keeps when the plan began, so another missed workout is still offered', async () => {
@@ -181,14 +178,10 @@ describe('deleting one workout', () => {
 describe('deleting the plan', () => {
   it('leaves no plan, every workout logged, and the answers for next time', async () => {
     const plan = await setUp(lifter);
-    notePlan('local', plan, [monday], NOW);
-    expect(waitingToday(loadNote('local'), [], NOW)).toMatchObject({ title: 'Full body B' });
     await deletePlan(store, plan, false, NOW);
     const now = await saved();
     expect(now).toEqual({ plan: null, answers: lifter, sessions: [monday] });
     expect(kept.has('valere.plan')).toBe(false);
-    // The gym reminder has no workout to nag about.
-    expect(waitingToday(loadNote('local'), [], NOW)).toBe('rest');
     expect(weekCount(null, now.sessions, NOW)).toEqual({ done: 1, planned: 0 });
   });
 
@@ -244,7 +237,5 @@ describe('deleting the plan', () => {
     expect(plannedRunUnderWay('local')).toBe(true);
     await expect(deletePlan(store, plan, true, NOW)).rejects.toThrow('run under way');
     expect((await saved()).plan).toEqual(plan);
-    saveRunDraft('local', 'local', { ...draft, planDayId: OPEN_RUN_ID, run: OPEN_RUN });
-    expect(plannedRunUnderWay('local')).toBe(false);
   });
 });
