@@ -213,7 +213,7 @@ export function readChecked(raw: unknown): Checked | null {
 /** The note at the top of Plans. It names no weekday and no number of days, so it stays true when those change. */
 export function noteFor(checked: Checked, changed: boolean, now: Date): string {
   const when = now.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-  const who = checked.answer.by === 'val' ? 'Val' : 'Valere';
+  const who = checked.answer.by === 'val' ? 'Val' : 'Valentior';
   const verdict = checked.answer.verdict;
   const how = verdict === 'fits' ? 'and it fits your goal' : verdict === 'cannot_say' ? 'and needed to know more to judge it' : changed ? 'and the changes it suggested are in' : 'and suggested changes, which are not in it';
   return `You put this plan in yourself. ${who} checked it on ${when}, ${how}. Change anything you like.`;

@@ -20,7 +20,7 @@ const picture = (width: number, height: number, at: (x: number, y: number) => nu
 
 describe('reading a barcode in a photo', () => {
   for (const [kind, value] of Object.entries(values)) {
-    it(`reads the ${kind} tag exactly, and Valere can draw it`, () => {
+    it(`reads the ${kind} tag exactly, and Valentior can draw it`, () => {
       const found = readBarcode(photo(kind));
       expect(found).toMatchObject({ kind, value });
       expect(drawsTheSame(found!)).toBe(true);

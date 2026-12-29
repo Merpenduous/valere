@@ -53,7 +53,7 @@ describe('reading an invite', () => {
     }
   });
 
-  it('turns down anything that is not a Valere invite', () => {
+  it('turns down anything that is not a Valentior invite', () => {
     for (const other of [
       null,
       undefined,

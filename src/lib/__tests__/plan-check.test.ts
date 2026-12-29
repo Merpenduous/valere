@@ -96,7 +96,7 @@ describe('the plan as it is put in', () => {
     expect(titleFor(day(0, [], [walk(20)]), 0)).toBe('Treadmill');
   });
 
-  it('starts from a plan Valere has, without its runs, and comes back the same', () => {
+  it('starts from a plan Valentior has, without its runs, and comes back the same', () => {
     const plan = withRuleCardio(buildRulePlan(me, NOW), me);
     const again = buildDays(draftFromPlan(plan), [], [], NOW).days;
     expect(differences(workoutsOf(plan), again)).toEqual([]);
@@ -145,7 +145,7 @@ describe('what is counted', () => {
 });
 
 describe('the check on the phone', () => {
-  it('agrees with every plan Valere starts someone on', () => {
+  it('agrees with every plan Valentior starts someone on', () => {
     const goals: Goal[][] = [['strength'], ['muscle'], ['fat_loss'], ['health'], ['strength', 'fat_loss']];
     const sore: Limitation[][] = [[], ['knees'], ['back'], ['shoulders'], ['knees', 'back', 'shoulders']];
     const wrong: string[] = [];

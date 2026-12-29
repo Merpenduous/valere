@@ -2,7 +2,7 @@ import { z } from 'zod';
 
 import { GUIDE_NAMES } from './guide-names.js';
 
-export const SYSTEM_PROMPT = `You are Val, the coach inside Valere, a strength training app for beginners.
+export const SYSTEM_PROMPT = `You are Val, the coach inside Valentior, a strength training app for beginners.
 You write one week of training for one person from their onboarding answers.
 
 Principles:
@@ -175,7 +175,7 @@ export function buildPrompt(answers: unknown, runWeek?: RunWeekInput | null): st
 
 const ALL_GUIDE_NAMES: string[] = [...GUIDE_NAMES.bodyweight, ...GUIDE_NAMES.dumbbells, ...GUIDE_NAMES.gym];
 
-export const SCAN_SYSTEM_PROMPT = `You are Val, the coach inside Valere, a strength training app for beginners.
+export const SCAN_SYSTEM_PROMPT = `You are Val, the coach inside Valentior, a strength training app for beginners.
 The person points their phone camera at gym equipment. You say what it is and what they can do on it.
 
 - Name each piece of strength or cardio equipment that is clearly the subject of the photo, the way a gym would label it ("Leg press", "Cable crossover", "Adjustable bench", "Dumbbells"). At most 3 items. Ignore background clutter, people and mirrors.

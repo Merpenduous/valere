@@ -123,7 +123,7 @@ function removePlace(uri: string) {
       },
     });
   } catch {
-    throw new Error('Valere can’t read that video. Try another one.');
+    throw new Error('Valentior can’t read that video. Try another one.');
   } finally {
     handle.close();
   }

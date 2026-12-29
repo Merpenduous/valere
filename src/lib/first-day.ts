@@ -33,7 +33,7 @@ export function firstDayGuide(equipment: Equipment, firstMove: PlanExercise | nu
       ? [
           'Water, a small towel, and shoes with a flat, steady sole.',
           'Clothes you can squat and reach in. Nobody is checking what you wear.',
-          'Your phone with Valere on it. It tells you what is next.',
+          'Your phone with Valentior on it. It tells you what is next.',
         ]
       : [
           'A clear patch of floor about the size of a bed, and water within reach.',

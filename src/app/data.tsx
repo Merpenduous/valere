@@ -174,7 +174,7 @@ export default function DataScreen() {
       <Text style={type.display} accessibilityRole="header">
         Import and export
       </Text>
-      <Text style={type.small}>Bring in your history from another app, or save a copy of everything you’ve logged in Valere.</Text>
+      <Text style={type.small}>Bring in your history from another app, or save a copy of everything you’ve logged in Valentior.</Text>
 
       {done ? (
         <CoachCard title="Imported">
@@ -240,7 +240,7 @@ export default function DataScreen() {
           <Text style={type.small}>
             • Strong or Hevy: use Export data in the app’s settings and save the CSV file{'\n'}• Any spreadsheet
             saved as CSV with Date, Exercise, Weight and Reps columns (Workout and Sets are optional; cardio rows can have
-            Minutes and Distance){'\n'}• A Valere backup or spreadsheet
+            Minutes and Distance){'\n'}• A Valentior backup or spreadsheet
           </Text>
           <Button label="Choose a file" loading={busy === 'pick'} onPress={pick} />
           <Text style={type.small}>Nothing is added until you check what Val found and tap Import.</Text>

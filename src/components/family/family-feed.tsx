@@ -204,7 +204,7 @@ export function FamilyFeed({ alone = false }: { alone?: boolean }) {
 
       {alone ? (
         <Card>
-          <Text style={type.heading}>Valere is a workout app too</Text>
+          <Text style={type.heading}>Valentior is a workout app too</Text>
           <Text style={type.body}>If you’d ever like a gentle plan of your own, answer a few questions and Val will build one. Your family won’t see it.</Text>
           <Button label="Set up workouts" variant="ghost" onPress={() => router.push({ pathname: '/onboarding', params: { from: 'family' } })} />
         </Card>
@@ -259,13 +259,13 @@ function TellThem({ family, onDone }: { family: Family; onDone: () => void }) {
   return (
     <View style={styles.posted}>
       <Text style={big.name}>Posted</Text>
-      <Text style={big.small}>Your family will see it next time they open Valere. Want them to look now? Send them a quick text.</Text>
+      <Text style={big.small}>Your family will see it next time they open Valentior. Want them to look now? Send them a quick text.</Text>
       <View style={styles.row}>
         <Button
           label="Text them"
           variant="success"
           onPress={() => {
-            Share.share({ message: `I just posted something for you in “${family.name}”. Open Valere and tap Family to see it.` }).then(onDone, () => undefined);
+            Share.share({ message: `I just posted something for you in “${family.name}”. Open Valentior and tap Family to see it.` }).then(onDone, () => undefined);
           }}
           style={styles.flex}
         />
@@ -293,7 +293,7 @@ function Welcome() {
       <Card>
         <Text style={big.name}>Only your family sees it</Text>
         <Text style={big.small}>
-          You choose who’s in. Posts, pictures and videos are locked on your phone and opened on theirs, so not even Valere can read them. Your workouts, weight and health stay out of it, and joining shares nothing about them. It’s separate from your groups on Partners.
+          You choose who’s in. Posts, pictures and videos are locked on your phone and opened on theirs, so not even Valentior can read them. Your workouts, weight and health stay out of it, and joining shares nothing about them. It’s separate from your groups on Partners.
         </Text>
       </Card>
     </>

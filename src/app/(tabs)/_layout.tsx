@@ -54,7 +54,7 @@ export default function TabsLayout() {
           Can’t load your plan
         </Text>
         <GymBarcodeLink />
-        <Text style={type.body}>Valere couldn’t fetch it. Check your signal and try again. Nothing you’ve logged is lost.</Text>
+        <Text style={type.body}>Valentior couldn’t fetch it. Check your signal and try again. Nothing you’ve logged is lost.</Text>
         <Button label="Try again" onPress={reload} />
       </Screen>
     );

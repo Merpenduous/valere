@@ -12,7 +12,7 @@ export async function shareTextFile(name: string, content: string, mimeType: str
   if (!(await Sharing.isAvailableAsync())) throw new Error('Sharing isn’t available on this phone.');
   await Sharing.shareAsync(file.uri, {
     mimeType,
-    dialogTitle: 'Save or send your Valere data',
+    dialogTitle: 'Save or send your Valentior data',
     UTI: mimeType === 'application/json' ? 'public.json' : 'public.comma-separated-values-text',
   });
 }

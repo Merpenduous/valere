@@ -162,7 +162,7 @@ function Guide({ exercise, history, coach, forName, onUse, open, title, onClose,
       <>
         {coach?.birthYear ? null : (
           <Card>
-            <Text style={type.heading}>{forName ? `${forName}’s age isn’t in Valere` : 'Your age isn’t in Valere yet'}</Text>
+            <Text style={type.heading}>{forName ? `${forName}’s age isn’t in Valentior` : 'Your age isn’t in Valentior yet'}</Text>
             <Text style={type.body}>So this keeps to a light start that suits anyone. With an age, it can work out more.</Text>
             {forName ? null : (
               <Button
@@ -369,7 +369,7 @@ function Guide({ exercise, history, coach, forName, onUse, open, title, onClose,
 }
 
 const HOW: Record<StartPlan['path'], string> = {
-  estimate: 'Do one set you can finish with 2 or 3 reps left. Valere works out your one-rep max from it, then takes off a share for how long you’ve been lifting and your age.',
+  estimate: 'Do one set you can finish with 2 or 3 reps left. Valentior works out your one-rep max from it, then takes off a share for how long you’ve been lifting and your age.',
   form: 'Do a set with a weight that feels light. If your form stays clean and it’s easy, go up one small step. Stop when the last reps take some work.',
   reps: 'Do one set and stop while you still have a few left. That says how many to do in each set.',
 };

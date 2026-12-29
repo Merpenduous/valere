@@ -114,7 +114,7 @@ function Check({ loaded, reload }: { loaded: Loaded; reload(): Promise<void> }) 
   function read() {
     const found = readPlanText(kept.text);
     const { days, left } = draftFromText(found, answers);
-    if (!days.length) return setError('Valere couldn’t find any exercises in that. Put each one on its own line with its sets and reps, like “Squat 3 x 10”.');
+    if (!days.length) return setError('Valentior couldn’t find any exercises in that. Put each one on its own line with its sets and reps, like “Squat 3 x 10”.');
     keep({ days, left, moreWeeks: found.moreWeeks, answer: null });
     go('week');
   }
@@ -162,7 +162,7 @@ function Check({ loaded, reload }: { loaded: Loaded; reload(): Promise<void> }) 
         </Text>
         <ActivityIndicator color={colors.blue} style={{ alignSelf: 'flex-start' }} />
         <Text style={type.body}>Against your goal, your days and time, what you have to train with, and anything you told Val to work around.</Text>
-        {store.social ? <Text style={type.small}>This can take a minute. Keep Valere open.</Text> : null}
+        {store.social ? <Text style={type.small}>This can take a minute. Keep Valentior open.</Text> : null}
       </Screen>
     );
   }
@@ -233,11 +233,11 @@ function Check({ loaded, reload }: { loaded: Loaded; reload(): Promise<void> }) 
           Is this right?
         </Text>
         <Text style={type.small}>One week, which repeats. Tap anything to change it.</Text>
-        {kept.moreWeeks ? <Tip>Your plan goes on for more weeks. Valere uses one week that repeats, so this is the first one.</Tip> : null}
+        {kept.moreWeeks ? <Tip>Your plan goes on for more weeks. Valentior uses one week that repeats, so this is the first one.</Tip> : null}
         {kept.left.length ? (
           <Card>
             <Text style={type.heading}>Left out</Text>
-            <Text style={type.small}>Valere couldn’t make an exercise of {kept.left.length === 1 ? 'this line' : 'these lines'}. Add anything that should be in.</Text>
+            <Text style={type.small}>Valentior couldn’t make an exercise of {kept.left.length === 1 ? 'this line' : 'these lines'}. Add anything that should be in.</Text>
             {kept.left.slice(0, 12).map((l, i) => (
               <Text key={i} style={type.body}>
                 “{l}”

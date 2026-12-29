@@ -88,7 +88,7 @@ function Invite({ code }: { code: string | null }) {
     return (
       <Notice title={`You’re already in ${where.groupName}`} button="See the group" onPress={() => openGroup(where.groupId, false)}>
         {where.alone
-          ? 'This is your own invite. It’s for your partner: they scan it with Valere on their phone.'
+          ? 'This is your own invite. It’s for your partner: they scan it with Valentior on their phone.'
           : 'Nothing to do. What you share with it stays as you set it.'}
       </Notice>
     );

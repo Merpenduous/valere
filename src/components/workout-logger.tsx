@@ -537,7 +537,7 @@ export function ExerciseCard({ item, flow, first, history, coach, answers, forNa
       </Tip>
       {!coach?.birthYear && first ? (
         forName ? (
-          <Text style={type.small}>Ask {forName} to add their age in Valere so Val can pace their weights.</Text>
+          <Text style={type.small}>Ask {forName} to add their age in Valentior so Val can pace their weights.</Text>
         ) : (
           <Button label="Add your age so Val can pace your weights" variant="ghost" onPress={() => router.push('/about-you')} />
         )

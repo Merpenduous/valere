@@ -97,7 +97,7 @@ export function parseCheckRequest(raw: unknown): CheckRequest | null {
 
 // ---------- What Val is told ----------
 
-export const CHECK_SYSTEM_PROMPT = `You are Val, the coach inside Valere, a strength training app for beginners.
+export const CHECK_SYSTEM_PROMPT = `You are Val, the coach inside Valentior, a strength training app for beginners.
 Someone has put in a weekly workout plan of their own. Say whether it is going to meet their goal, why, and what to change. It repeats every week.
 
 What you are given:

@@ -79,7 +79,7 @@ export default function BiometricsScreen() {
       <Text style={type.display} accessibilityRole="header">
         Body & health
       </Text>
-      <Tip>Private to you unless you turn on health sharing for a group. Valere never uses them for ads or sells them.</Tip>
+      <Tip>Private to you unless you turn on health sharing for a group. Valentior never uses them for ads or sells them.</Tip>
 
       {scaleLink.available ? <Button label="Weigh in with my scale" onPress={() => router.push('/scale')} /> : null}
 

@@ -154,7 +154,7 @@ function Comment({ comment, name, when, color, mine, deletable, onDelete, onRepo
               ) : null}
               {mine ? null : (
                 <>
-                  <SheetRow label="Report this reply" sub="Sends a copy to the people who run Valere." onPress={() => setMenu('report')} />
+                  <SheetRow label="Report this reply" sub="Sends a copy to the people who run Valentior." onPress={() => setMenu('report')} />
                   <SheetRow label={`Block ${name}`} sub={`You won’t see anything ${name} posts. They aren’t told.`} onPress={() => act(onBlock)} />
                 </>
               )}

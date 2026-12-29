@@ -67,11 +67,11 @@ export default function SignIn() {
         <Image
           source={require('@/assets/images/icon.png')}
           style={styles.icon}
-          accessibilityLabel="Valere app icon"
+          accessibilityLabel="Valentior app icon"
         />
-        <Text style={styles.word}>Valere</Text>
+        <Text style={styles.word}>Valentior</Text>
         <Text style={[type.body, styles.tag]}>
-          Latin for “be strong, be well.” A coach that plans your week, tracks every set, and keeps your partners showing up.
+          Latin for “stronger.” A coach that plans your week, tracks every set, and keeps your partners showing up.
         </Text>
       </View>
     </Screen>

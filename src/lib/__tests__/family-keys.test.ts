@@ -268,7 +268,7 @@ describe('phones', () => {
     expect(read(tablet, old)).toBe('Old');
     expect((await nana.keys.phones(F)).mine.map((p) => [p.name, p.here])).toEqual([["nana's phone", true], ['Tablet', false]]);
   });
-  it('after putting Valere back, an ordinary invite brings everything back', async () => {
+  it('after putting Valentior back, an ordinary invite brings everything back', async () => {
     const old = await write(nana, 'From before');
     const again = phone('nana', 'New phone');
     await again.keys.useCode(await invite(mom), null);

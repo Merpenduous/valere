@@ -20,7 +20,7 @@ const w = (at: string, weightLb: number, more: Partial<WeighIn> = {}): WeighIn =
 const full = w('2026-03-02T12:00:00.000Z', 150.04, { bodyFatPct: 22.06, waterPct: 55, muscleLb: 109.8, boneLb: 7.9 });
 
 describe('weighInEntries', () => {
-  it('keeps each number as a reading Valere already knows, rounded', () => {
+  it('keeps each number as a reading Valentior already knows, rounded', () => {
     const got = weighInEntries(full);
     expect(got.map((e) => [e.metric, e.value])).toEqual([
       ['weight', 150],

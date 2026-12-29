@@ -18,7 +18,7 @@ describe('which part an exercise is for', () => {
   it.each(cases)('%s', (muscle, names) => {
     expect(names.map((n) => [n, muscleOf(n)])).toEqual(names.map((n) => [n, muscle]));
   });
-  it('places every move Valere has a guide for, apart from the two whole-body ones', () => {
+  it('places every move Valentior has a guide for, apart from the two whole-body ones', () => {
     expect(GUIDE_TITLES.filter((t) => muscleOf(t) === 'other')).toEqual(['Burpee', 'Jumping jack']);
   });
   it('asks the scanned machine when the name says nothing', () => {

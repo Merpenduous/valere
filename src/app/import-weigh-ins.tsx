@@ -133,7 +133,7 @@ export default function ImportWeighInsScreen() {
                 </Text>
               ) : null}
               {far ? (
-                <ErrorText>That’s a long way from your last weight in Valere, {last!.value} lb. Check that you picked yourself.</ErrorText>
+                <ErrorText>That’s a long way from your last weight in Valentior, {last!.value} lb. Check that you picked yourself.</ErrorText>
               ) : null}
               {person.unsure.length ? (
                 <Chip
@@ -143,12 +143,12 @@ export default function ImportWeighInsScreen() {
                   onPress={() => setWithUnsure(!withUnsure)}
                 />
               ) : null}
-              {old > 0 ? <Text style={type.small}>{old === chosen.length ? 'Everything here is' : `${weighInCount(old)} ${old === 1 ? 'is' : 'are'}`} already in Valere.</Text> : null}
+              {old > 0 ? <Text style={type.small}>{old === chosen.length ? 'Everything here is' : `${weighInCount(old)} ${old === 1 ? 'is' : 'are'}`} already in Valentior.</Text> : null}
             </>
           ) : null}
           {file.skipped ? (
             <Text style={type.small}>
-              {file.skipped} row{file.skipped === 1 ? '' : 's'} had no date or weight Valere could use and {file.skipped === 1 ? 'was' : 'were'} skipped.
+              {file.skipped} row{file.skipped === 1 ? '' : 's'} had no date or weight Valentior could use and {file.skipped === 1 ? 'was' : 'were'} skipped.
             </Text>
           ) : null}
           <Button label={freshCount ? `Add ${weighInCount(freshCount)}` : person ? 'Nothing to add' : 'Pick yourself first'} disabled={!freshCount} loading={busy === 'save'} onPress={save} />
