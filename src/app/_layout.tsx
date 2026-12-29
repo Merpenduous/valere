@@ -93,6 +93,14 @@ function Screens() {
         <Stack.Screen name="import-weigh-ins" />
         <Stack.Screen name="group/join" options={{ presentation: 'modal' }} />
         <Stack.Screen name="group/log/[userId]" />
+        <Stack.Screen name="family/home" />
+        <Stack.Screen name="family/join" />
+        <Stack.Screen name="family/start" />
+        <Stack.Screen name="family/new" options={{ gestureEnabled: false }} />
+        <Stack.Screen name="family/post" />
+        <Stack.Screen name="family/people" />
+        <Stack.Screen name="family/keys" />
+        <Stack.Screen name="family/rules" options={{ presentation: 'modal' }} />
         <Stack.Screen name="equipment" />
         <Stack.Screen name="gym-barcode" />
         <Stack.Screen name="you" />

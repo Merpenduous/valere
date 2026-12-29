@@ -1,4 +1,4 @@
-import { router, Stack, useFocusEffect } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { AccessibilityInfo, ActivityIndicator, BackHandler, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -97,6 +97,8 @@ export default function Onboarding() {
 function Setup({ profile }: { profile: Profile | null }) {
   const store = useStore();
   const { user } = useAuth();
+  // "family" when a relative who is already in one comes here for a plan.
+  const { from } = useLocalSearchParams<{ from?: string }>();
   // As it was when setup opened: saving part-way through a try that failed doesn't change who is new here.
   const [saved] = useState(() => profile?.answers ?? null);
   const blackouts = blackoutsOf(saved);
@@ -258,6 +260,13 @@ function Setup({ profile }: { profile: Profile | null }) {
 
         {step === 'goals' ? (
           <>
+            {store.social && !saved && from !== 'family' ? (
+              <Card>
+                <Text style={type.heading}>Here for your family?</Text>
+                <Text style={type.body}>If someone sent you a code, you can skip these workout questions.</Text>
+                <Button label="Join my family" variant="outline" onPress={() => router.push('/family/join')} style={{ minHeight: 48 }} />
+              </Card>
+            ) : null}
             <Text style={type.small}>Pick up to two. Val, your AI coach, uses this to build your first week.</Text>
             <View style={styles.choices}>
               {GOALS.map((g) => (

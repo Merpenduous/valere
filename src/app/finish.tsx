@@ -8,6 +8,7 @@ import { useStore } from '@/lib/auth';
 import { lastTwoFeltBad } from '@/lib/coach';
 import { asksFeel, earlyLine, nextUp, pickWin, progressPickFor, whatWasDone, workoutNumber } from '@/lib/finish';
 import { saveProgressPick } from '@/lib/progress-pick';
+import { familyStoreFor } from '@/lib/family-store';
 import type { Store } from '@/lib/store';
 import type { WeeklyPlan, WorkoutFeel, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -40,6 +41,9 @@ function Finish({ store, session, sessions, plan, now }: Props) {
   const [feel, setFeel] = useState<WorkoutFeel | null>(session.feel ?? null);
   const [error, setError] = useState<string | null>(null);
 
+  // Loaded on its own, so it never holds this page up. Only offered to someone who is in a family.
+  const { data: family } = useFocusData(async () => (await familyStoreFor(store)?.list())?.[0] ?? null);
+
   const number = workoutNumber(session, sessions);
   const win = pickWin(session, sessions, plan, now);
   const next = nextUp(plan, sessions, now);
@@ -66,6 +70,14 @@ function Finish({ store, session, sessions, plan, now }: Props) {
       footer={
         <>
           <Button label="Done" onPress={() => router.dismissTo('/')} />
+          {family ? (
+            <Button
+              label={`Tell ${family.name}`}
+              variant="outline"
+              accessibilityHint="Opens a post you can change before it goes. It says only that you worked out."
+              onPress={() => router.push({ pathname: '/family/new', params: { familyId: family.id, name: family.name, text: 'I finished a workout today!' } })}
+            />
+          ) : null}
           {progress ? (
             <Button
               label={`See ${progress.label} over time`}
