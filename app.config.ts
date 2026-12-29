@@ -8,7 +8,7 @@ const easProjectId = 'c91fa1dd-2f0d-4ead-90ed-1f35999c21ae';
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
-  name: 'Valere',
+  name: 'Valentior',
   slug: 'valere',
   owner: 'bluegrass-digital-strategies',
   version: '0.1.0',
@@ -55,8 +55,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'expo-image-picker',
       {
         // iOS shows these in the permission prompt. Android uses its own wording, so the app explains first.
-        cameraPermission: 'Valere uses the camera when you scan gym equipment, so Val can suggest exercises for the machines you have.',
-        photosPermission: 'Valere opens your photos when you choose a picture of gym equipment for Val to look at.',
+        cameraPermission: 'Valentior uses the camera when you scan gym equipment, so Val can suggest exercises for the machines you have.',
+        photosPermission: 'Valentior opens your photos when you choose a picture of gym equipment for Val to look at.',
         // Scanning takes still photos only; don't ask for the microphone.
         microphonePermission: false,
       },
@@ -71,7 +71,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'react-native-ble-manager',
       {
         neverForLocation: true,
-        bluetoothAlwaysPermission: 'Valere uses Bluetooth to read your weigh-in when you step on your smart scale.',
+        bluetoothAlwaysPermission: 'Valentior uses Bluetooth to read your weigh-in when you step on your smart scale.',
       },
     ],
     './plugins/with-old-android-location',
