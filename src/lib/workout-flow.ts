@@ -79,6 +79,11 @@ export function differs(rows: { weightLb: number | null; reps: number; done: boo
   return rows.some((r) => !r.done && ((r.weightLb ?? 0) !== (load.weightLb ?? 0) || r.reps !== load.reps));
 }
 
+/** Whether Val's words about a first weight still fit: not once another one was typed, or found with a try-out set. */
+export function startsAt(idea: { weightLb: number | null; change: string }, rows: { weightLb: number | null }[]): boolean {
+  return idea.change !== 'start' || idea.weightLb === null || rows.some((r) => r.weightLb === idea.weightLb);
+}
+
 export function withReps<R extends { reps: number }>(rows: R[], at: number, reps: number): R[] {
   return rows.map((r, i) => (i === at ? { ...r, reps } : r));
 }

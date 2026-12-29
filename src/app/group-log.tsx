@@ -6,6 +6,7 @@ import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
 import { SetList } from '@/components/set-list';
+import { StartingWeight } from '@/components/starting-weight';
 import { SuggestedLoad } from '@/components/suggested-load';
 import { Avatar, Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { EFFORTS, newSessionId } from '@/components/workout-logger';
@@ -37,7 +38,7 @@ import { lastSetsFor } from '@/lib/progress';
 import { todaysDay } from '@/lib/plan';
 import type { Effort, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
-import { withLoad, withReps, withWeight } from '@/lib/workout-flow';
+import { startsAt, withLoad, withReps, withWeight } from '@/lib/workout-flow';
 
 const STEP_LB = 5;
 
@@ -522,6 +523,9 @@ function GroupLogger({
                 rows={draft.entries[exercise]?.[p.userId] ?? []}
                 last={lastSetsFor(histories[p.userId] ?? [], exercise)}
                 timed={planEx?.timed}
+                exercise={planEx ?? { name: exercise, sets: 3, reps: 10, startWeightLb: 0, cue: '' }}
+                history={histories[p.userId] ?? []}
+                coach={profiles[p.userId] ?? null}
                 suggestion={suggestFor(p.userId)}
                 effort={draft.efforts?.[exercise]?.[p.userId] ?? null}
                 onEffort={(e) => patch((d) => setEffort(d, exercise, p.userId, e))}
@@ -583,6 +587,9 @@ function PersonCard({
   rows,
   last,
   timed,
+  exercise,
+  history,
+  coach,
   suggestion,
   effort,
   onEffort,
@@ -596,6 +603,9 @@ function PersonCard({
   last: WorkoutSession['sets'];
   /** A hold, counted in seconds. */
   timed?: boolean;
+  exercise: PlanExercise;
+  history: WorkoutSession[];
+  coach: CoachProfile | null;
   suggestion: Suggestion;
   effort: Effort | null;
   onEffort(e: Effort): void;
@@ -615,8 +625,9 @@ function PersonCard({
         </View>
       </View>
       <Tip>
-        {suggestion.reason} {suggestion.plan}
+        {startsAt(suggestion, rows) ? suggestion.reason : 'First time: focus on form.'} {suggestion.plan}
       </Tip>
+      <StartingWeight exercise={exercise} rows={rows} history={history} coach={coach} forName={isMe ? undefined : first} onUse={(load) => onChange((rs) => withLoad(rs, load))} />
       <SuggestedLoad suggestion={suggestion} rows={rows} last={last} timed={timed} who={isMe ? undefined : first} onUse={() => onChange((rs) => withLoad(rs, suggestion))} />
       <SetList
         rows={rows}
