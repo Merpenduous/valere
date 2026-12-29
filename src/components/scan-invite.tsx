@@ -25,15 +25,15 @@ export function ScanInvite({ variant = 'primary' }: { variant?: 'primary' | 'out
       if (outcome.kind === 'denied') {
         setTrouble(
           outcome.canAskAgain
-            ? { say: 'Valere needs the camera to scan the code. Tap Scan a partner’s code and choose Allow, or type the code instead.' }
-            : { say: 'Camera access is off for Valere. Turn it on in Settings, or type the code instead.', settings: true },
+            ? { say: 'Valentior needs the camera to scan the code. Tap Scan a partner’s code and choose Allow, or type the code instead.' }
+            : { say: 'Camera access is off for Valentior. Turn it on in Settings, or type the code instead.', settings: true },
         );
       } else if (outcome.kind === 'nothing') {
         setTrouble({ say: 'Couldn’t find a QR code in that photo. Hold the phone steady, fill most of the photo with the code, and get all four corners in.' });
       } else if (outcome.kind === 'found') {
         const code = readInvite(outcome.barcode.value);
         if (code) router.push({ pathname: '/group/join', params: { code } });
-        else setTrouble({ say: 'That QR code isn’t a Valere invite. On your partner’s phone, open Partners and tap Invite a partner.' });
+        else setTrouble({ say: 'That QR code isn’t a Valentior invite. On your partner’s phone, open Partners and tap Invite a partner.' });
       }
     } catch (e) {
       setTrouble({ say: e instanceof Error ? e.message : 'Could not scan that. Try again.' });

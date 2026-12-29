@@ -14,7 +14,7 @@ let mockSaved: Barcode | null = null;
 jest.mock('../auth', () => ({ useAuth: () => ({ store: null }) }));
 jest.mock('../gym-barcode', () => ({ ownerBarcode: () => mockSaved }));
 
-describe('what Valere opens with', () => {
+describe('what Valentior opens with', () => {
   /** A fresh start of the app. */
   const start = () => {
     let take!: () => Promise<Barcode | null>;

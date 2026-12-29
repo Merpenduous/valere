@@ -194,13 +194,13 @@ export default function SleepScreen() {
 
       {supported && !access ? (
         <Card>
-          <Text style={type.heading}>Let Valere notice when you sleep</Text>
+          <Text style={type.heading}>Let Valentior notice when you sleep</Text>
           <Text style={type.body}>
-            Valere can look at when your screen turns off at night and when you unlock your phone in the morning, and
+            Valentior can look at when your screen turns off at night and when you unlock your phone in the morning, and
             suggest your sleep from that. It doesn’t see which apps you use, and those times stay on your phone. Only the
             nights you save are kept.
           </Text>
-          <Text style={type.small}>Android calls this “Usage access”. Turn it on for Valere on the next screen, then come back.</Text>
+          <Text style={type.small}>Android calls this “Usage access”. Turn it on for Valentior on the next screen, then come back.</Text>
           <Button label="Turn on in Settings" onPress={openScreenEventSettings} />
         </Card>
       ) : null}

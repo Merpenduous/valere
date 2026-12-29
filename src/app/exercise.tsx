@@ -237,7 +237,7 @@ function Log({ store, data, day, start }: LogProps) {
         <View style={styles.banner} accessibilityLiveRegion="polite">
           <Text style={styles.bannerText}>
             Logging for {person.name}.
-            {!known[who] || known[who].shared ? '' : known[who].history.length ? ' Filled in from the last time you logged for them here.' : ' Valere can’t see their past workouts, so check the weight suits them.'}
+            {!known[who] || known[who].shared ? '' : known[who].history.length ? ' Filled in from the last time you logged for them here.' : ' Valentior can’t see their past workouts, so check the weight suits them.'}
           </Text>
         </View>
       ) : null}

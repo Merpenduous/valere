@@ -136,6 +136,17 @@ function liftKindOf(group: LiftGroup, timed: Set<string>): LiftKind {
   return timed.has(group.key) ? 'time' : 'reps';
 }
 
+/** One exercise with every workout's best for it, oldest first, by the measure it goes by. */
+export type LiftSeries = { id: string; key: string; label: string; kind: LiftKind; points: LiftPoint[]; lastAt: string };
+
+/** Every strength exercise there is, in no particular order. */
+export function liftList(index: ProgressIndex): LiftSeries[] {
+  return [...index.lifts.values()].map((g) => {
+    const kind = liftKindOf(g, index.timed);
+    return { id: liftId(g.key), key: g.key, label: g.label, kind, points: kind === 'weight' ? g.weighted : g.counted, lastAt: g.lastAt };
+  });
+}
+
 // ---------- The picker ----------
 
 export const RUNNING_ID = 'running';

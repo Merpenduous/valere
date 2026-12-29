@@ -76,7 +76,7 @@ export default function EquipmentScreen() {
         setError(
           outcome.canAskAgain
             ? 'Val needs the camera to see the machine. Tap Scan a machine and choose Allow, or pick a photo instead.'
-            : 'Camera access is off for Valere. Turn it on in Settings, or pick a photo instead.',
+            : 'Camera access is off for Valentior. Turn it on in Settings, or pick a photo instead.',
         );
         return;
       }
@@ -153,7 +153,7 @@ export default function EquipmentScreen() {
       </Text>
       <CoachCard title="Show Val your gym">
         Point your camera at a machine, rack or set of dumbbells. Val names it, suggests moves you can do on it, and builds
-        your plan around what your gym has. Valere asks to use your camera for this. The photo is only used to name the
+        your plan around what your gym has. Valentior asks to use your camera for this. The photo is only used to name the
         equipment and isn’t saved.
       </CoachCard>
 

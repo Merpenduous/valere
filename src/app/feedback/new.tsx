@@ -11,7 +11,7 @@ import type { FeedbackImage, FeedbackKind } from '@/lib/types';
 
 const KINDS: { id: FeedbackKind; label: string; desc: string; placeholder: string }[] = [
   { id: 'bug', label: 'Bug', desc: 'Something isn’t working', placeholder: 'What happened, and what did you expect?' },
-  { id: 'idea', label: 'Idea', desc: 'Something you’d like', placeholder: 'What would you like Valere to do?' },
+  { id: 'idea', label: 'Idea', desc: 'Something you’d like', placeholder: 'What would you like Valentior to do?' },
   { id: 'other', label: 'Other', desc: 'Anything else', placeholder: 'Tell us more' },
 ];
 
@@ -40,8 +40,8 @@ export default function NewFeedback() {
         setBlocked(!outcome.canAskAgain);
         setError(
           outcome.canAskAgain
-            ? 'Valere needs the camera to take a photo. Tap Take a photo and choose Allow, or pick a screenshot instead.'
-            : 'Camera access is off for Valere. Turn it on in Settings, or pick a screenshot instead.',
+            ? 'Valentior needs the camera to take a photo. Tap Take a photo and choose Allow, or pick a screenshot instead.'
+            : 'Camera access is off for Valentior. Turn it on in Settings, or pick a screenshot instead.',
         );
         return;
       }
@@ -80,7 +80,7 @@ export default function NewFeedback() {
       <Text style={type.display} accessibilityRole="header">
         Send feedback
       </Text>
-      <Text style={type.body}>Everyone using Valere can see what you send and vote on it.</Text>
+      <Text style={type.body}>Everyone using Valentior can see what you send and vote on it.</Text>
       <Button
         label="Vote on feedback"
         variant="outline"
@@ -150,7 +150,7 @@ export default function NewFeedback() {
             disabled={picking !== null}
             onPress={() => attach('camera')}
           />
-          <Text style={type.small}>Everyone using Valere can see pictures you attach, so leave out anything private.</Text>
+          <Text style={type.small}>Everyone using Valentior can see pictures you attach, so leave out anything private.</Text>
         </View>
       )}
     </Screen>

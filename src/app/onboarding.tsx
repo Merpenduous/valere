@@ -508,11 +508,11 @@ function Building({ phase, basis }: { phase: Phase; basis: string[] }) {
   const at = PHASES.indexOf(phase);
   return (
     <Screen>
-      <Text style={styles.brand}>Valere</Text>
+      <Text style={styles.brand}>Valentior</Text>
       <Text style={type.display} accessibilityRole="header">
         Val is building your plan
       </Text>
-      <Text style={type.small}>This can take a minute. Keep Valere open.</Text>
+      <Text style={type.small}>This can take a minute. Keep Valentior open.</Text>
       <Card>
         {PHASES.map((p, i) => (
           <View key={p} style={styles.phase} accessible accessibilityLabel={`${PHASE_TEXT[p]}${i < at ? ', done' : i === at ? ', happening now' : ''}`}>
@@ -533,7 +533,7 @@ function PlanReady({ plan, again }: { plan: WeeklyPlan; again: boolean }) {
   const first = firstWorkout(plan, new Date());
   return (
     <Screen footer={<Button label="Go to Today" onPress={() => router.replace('/')} />}>
-      <Text style={styles.brand}>Valere</Text>
+      <Text style={styles.brand}>Valentior</Text>
       <Text style={type.display} accessibilityRole="header">
         {again ? 'Here’s your next workout' : 'Here’s your first workout'}
       </Text>
@@ -568,7 +568,7 @@ function Header({ step }: { step: Step }) {
   return (
     <View style={{ gap: space.md }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-        <Text style={styles.brand}>Valere</Text>
+        <Text style={styles.brand}>Valentior</Text>
         <Text style={type.small}>
           Step {at.number} of {at.of}
         </Text>

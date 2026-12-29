@@ -22,7 +22,7 @@ StringEncoding.customDecoder = (bytes, encoding) => {
   if (name === 'iso88591' || name === 'ascii' || name === 'usascii') return latin;
   // Fails on bytes that are not UTF-8, and then the code is not read at all.
   if (name === 'utf8') return decodeURIComponent(latin.replace(/[%\u0080-\u00ff]/g, (c) => `%${c.charCodeAt(0).toString(16).padStart(2, '0')}`));
-  throw new Error(`Not a kind of text Valere reads: ${encoding}`);
+  throw new Error(`Not a kind of text Valentior reads: ${encoding}`);
 };
 StringEncoding.customEncoder = (text) => {
   const utf8 = encodeURIComponent(text).replace(/%([0-9A-F]{2})/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));

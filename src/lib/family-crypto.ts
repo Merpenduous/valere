@@ -59,7 +59,7 @@ export function fromText(s: string): Uint8Array {
   let at = 0;
   for (const c of s) {
     const v = LETTERS.indexOf(c);
-    if (v < 0) throw new Error('Not something Valere locked.');
+    if (v < 0) throw new Error('Not something Valentior locked.');
     n = ((n << 6) | v) & 0xffffff;
     bits += 6;
     if (bits >= 8) {

@@ -87,12 +87,12 @@ function mustAgree(req: CallableRequest) {
 
 /** Something a phone encrypted or made up, in base64url. Kept and passed on, never understood. */
 function sealed(value: unknown, what: string, max = 1000): string {
-  if (typeof value !== 'string' || !value || value.length > max || !/^[A-Za-z0-9_.-]+$/.test(value)) throw new HttpsError('invalid-argument', `${what} is required. Update Valere and try again.`);
+  if (typeof value !== 'string' || !value || value.length > max || !/^[A-Za-z0-9_.-]+$/.test(value)) throw new HttpsError('invalid-argument', `${what} is required. Update Valentior and try again.`);
   return value;
 }
 
 function epochFrom(value: unknown): number {
-  if (!Number.isInteger(value) || (value as number) < 1) throw new HttpsError('invalid-argument', 'Update Valere and try again.');
+  if (!Number.isInteger(value) || (value as number) < 1) throw new HttpsError('invalid-argument', 'Update Valentior and try again.');
   return value as number;
 }
 

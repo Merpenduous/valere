@@ -166,7 +166,7 @@ export default function SavedPlansScreen() {
           <Text style={[type.heading, { marginTop: space.md }]} accessibilityRole="header">
             Plans you had before
           </Text>
-          <Text style={type.small}>Not saved, but Valere still has them.</Text>
+          <Text style={type.small}>Not saved, but Valentior still has them.</Text>
           {earlier.map((e) => (
             <Card key={e.id}>
               <Text style={type.label}>{`USED UNTIL ${shortDate(e.until).toUpperCase()}`}</Text>

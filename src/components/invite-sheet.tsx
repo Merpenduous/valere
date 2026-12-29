@@ -71,7 +71,7 @@ export function InviteSheet({ group, onJoined, onClose }: { group: Group; onJoin
       ) : (
         <>
           <Text style={[type.body, { textAlign: 'center' }]}>
-            On their phone, open Valere, go to <Text style={styles.strong}>Partners</Text> and tap <Text style={styles.strong}>Scan a partner’s code</Text>.
+            On their phone, open Valentior, go to <Text style={styles.strong}>Partners</Text> and tap <Text style={styles.strong}>Scan a partner’s code</Text>.
           </Text>
           {following ? (
             <View style={styles.status}>
@@ -96,7 +96,7 @@ export function InviteSheet({ group, onJoined, onClose }: { group: Group; onJoin
           style={{ minHeight: 44 }}
           onPress={() => {
             Share.share({
-              message: `Join my group “${group.name}” on Valere. Open the app, go to Partners, and enter code ${group.inviteCode}.`,
+              message: `Join my group “${group.name}” on Valentior. Open the app, go to Partners, and enter code ${group.inviteCode}.`,
             }).catch(() => {
               // The share sheet could not open, or was closed. The code is on the screen either way.
             });

@@ -122,7 +122,7 @@ export type FilePerson = {
 
 export type WeighInFile = { people: FilePerson[]; skipped: number };
 
-const NOT_WEIGH_INS = 'Valere can’t find weigh-ins in that file. It needs a date column and a weight_lb or weight_kg column.';
+const NOT_WEIGH_INS = 'Valentior can’t find weigh-ins in that file. It needs a date column and a weight_lb or weight_kg column.';
 
 function numberIn(cell: string | undefined): number | undefined {
   const t = cell?.trim().replace(',', '.');
@@ -179,7 +179,7 @@ export function readWeighIns(text: string, now = new Date()): WeighInFile {
     }
     (/^could be /i.test(cell(row, 'note')?.trim() ?? '') ? p.unsure : p.weighIns).push(w);
   }
-  if (!people.size) throw new WeighInFileError(rows.length ? 'None of the rows in that file have a date and a weight Valere can use.' : 'That file has no weigh-ins in it yet.');
+  if (!people.size) throw new WeighInFileError(rows.length ? 'None of the rows in that file have a date and a weight Valentior can use.' : 'That file has no weigh-ins in it yet.');
   const newest = (a: WeighIn, b: WeighIn) => b.at.localeCompare(a.at);
   for (const p of people.values()) {
     p.weighIns.sort(newest);

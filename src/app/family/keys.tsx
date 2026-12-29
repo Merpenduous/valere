@@ -71,7 +71,7 @@ export default function FamilyKeysScreen() {
       <Text style={type.display} accessibilityRole="header">
         Your phones
       </Text>
-      <Text style={big.body}>{family.name} is locked with a key that only your family’s phones have. Valere doesn’t have it.</Text>
+      <Text style={big.body}>{family.name} is locked with a key that only your family’s phones have. Valentior doesn’t have it.</Text>
       {message ? <Tip>{message}</Tip> : null}
       <ErrorText>{failed}</ErrorText>
 
@@ -89,7 +89,7 @@ export default function FamilyKeysScreen() {
       {shown?.kind === 'phone' ? (
         <Card highlight>
           <Text style={big.name}>On your other phone</Text>
-          <Text style={big.small}>Sign in to Valere the same way as here, open Family, and type this code. It works for a day, for you only.</Text>
+          <Text style={big.small}>Sign in to Valentior the same way as here, open Family, and type this code. It works for a day, for you only.</Text>
           <CodeText label="Code" code={shown.code} />
         </Card>
       ) : (
@@ -101,13 +101,13 @@ export default function FamilyKeysScreen() {
       </Text>
       {shown?.kind === 'spare' ? null : (
         <Text style={big.body}>
-          If you lose this phone, anyone who can invite people can send you a code and everything comes back. If every phone in the family is lost, only a spare key opens it again. Valere can’t.
+          If you lose this phone, anyone who can invite people can send you a code and everything comes back. If every phone in the family is lost, only a spare key opens it again. Valentior can’t.
         </Text>
       )}
       {shown?.kind === 'spare' ? (
         <Card highlight>
           <Text style={big.name}>Write this down now</Text>
-          <Text style={big.small}>It’s shown only this once. Keep it where you keep papers that matter, and not in Valere.</Text>
+          <Text style={big.small}>It’s shown only this once. Keep it where you keep papers that matter, and not in Valentior.</Text>
           <CodeText label="Spare key" code={shown.code} />
         </Card>
       ) : organizer ? (

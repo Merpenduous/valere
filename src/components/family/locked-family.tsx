@@ -49,7 +49,7 @@ export function LockedFamily({ store, family, onOpened }: { store: FamilyStore; 
         <Text style={big.small}>From your other phone: open Family there, tap the people at the top, then Your phones.</Text>
         {family.people.length > 1 ? <Text style={big.small}>{others.length ? `Or ask ${others.join(' or ')} for an invite code.` : 'Or from anyone in the family who can invite people.'}</Text> : null}
         <Text style={big.small}>Or use the spare key, if your family wrote one down.</Text>
-        {family.people.length > 1 ? null : <Text style={big.small}>Without any of these, nobody can open what’s here again, not even Valere. You can leave and start a new family space.</Text>}
+        {family.people.length > 1 ? null : <Text style={big.small}>Without any of these, nobody can open what’s here again, not even Valentior. You can leave and start a new family space.</Text>}
       </Card>
       <Button label={family.people.length > 1 ? 'See who’s here' : 'Leave this one'} variant="ghost" onPress={() => router.push({ pathname: '/family/people', params: { familyId: family.id } })} />
     </>

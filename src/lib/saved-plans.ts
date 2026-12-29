@@ -180,7 +180,7 @@ export function earlierPlans(versions: PlanVersion[], current: WeeklyPlan | null
 
 export class TooManyPlansError extends Error {
   constructor() {
-    super(`You have ${MAX_SAVED_PLANS} saved plans, which is the most Valere keeps. Delete one you no longer use, then save this one.`);
+    super(`You have ${MAX_SAVED_PLANS} saved plans, which is the most Valentior keeps. Delete one you no longer use, then save this one.`);
   }
 }
 

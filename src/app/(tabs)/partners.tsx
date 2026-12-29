@@ -270,7 +270,7 @@ function InviteCard({ onInvite }: { onInvite: () => void }) {
       <Button
         label="Invite a partner"
         icon={<Icon name="qr" color="#FFFFFF" size={20} />}
-        accessibilityHint="Shows a QR code for them to scan with Valere on their phone."
+        accessibilityHint="Shows a QR code for them to scan with Valentior on their phone."
         onPress={onInvite}
       />
       <ScanInvite variant="outline" />
@@ -369,7 +369,7 @@ function GroupView({
                 ) : (
                   <Text style={type.small}>Keeps progress private</Text>
                 )}
-                {wasNudged && canNudge && !logFromPlan ? <Text style={type.small}>They’ll see it when they open Valere.</Text> : null}
+                {wasNudged && canNudge && !logFromPlan ? <Text style={type.small}>They’ll see it when they open Valentior.</Text> : null}
                 {nudgeFailed === m.userId ? <ErrorText>Could not send that. Try again.</ErrorText> : null}
               </View>
               {logFromPlan ? (
@@ -389,7 +389,7 @@ function GroupView({
                   variant="outline"
                   loading={nudging === m.userId}
                   disabled={nudging !== null}
-                  accessibilityHint={`Tells ${m.displayName} it’s time to train. They’ll see it when they open Valere.`}
+                  accessibilityHint={`Tells ${m.displayName} it’s time to train. They’ll see it when they open Valentior.`}
                   style={{ minHeight: 44, paddingHorizontal: 12 }}
                   onPress={() => nudge(m.userId)}
                 />

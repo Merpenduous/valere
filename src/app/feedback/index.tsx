@@ -36,7 +36,7 @@ export default function FeedbackBoard() {
       <Screen footer={<Button label="Back" variant="ghost" onPress={() => router.back()} />}>
         <Text style={type.display}>Feedback</Text>
         <CoachCard title="Sign in to share feedback">
-          Feedback is shared with everyone using Valere, so it needs an account. Sign in with Apple or Google from the You page to send bugs and ideas and vote on others.
+          Feedback is shared with everyone using Valentior, so it needs an account. Sign in with Apple or Google from the You page to send bugs and ideas and vote on others.
         </CoachCard>
       </Screen>
     );

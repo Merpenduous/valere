@@ -1,6 +1,6 @@
 # Starting weights: the rules and where they come from
 
-The first time someone does an exercise, “Find your starting weight” sits above its sets. The numbers live in `src/lib/starting-weight.ts` and the one-rep max math in `src/lib/one-rep-max.ts`. This is general guidance, not medical advice, and nothing about health is asked or kept.
+The first time someone does an exercise, “Find your starting weight” sits above its sets. The numbers live in `src/lib/starting-weight.ts` and the one-rep max math in `src/lib/one-rep-max.ts`. Progress draws its estimated one-rep max with the same math and the same age rule. This is general guidance, not medical advice, and nothing about health is asked or kept.
 
 ## Who gets what
 

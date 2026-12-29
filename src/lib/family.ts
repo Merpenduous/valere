@@ -235,7 +235,7 @@ export function inviteMessage(family: Family, me: string, code: string, expiresA
   return [
     `${family.names[me] ?? 'Your family'} is inviting you to “${family.name}”, a private place for our family to share messages and pictures.`,
     '',
-    '1. Get the Valere app and sign in.',
+    '1. Get the Valentior app and sign in.',
     '2. Tap “Join my family”.',
     `3. Paste this message, or type the code: ${showCode(code)}`,
     '',
@@ -354,9 +354,9 @@ export function blankPlace(file: FileBytes): number {
     const kind = String.fromCharCode(head[4], head[5], head[6], head[7]);
     if (size === 1 && head.length >= 16) size = view.getUint32(8) * 2 ** 32 + view.getUint32(12);
     if (size === 0) size = file.size - at;
-    if (size < 8 || at + size > file.size) throw new Error('Not a video file Valere can read.');
+    if (size < 8 || at + size > file.size) throw new Error('Not a video file Valentior can read.');
     if (kind === 'moov' || kind === 'meta' || kind === 'udta' || kind === 'uuid') {
-      if (size > MAX_INDEX_BYTES) throw new Error('Not a video file Valere can read.');
+      if (size > MAX_INDEX_BYTES) throw new Error('Not a video file Valentior can read.');
       const box = file.read(at, size);
       for (const [start, end] of placesIn(box)) {
         // Digits only, so the text stays the right shape and length: "+00.0000-000.0000/".

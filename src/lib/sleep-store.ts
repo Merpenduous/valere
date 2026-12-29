@@ -13,6 +13,7 @@ import {
   writeBatch,
 } from 'firebase/firestore';
 
+import { changed } from './changes';
 import { firebase } from './firebase';
 import { deleteScaleProfile } from './scale-profile';
 import { cleanSleep, type SleepEntry } from './sleep';
@@ -40,6 +41,7 @@ function readLocal(userId: string): SleepEntry[] {
 
 function writeLocal(userId: string, entries: SleepEntry[]) {
   localStorage.setItem(localKey(userId), JSON.stringify(entries));
+  changed('sleep');
 }
 
 /** Saved nights, the latest first. */
@@ -61,6 +63,7 @@ export async function saveSleep(store: Store, entry: SleepEntry): Promise<void> 
     return;
   }
   await setDoc(doc(firebase.db, 'users', store.userId, 'sleep', clean.night), { ...clean, updatedAt: serverTimestamp() });
+  changed('sleep');
 }
 
 export async function deleteSleep(store: Store, night: string): Promise<void> {
@@ -69,12 +72,15 @@ export async function deleteSleep(store: Store, night: string): Promise<void> {
     return;
   }
   await deleteDoc(doc(firebase.db, 'users', store.userId, 'sleep', night));
+  changed('sleep');
 }
 
 // Who else can see health data is chosen per group (users/{uid}.healthGroupIds); see sharing.ts.
 
 /** Deletes every night of sleep, every body measurement, what you told the scale and your health settings. */
 export async function deleteAllHealthData(store: Store): Promise<void> {
+  changed('sleep');
+  changed('body');
   await deleteScaleProfile(store);
   if (!store.social || !firebase) {
     for (const k of [localKey(store.userId), `valere.biometrics.${store.userId}`]) localStorage.removeItem(k);

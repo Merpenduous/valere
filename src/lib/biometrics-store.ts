@@ -3,6 +3,7 @@ import './local-storage';
 import { collection, deleteDoc, doc, getDocs, limit, orderBy, query, setDoc, writeBatch } from 'firebase/firestore';
 
 import { type BioData, type BioEntry, parseBioData } from './biometrics';
+import { changed } from './changes';
 import { firebase } from './firebase';
 import type { Store } from './store';
 
@@ -64,6 +65,7 @@ class FirestoreBioStore implements BioStore {
   async save(e: BioEntry) {
     const { id, ...rest } = e;
     await setDoc(doc(this.col, id), rest);
+    changed('body');
   }
 
   async saveMany(entries: BioEntry[]) {
@@ -71,11 +73,13 @@ class FirestoreBioStore implements BioStore {
       const batch = writeBatch(firebase!.db);
       for (const { id, ...rest } of entries.slice(i, i + BATCH)) batch.set(doc(this.col, id), rest);
       await batch.commit();
+      changed('body');
     }
   }
 
   async remove(entryId: string) {
     await deleteDoc(doc(this.col, entryId));
+    changed('body');
   }
 
   async removeMany(entryIds: string[]) {
@@ -83,6 +87,7 @@ class FirestoreBioStore implements BioStore {
       const batch = writeBatch(firebase!.db);
       for (const id of entryIds.slice(i, i + BATCH)) batch.delete(doc(this.col, id));
       await batch.commit();
+      changed('body');
     }
   }
 
@@ -109,6 +114,7 @@ class LocalBioStore implements BioStore {
 
   private write(data: BioData) {
     localStorage.setItem(this.key, JSON.stringify({ v: 1, entries: data.entries }));
+    changed('body');
   }
 
   async load() {

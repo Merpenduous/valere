@@ -20,11 +20,28 @@ export function loadProgressPick(userId: string): string | null {
   }
 }
 
-/** Remembers the pick. A device that can't save it just forgets. */
-export function saveProgressPick(userId: string, id: string): void {
+const newKey = (userId: string) => `valere.progressPickNew.${userId}`;
+
+/** Remembers the pick. With `open`, Progress goes straight to that exercise's own page. A device that can't save it just forgets. */
+export function saveProgressPick(userId: string, id: string, open = false): void {
   try {
-    if (id.length <= MAX_ID) localStorage.setItem(progressPickKey(userId), id);
+    if (id.length > MAX_ID) return;
+    localStorage.setItem(progressPickKey(userId), id);
+    localStorage.setItem(newKey(userId), open ? 'open' : 'show');
   } catch {
     // Nothing to do: the next visit shows the most recent exercise.
+  }
+}
+
+/** The pick, only the first time it is asked for after being made: something was just logged, so Progress opens where it shows. */
+export function takeNewPick(userId: string): { id: string; open: boolean } | null {
+  try {
+    const how = localStorage.getItem(newKey(userId));
+    if (how === null) return null;
+    localStorage.removeItem(newKey(userId));
+    const id = loadProgressPick(userId);
+    return id === null ? null : { id, open: how === 'open' };
+  } catch {
+    return null;
   }
 }

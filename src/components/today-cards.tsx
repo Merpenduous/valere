@@ -188,7 +188,7 @@ export function NudgeCard({ nudges, day, sent, onSent, onDismiss }: NudgeCardPro
       <Text style={type.heading} accessibilityRole="header">
         {nudgeTitle(nudges)}
       </Text>
-      {left.length ? null : <Text style={type.small}>You’ve nudged them today. They’ll see it when they open Valere.</Text>}
+      {left.length ? null : <Text style={type.small}>You’ve nudged them today. They’ll see it when they open Valentior.</Text>}
       <View style={styles.row}>
         {day ? (
           <Button label={day.exercises.length || !hasRun(day) ? 'Start workout' : 'Start run'} variant="outline" onPress={() => startDay(day)} style={styles.half} />

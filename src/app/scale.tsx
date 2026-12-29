@@ -44,7 +44,7 @@ export default function ScaleScreen() {
         Weigh in
       </Text>
       {!scaleLink.available ? (
-        <CoachCard title="Not in this version yet">Reading a scale needs the newest Valere from the app store. You can still type your weight in on Body & health.</CoachCard>
+        <CoachCard title="Not in this version yet">Reading a scale needs the newest Valentior from the app store. You can still type your weight in on Body & health.</CoachCard>
       ) : !who || editing ? (
         <ScaleSetup
           profile={data.profile}
@@ -181,7 +181,7 @@ function Weigh({ bio, userId, who, body, onBody, onEdit }: WeighProps) {
       {busy ? <AwakeWhileWeighing /> : null}
       {!state ? (
         <Card>
-          <Text style={type.body}>Valere listens for your scale over Bluetooth, and your phone may ask if that’s OK. On an older Android phone it asks for location, because that’s how those find Bluetooth devices. Valere doesn’t use where you are.</Text>
+          <Text style={type.body}>Valentior listens for your scale over Bluetooth, and your phone may ask if that’s OK. On an older Android phone it asks for location, because that’s how those find Bluetooth devices. Valentior doesn’t use where you are.</Text>
           <Text style={type.small}>Works with Lepulse and other scales that use the Fitdays app. Close Fitdays first: the scale talks to one app at a time.</Text>
           <Button label="Find my scale" onPress={start} />
         </Card>
@@ -201,7 +201,7 @@ function Weigh({ bio, userId, who, body, onBody, onEdit }: WeighProps) {
       {older.length && outcome?.save !== 'asking' ? (
         <Card>
           <Text style={type.heading}>Also on the scale</Text>
-          <Text style={type.small}>Close to your weight, and not in Valere yet. Add them if they’re yours.</Text>
+          <Text style={type.small}>Close to your weight, and not in Valentior yet. Add them if they’re yours.</Text>
           {older.map((w) => (
             <Text key={w.at} style={type.body}>
               {w.weightLb.toFixed(1)} lb · {new Date(w.at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
@@ -222,18 +222,18 @@ function Weigh({ bio, userId, who, body, onBody, onEdit }: WeighProps) {
       <ErrorText>{problem}</ErrorText>
 
       {step === 'denied' ? (
-        <CoachCard title="Bluetooth isn’t allowed yet">Valere needs it to hear your scale. Turn it on for Valere in your phone’s settings, then try again.</CoachCard>
+        <CoachCard title="Bluetooth isn’t allowed yet">Valentior needs it to hear your scale. Turn it on for Valentior in your phone’s settings, then try again.</CoachCard>
       ) : step === 'off' ? (
         <CoachCard title="Bluetooth is off">Turn it on, then try again.</CoachCard>
       ) : step === 'unsupported' ? (
-        <CoachCard title="This phone can’t reach a scale">It has no Bluetooth that Valere can use. You can type your weight in on Body & health.</CoachCard>
+        <CoachCard title="This phone can’t reach a scale">It has no Bluetooth that Valentior can use. You can type your weight in on Body & health.</CoachCard>
       ) : step === 'silent' ? (
         <CoachCard title="No scale heard yet">Close the Fitdays app, bring your phone closer, and step on the scale so its screen lights up.</CoachCard>
       ) : state?.step === 'failed' ? (
         state.why === 'dropped' ? (
           <CoachCard title="The scale went quiet">That happens when it goes back to sleep. Try again and stay on until the numbers show here.</CoachCard>
         ) : (
-          <CoachCard title="Valere can’t read this scale">It answers, but not in a way Valere knows. You can type your weight in on Body & health.</CoachCard>
+          <CoachCard title="Valentior can’t read this scale">It answers, but not in a way Valentior knows. You can type your weight in on Body & health.</CoachCard>
         )
       ) : null}
       {step === 'denied' ? <Button label="Open settings" variant="outline" onPress={() => Linking.openSettings()} /> : null}
@@ -294,8 +294,8 @@ function Result({ who, outcome, onSave, onNotMe }: { who: ScaleBody; outcome: Ou
         </Text>
         <Text style={type.body}>
           {before
-            ? `Your last weight here was ${before.value} lb, so Valere is checking before it saves this.`
-            : 'It’s your first weigh-in here. After this one, Valere knows about what to expect and saves by itself.'}
+            ? `Your last weight here was ${before.value} lb, so Valentior is checking before it saves this.`
+            : 'It’s your first weigh-in here. After this one, Valentior knows about what to expect and saves by itself.'}
         </Text>
         <Button label="Yes, save it" onPress={onSave} />
         <Button label="No, someone else" variant="ghost" onPress={onNotMe} />
@@ -339,7 +339,7 @@ function Result({ who, outcome, onSave, onNotMe }: { who: ScaleBody; outcome: Ou
             : save === 'failed'
               ? 'Couldn’t save it.'
               : save === 'slow'
-                ? 'Still saving. Keep Valere open, and it goes through once you have a signal.'
+                ? 'Still saving. Keep Valentior open, and it goes through once you have a signal.'
                 : 'Saving…'}
         </Text>
         {save === 'failed' ? <Button label="Save again" onPress={onSave} /> : null}

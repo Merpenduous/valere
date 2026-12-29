@@ -112,7 +112,7 @@ export default function YouScreen() {
         <Button label="Sign out" variant="ghost" onPress={signOut} />
       ) : (
         <>
-          <Text style={type.small}>You’re using Valere without an account, so everything stays on this phone.</Text>
+          <Text style={type.small}>You’re using Valentior without an account, so everything stays on this phone.</Text>
           <Button label="Sign in" variant="outline" onPress={signOut} />
         </>
       )}

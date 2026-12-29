@@ -64,7 +64,7 @@ describe('parseDate', () => {
   });
 });
 
-describe('Valere export round trip', () => {
+describe('Valentior export round trip', () => {
   it('CSV has one row per set and cardio entry and imports back the same', () => {
     const csv = sessionsToCsv([session]);
     expect(csv.split('\r\n').filter(Boolean)).toHaveLength(1 + 3 + 1);
@@ -97,7 +97,7 @@ describe('Valere export round trip', () => {
     const odd = parseImport(text.replace('"bad"', '"awful"').replace('"short":true', '"short":"yes"'), me).sessions[0];
     expect('feel' in odd || 'short' in odd).toBe(false);
   });
-  it('rejects JSON that is not a Valere backup', () => {
+  it('rejects JSON that is not a Valentior backup', () => {
     expect(() => parseImport('{"hello": 1}', me)).toThrow(ImportError);
   });
 });
@@ -225,7 +225,7 @@ describe('runs in exports and imports', () => {
     ]);
   });
 
-  it('backup carries the running program, rebuilt from the fields Valere knows', () => {
+  it('backup carries the running program, rebuilt from the fields Valentior knows', () => {
     // Restored in the week the program had reached. Without a fixed day the dates are tidied against the real clock (a start more than five years back is moved).
     const then = { ...me, now: new Date(`${runner.stepWeek}T12:00:00`) };
     expect(parseImport(backup(profile(runner)), then).runner).toEqual(runner);

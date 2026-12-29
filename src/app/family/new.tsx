@@ -42,7 +42,7 @@ export default function NewFamilyPost() {
       if (got.kind === 'picked') setMedia((m) => (got.media[0].kind === 'video' ? got.media : [...m.filter((x) => x.kind === 'photo'), ...got.media].slice(0, LIMITS.photos)));
       else if (got.kind === 'denied') {
         setBlocked(!got.canAskAgain);
-        setError(got.canAskAgain ? 'Valere needs the camera to take a picture. Tap Take a picture again and choose Allow.' : 'The camera is off for Valere. You can turn it on in Settings, or choose a picture you already have.');
+        setError(got.canAskAgain ? 'Valentior needs the camera to take a picture. Tap Take a picture again and choose Allow.' : 'The camera is off for Valentior. You can turn it on in Settings, or choose a picture you already have.');
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not add that. Try again.');
@@ -113,7 +113,7 @@ export default function NewFamilyPost() {
               <ProgressBar value={sending} />
             </View>
           ) : null}
-          <Text style={big.small}>Keep Valere open until it’s done.</Text>
+          <Text style={big.small}>Keep Valentior open until it’s done.</Text>
           {media.length && sending < 1 ? <Button label="Stop" variant="ghost" onPress={() => stopper.current?.abort()} /> : null}
         </View>
       </Screen>

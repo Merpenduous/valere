@@ -61,7 +61,7 @@ export default function JoinFamily() {
         The code you were sent
       </Text>
       <CodeInput label="The code you were sent" code={code} onChange={setCode} />
-      <Text style={big.small}>You can paste the whole message. Valere finds the code in it.</Text>
+      <Text style={big.small}>You can paste the whole message. Valentior finds the code in it.</Text>
 
       <Text style={big.name} nativeID="familyName">
         What does your family call you?

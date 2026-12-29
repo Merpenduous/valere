@@ -165,7 +165,7 @@ export default function FamilyPeople() {
                   onPress={() => act(() => store.setBlocked(open.userId, true))}
                 />
               )}
-              <SheetRow label={`Report ${who}`} sub="Tells the people who run Valere." onPress={() => setSheet('report')} />
+              <SheetRow label={`Report ${who}`} sub="Tells the people who run Valentior." onPress={() => setSheet('report')} />
             </>
           )}
         </Sheet>
@@ -208,7 +208,7 @@ function InviteCard({ store, family, invite, onNew }: { store: FamilyStore; fami
   return (
     <Card highlight>
       <Text style={big.name}>Invite your family</Text>
-      <Text style={big.small}>Send this code to family only. It opens everything here, old posts too, and Valere never sees it. It works until {until}, or until someone leaves.</Text>
+      <Text style={big.small}>Send this code to family only. It opens everything here, old posts too, and Valentior never sees it. It works until {until}, or until someone leaves.</Text>
       <CodeText label="Invite code" code={invite.code} />
       <Button label="Send an invite" accessibilityHint="Opens a message with the code and what to do." onPress={() => Share.share({ message: inviteMessage(family, store.userId, invite.code, invite.expiresAt) }).catch(() => undefined)} />
       <Button label="Make a new code" variant="ghost" accessibilityHint="The old code stops working." onPress={onNew} style={{ minHeight: 44 }} />

@@ -39,7 +39,7 @@ export default function LogForMember() {
     return (
       <Screen>
         <CoachCard title={`${first} has no plan yet`}>
-          Once {first} finishes setting up Valere, you’ll be able to log workouts for them here.
+          Once {first} finishes setting up Valentior, you’ll be able to log workouts for them here.
         </CoachCard>
         <Button label="Back" onPress={() => router.back()} />
       </Screen>

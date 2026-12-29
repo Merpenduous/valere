@@ -237,7 +237,7 @@ function localStamp(iso: string): string {
 
 export function exportFileName(ext: 'json' | 'csv', now = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0');
-  return `valere-${ext === 'json' ? 'backup' : 'workouts'}-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.${ext}`;
+  return `valentior-${ext === 'json' ? 'backup' : 'workouts'}-${now.getFullYear()}-${p(now.getMonth() + 1)}-${p(now.getDate())}.${ext}`;
 }
 
 // ---------- Import ----------
@@ -245,8 +245,8 @@ export function exportFileName(ext: 'json' | 'csv', now = new Date()): string {
 export type ImportFormat = 'valere-backup' | 'valere-csv' | 'strong' | 'hevy' | 'spreadsheet';
 
 export const FORMAT_LABEL: Record<ImportFormat, string> = {
-  'valere-backup': 'Valere backup',
-  'valere-csv': 'Valere spreadsheet',
+  'valere-backup': 'Valentior backup',
+  'valere-csv': 'Valentior spreadsheet',
   strong: 'Strong export',
   hevy: 'Hevy export',
   spreadsheet: 'Spreadsheet',
@@ -744,10 +744,10 @@ function readBackup(text: string, userId: string, now: Date): ImportResult {
   try {
     data = JSON.parse(text.replace(/^﻿/, ''));
   } catch {
-    throw new ImportError('That file isn’t a Valere backup Val can read.');
+    throw new ImportError('That file isn’t a Valentior backup Val can read.');
   }
   if (data.kind !== BACKUP_KIND || !Array.isArray(data.sessions)) {
-    throw new ImportError('That file isn’t a Valere backup. Export one from Valere, or pick a CSV file.');
+    throw new ImportError('That file isn’t a Valentior backup. Export one from Valentior, or pick a CSV file.');
   }
   let skipped = 0;
   const sessions: WorkoutSession[] = [];
@@ -757,7 +757,7 @@ function readBackup(text: string, userId: string, now: Date): ImportResult {
       continue;
     }
     // Cardio is a list or it is missing. Anything else means the file is not one Valere wrote.
-    if (s.cardio != null && !Array.isArray(s.cardio)) throw new ImportError('That file isn’t a Valere backup Val can read.');
+    if (s.cardio != null && !Array.isArray(s.cardio)) throw new ImportError('That file isn’t a Valentior backup Val can read.');
     sessions.push({
       id: typeof s.id === 'string' && /^[\w-]{1,64}$/.test(s.id) ? s.id : importId(s.startedAt, s.title ?? ''),
       userId,
