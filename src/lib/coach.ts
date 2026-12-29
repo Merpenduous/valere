@@ -44,6 +44,15 @@ export function ageFrom(birthYear: number | null | undefined, now = new Date()):
   return age >= 5 && age <= 110 ? age : null;
 }
 
+/**
+ * Old enough for one-rep max math: a test, or an estimate. A birth year alone
+ * can be a year too old, so 18 only counts once the whole year has gone by. No
+ * birth year is a no.
+ */
+export function adultByYear(birthYear: number | null | undefined, now = new Date()): boolean {
+  return (ageFrom(birthYear, now) ?? 0) > 18;
+}
+
 /** A typed birth year, or null if it isn't a sensible one. */
 export function parseBirthYear(raw: string, now = new Date()): number | null {
   const n = Number(raw.trim());

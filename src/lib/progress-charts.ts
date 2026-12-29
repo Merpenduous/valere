@@ -7,6 +7,7 @@ import type { BioData, BioEntry, MetricDef } from './biometrics';
 import { cardioEntries, cardioLabel, entrySummary, machineSpec, minutesLabel } from './cardio';
 import { ALL_CARDIO_ID, cardioId, exerciseKey, type LiftKind, liftList, type ProgressIndex, RUNNING_ID } from './exercise-progress';
 import { MAIN_MUSCLES, type Muscle, muscleOf } from './muscles';
+import { estimateOneRepMax, MAX_ESTIMATE_REPS } from './one-rep-max';
 import { type Column, columnOf, columnsFor, unitStart, type Window, within } from './progress-range';
 import { hasRun } from './run-plan';
 import { PACE_MAX_SEC_PER_MI, PACE_MIN_SEC_PER_MI } from './run-progress';
@@ -245,23 +246,18 @@ export function liftRows(index: ProgressIndex, w: Window): LiftRow[] {
     .sort((a, b) => b.points.length - a.points.length || at(b.points[b.points.length - 1].at) - at(a.points[a.points.length - 1].at) || a.label.localeCompare(b.label));
 }
 
-/** Past this many reps the estimate says more about stamina than strength. */
-const MAX_ESTIMATE_REPS = 10;
-
-/** The most someone could probably lift once, from a set they did (Epley's formula). Null when the set was too long to tell. */
-export function estimatedMax(weightLb: number | null, reps: number): number | null {
-  const w = weightOf(weightLb);
-  if (!w || !(reps >= 1) || reps > MAX_ESTIMATE_REPS) return null;
-  return reps === 1 ? w : w * (1 + reps / 30);
-}
-
 export type LiftMeasure = 'top' | 'max' | 'total';
 export type Measure<M extends string> = { id: M; label: string; def: MetricDef; points: Point[]; /** How a week of workouts becomes one point. */ how: 'mean' | 'max'; note?: string };
 
 const def = (key: string, label: string, unit: string, decimals = 0): MetricDef => ({ key, label, unit, group: 'other', min: 0, max: 1e9, decimals });
 
-/** The lines that can be drawn for one lift, workout by workout. */
-export function liftMeasures(index: ProgressIndex, id: string): Measure<LiftMeasure>[] {
+/**
+ * The lines that can be drawn for one lift, workout by workout. `adult` lets
+ * the estimated max in: children, and anyone whose age isn't known, never get
+ * a max worked out. It counts the reps that were done and none left over, so
+ * it can come out under what someone could really lift, and not over.
+ */
+export function liftMeasures(index: ProgressIndex, id: string, adult: boolean): Measure<LiftMeasure>[] {
   const lift = liftList(index).find((l) => l.id === id);
   if (!lift) return [];
   const top: Point[] = lift.points.map((p) => ({ id: p.sessionId, at: p.at, value: p.value }));
@@ -270,13 +266,13 @@ export function liftMeasures(index: ProgressIndex, id: string): Measure<LiftMeas
   for (const s of index.sessions) {
     const sets = s.sets.filter((x) => exerciseKey(x.exercise) === lift.key);
     if (!sets.length) continue;
-    const guess = Math.max(0, ...sets.map((x) => estimatedMax(x.weightLb, x.reps) ?? 0));
+    const guess = Math.max(0, ...sets.map((x) => estimateOneRepMax(weightOf(x.weightLb), x.reps) ?? 0));
     if (guess > 0) max.push({ id: s.id, at: s.startedAt, value: Math.round(guess) });
     const added = sum(sets.map((x) => (lift.kind === 'weight' ? weightOf(x.weightLb) : 1) * repsOf(x.reps)));
     if (added > 0) total.push({ id: s.id, at: s.startedAt, value: Math.round(added) });
   }
   if (lift.kind === 'weight') {
-    return [
+    const lines: Measure<LiftMeasure>[] = [
       { id: 'top', label: 'Top weight', def: def('top', `${lift.label}, top weight`, 'lb', 1), points: top, how: 'max' },
       {
         id: 'max',
@@ -284,10 +280,11 @@ export function liftMeasures(index: ProgressIndex, id: string): Measure<LiftMeas
         def: def('max', `${lift.label}, estimated one-rep max`, 'lb'),
         points: max,
         how: 'max',
-        note: `An estimate of the most you could lift once, worked out from your sets of ${MAX_ESTIMATE_REPS} reps or fewer (Epley’s formula). It is for seeing the trend, not a weight to try.`,
+        note: `An estimate of the most you could lift once, worked out from your sets of ${MAX_ESTIMATE_REPS} reps or fewer. It is for seeing the trend, not a weight to try.`,
       },
       { id: 'total', label: 'Weight lifted', def: def('total', `${lift.label}, weight lifted in a workout`, 'lb'), points: total, how: 'mean', note: 'Weight times reps, added up for each workout, as you logged it.' },
     ];
+    return adult ? lines : lines.filter((l) => l.id !== 'max');
   }
   const unit = UNITS[lift.kind];
   return [

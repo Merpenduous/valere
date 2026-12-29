@@ -14,7 +14,7 @@
 //  - Under 18: light weight, clean form, 6 to 15 reps, up 5 to 10% at a time,
 //    and never a max test without a professional there (NSCA 2009). No maxes
 //    before the body has finished growing (American Academy of Pediatrics).
-import { AREA, ageFrom, type CoachProfile, type LiftKind, liftKind, progressionFor } from './coach';
+import { adultByYear, AREA, ageFrom, type CoachProfile, type LiftKind, liftKind, progressionFor } from './coach';
 import { guideFor } from './exercise-guides';
 import { estimateOneRepMax, shareForReps } from './one-rep-max';
 import { slotOf } from './plan';
@@ -113,8 +113,7 @@ const LOWEST_SHARE = 0.4;
 
 export function startPlan(exercise: PlanExercise, profile: CoachProfile | null, lifting: Lifting, gear: Gear, now = new Date()): StartPlan {
   const age = ageFrom(profile?.birthYear, now);
-  // A birth year alone can be a year too old, so 18 only counts once the whole year has gone by.
-  const adult = age !== null && age > 18;
+  const adult = adultByYear(profile?.birthYear, now);
   const minor = age !== null && !adult;
   const older = age !== null && age >= OLDER;
   const sore = (profile?.limitations ?? []).find((l) => AREA[l].test(exercise.name)) ?? null;

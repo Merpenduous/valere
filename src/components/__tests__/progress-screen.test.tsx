@@ -54,8 +54,8 @@ jest.mock('react-native-gesture-handler', () => {
 
 const NO_BODY: BioData = { v: 1, entries: [], custom: [] };
 const sample = sampleHistory(NOW);
-function given(sessions: WorkoutSession[], body: BioData | null = NO_BODY, sleep: SleepEntry[] = []) {
-  Object.assign(mockState, { body, sleep, store: { userId: 'me', social: false, listSessions: async () => sessions, getPlan: async () => SAMPLE_PLAN, getProfile: async () => null } });
+function given(sessions: WorkoutSession[], body: BioData | null = NO_BODY, sleep: SleepEntry[] = [], birthYear: number | null = 1985) {
+  Object.assign(mockState, { body, sleep, store: { userId: 'me', social: false, listSessions: async () => sessions, getPlan: async () => SAMPLE_PLAN, getProfile: async () => ({ id: 'me', displayName: 'Sam', answers: { birthYear } }) } });
 }
 
 const host = (n: ReactTestInstance) => typeof n.type === 'string';
@@ -263,11 +263,23 @@ describe('one exercise', () => {
     const r = await open(OneExercise);
     expect(words(r)).toContain('Goblet squat');
     expect(words(r)).toContain('best of each week');
-    expect(words(r)).not.toContain('Epley');
     await press(r, /^Estimated max$/);
     expect(words(r)).toContain('An estimate of the most you could lift once');
     await press(r, /^Weight lifted$/);
     expect(words(r)).toContain('Weight times reps, added up for each workout');
+  });
+
+  it('shows a child no max, and someone with no age where to add it', async () => {
+    mockState.id = 'lift:goblet squat';
+    given(sample.sessions, NO_BODY, [], 2014);
+    const child = await open(OneExercise);
+    expect(words(child)).toContain('Weight lifted');
+    expect(words(child)).not.toMatch(/estimated max/i);
+    given(sample.sessions, NO_BODY, [], null);
+    const unknown = await open(OneExercise);
+    expect(words(unknown)).not.toMatch(/^Estimated max$/m);
+    await press(unknown, /^Add your age for an estimated max$/);
+    expect(mockRouter.push).toHaveBeenCalledWith('/about-you');
   });
 
   it('draws a pace with quicker higher up', async () => {

@@ -53,8 +53,11 @@ export function joinSessions(latest: WorkoutSession[], all: WorkoutSession[]): W
   return [...latest, ...all.filter((s) => !ids.has(s.id) && s.startedAt < oldest)];
 }
 
+/** What a page opened from Progress goes by: workouts, and the answers about you. */
+const seen = () => changesTo('workouts') + changesTo('profile');
+
 export async function loadProgress(store: Store, now: number = Date.now()): Promise<ProgressData> {
-  const changes = changesTo('workouts');
+  const changes = seen();
   const data = await readAll(store, now);
   last = { store, at: now, changes, data };
   return data;
@@ -77,6 +80,6 @@ async function readAll(store: Store, now: number): Promise<ProgressData> {
 
 /** What Progress showed a moment ago, for a page opened from it. Loaded again when that is over a minute old or something was logged since. */
 export async function openProgress(store: Store, now: number = Date.now()): Promise<ProgressData> {
-  if (last && last.store === store && last.changes === changesTo('workouts') && now - last.at < SOON_MS) return last.data;
+  if (last && last.store === store && last.changes === seen() && now - last.at < SOON_MS) return last.data;
   return loadProgress(store, now);
 }

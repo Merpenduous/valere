@@ -145,6 +145,7 @@ export class LocalStore implements Store {
   }
   async saveProfile(displayName: string, answers: OnboardingAnswers) {
     localStorage.setItem(LS.profile, JSON.stringify({ id: this.userId, displayName, answers }));
+    changed('profile');
   }
   async getCoachProfile() {
     return coachFrom(read<Profile | null>(LS.profile, null)?.answers ?? null);
@@ -330,6 +331,7 @@ export class FirestoreStore implements Store {
     );
     batch.set(doc(this.db, 'users', this.userId, 'private', 'profile'), { answers, updatedAt: serverTimestamp() });
     await batch.commit();
+    changed('profile');
     // Written on its own so an older rules deploy without coach/ can't block onboarding.
     const coach = coachFrom(answers);
     if (coach) {

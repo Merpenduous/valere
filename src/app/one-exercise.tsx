@@ -9,6 +9,7 @@ import { useProgressIndex } from '@/components/progress/use-index';
 import { Button, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import { adultByYear, ageFrom } from '@/lib/coach';
 import { cardioProgress, liftProgress, listProgressEntries, resolveSelection, RUNNING_ID, runningProgress } from '@/lib/exercise-progress';
 import { cardioMeasures, liftMeasures } from '@/lib/progress-charts';
 import { openProgress } from '@/lib/progress-data';
@@ -27,10 +28,14 @@ export default function OneExercise() {
   const id = resolveSelection(entries, asked);
   const now = useMemo(() => new Date(data?.now ?? 0), [data]);
 
+  // No answers is not the same as an answer without an age: only the second is worth asking about.
+  const answers = data?.profile?.answers ?? null;
+  const adult = adultByYear(answers?.birthYear, now);
+  const askAge = answers !== null && ageFrom(answers.birthYear, now) === null;
   const lift = useMemo(() => (id ? liftProgress(index, id, now) : null), [index, id, now]);
   const cardio = useMemo(() => (id ? cardioProgress(index, id, now) : null), [index, id, now]);
   const running = useMemo(() => (id === RUNNING_ID ? runningProgress(index, now) : null), [index, id, now]);
-  const measures = useMemo(() => (!id ? [] : lift ? liftMeasures(index, id) : cardioMeasures(index, id)), [index, id, lift]);
+  const measures = useMemo(() => (!id ? [] : lift ? liftMeasures(index, id, adult) : cardioMeasures(index, id)), [index, id, lift, adult]);
   const first = measures[0]?.points.length ? Date.parse(measures[0].points[0].at) : null;
   const window = useMemo(() => windowFor(range, now, first), [range, now, first]);
 
@@ -62,6 +67,7 @@ export default function OneExercise() {
         <Text style={[type.small, { textAlign: 'center' }]}>{spanLabel(window)}</Text>
       </View>
       {lift ? <LiftCard key={id} p={lift} measures={measures} window={window} now={now} partial={data?.partial ?? false} /> : null}
+      {lift?.kind === 'weight' && askAge ? <Button label="Add your age for an estimated max" variant="ghost" accessibilityHint="Only worked out for adults." onPress={() => router.push('/about-you')} /> : null}
       {cardio ? <CardioCard key={id} p={cardio} measures={measures} window={window} now={now} /> : null}
       {running ? <RunningCard key={id} p={running} measures={measures} window={window} now={now} /> : null}
       {running ? <Button label="See your running" variant="outline" accessibilityHint="Your bests, this week against your plan and every run you have logged." onPress={() => router.push('/runs')} /> : null}

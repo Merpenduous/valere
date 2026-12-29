@@ -2,9 +2,9 @@
 // opened, so a screen that keeps a long history in memory knows when to ask
 // for it again.
 
-export type Kept = 'workouts' | 'body' | 'sleep';
+export type Kept = 'workouts' | 'body' | 'sleep' | 'profile';
 
-const counts: Record<Kept, number> = { workouts: 0, body: 0, sleep: 0 };
+const counts: Record<Kept, number> = { workouts: 0, body: 0, sleep: 0, profile: 0 };
 
 export function changed(what: Kept): void {
   counts[what]++;

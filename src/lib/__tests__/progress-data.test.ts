@@ -66,7 +66,10 @@ describe('loading Progress', () => {
     const { store } = storeWith([s('a', 1)]);
     const shown = await loadProgress(store, 0);
     expect(await openProgress(store, 5000)).toBe(shown);
+    changed('profile');
+    const again = await openProgress(store, 6000);
+    expect(again).not.toBe(shown);
     changed('workouts');
-    expect(await openProgress(store, 6000)).not.toBe(shown);
+    expect(await openProgress(store, 7000)).not.toBe(again);
   });
 });

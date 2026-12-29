@@ -1,7 +1,9 @@
 import { describe, expect, it, jest } from '@jest/globals';
 
 import { allMetrics } from '../biometrics';
+import { adultByYear } from '../coach';
 import { buildProgressIndex } from '../exercise-progress';
+import { estimateOneRepMax } from '../one-rep-max';
 import {
   amount,
   bestsIn,
@@ -11,7 +13,6 @@ import {
   clockAfterSix,
   countScale,
   dayGrid,
-  estimatedMax,
   felt,
   isExtra,
   liftMeasures,
@@ -102,22 +103,28 @@ describe('sets', () => {
 });
 
 describe('one lift', () => {
-  it('guesses a one-rep max only from sets short enough to tell', () => {
-    expect(estimatedMax(100, 1)).toBe(100);
-    expect(estimatedMax(100, 10)).toBeCloseTo(133.3, 1);
-    for (const [w, r] of [[100, 11], [null, 5], [0, 5], [100, 0]] as [number | null, number][]) expect(estimatedMax(w, r)).toBeNull();
+  it('uses the same one-rep max math as Starting weight, and says nothing past 12 reps', () => {
+    const one = (w: number, reps: number) => liftMeasures(index(workout(1, [['Squat', w, reps]])), 'lift:squat', true)[1].points.map((p) => p.value);
+    for (const [w, reps] of [[100, 1], [100, 10], [75, 12]]) expect(one(w, reps)).toEqual([Math.round(estimateOneRepMax(w, reps)!)]);
+    expect(one(100, 13)).toEqual([]);
+  });
+  it('works no max out for a child or without an age', () => {
+    const ids = liftMeasures(index(workout(1, [['Squat', 100, 5]])), 'lift:squat', false).map((m) => m.id);
+    expect(ids).toEqual(['top', 'total']);
+    const now = new Date(2026, 11, 29);
+    expect([2015, 2008, 2007, 1980, null, undefined].map((y) => adultByYear(y, now))).toEqual([false, false, true, true, false, false]);
   });
   it('draws the best guess of each workout, not the one from the heaviest set', () => {
-    const [top, max, total] = liftMeasures(index(workout(1, [['Squat', 100, 1], ['Squat', 90, 8]]), workout(5, [['Squat', 80, 15]])), 'lift:squat');
+    const [top, max, total] = liftMeasures(index(workout(1, [['Squat', 100, 1], ['Squat', 90, 8]]), workout(5, [['Squat', 80, 15]])), 'lift:squat', true);
     expect(top.points.map((p) => p.value)).toEqual([80, 100]);
-    expect(max.points.map((p) => p.value)).toEqual([114]);
+    expect(max.points.map((p) => p.value)).toEqual([113]);
     expect(max.note).toMatch(/estimate/i);
     expect(total.points.map((p) => p.value)).toEqual([1200, 820]);
   });
   it('has no pounds for a bodyweight move or a hold', () => {
-    expect(liftMeasures(index(workout(1, [['Push-up', null, 12], ['Push-up', null, 8]])), 'lift:pushup').map((m) => [m.id, m.def.unit, m.points[0].value])).toEqual([['top', 'reps', 12], ['total', 'reps', 20]]);
-    expect(liftMeasures(index(workout(1, [['Plank', null, 40]])), 'lift:plank').map((m) => m.def.unit)).toEqual(['sec', 'sec']);
-    expect(liftMeasures(index(), 'lift:nothing')).toEqual([]);
+    expect(liftMeasures(index(workout(1, [['Push-up', null, 12], ['Push-up', null, 8]])), 'lift:pushup', true).map((m) => [m.id, m.def.unit, m.points[0].value])).toEqual([['top', 'reps', 12], ['total', 'reps', 20]]);
+    expect(liftMeasures(index(workout(1, [['Plank', null, 40]])), 'lift:plank', true).map((m) => m.def.unit)).toEqual(['sec', 'sec']);
+    expect(liftMeasures(index(), 'lift:nothing', true)).toEqual([]);
   });
   it('says the change inside the stretch only', () => {
     const i = index(workout(90, [['Squat', 50, 5]]), workout(15, [['Squat', 70, 5]]), workout(1, [['Squat', 80, 5], ['Row', 40, 8]]));
