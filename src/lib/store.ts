@@ -27,6 +27,7 @@ import Constants from 'expo-constants';
 import { Platform } from 'react-native';
 
 import { cleanEntry } from './cardio';
+import { changed } from './changes';
 import type { CoachProfile } from './coach';
 import type { Backend } from './firebase';
 import { newestPerSender, type Nudge, nudgesSince } from './nudges';
@@ -163,6 +164,7 @@ export class LocalStore implements Store {
   async saveSession(session: WorkoutSession) {
     const all = await this.listSessions();
     localStorage.setItem(LS.sessions, JSON.stringify([...all.filter((s) => s.id !== session.id), cleanCardio(session)]));
+    changed('workouts');
   }
   async updateSession(session: WorkoutSession) {
     await this.saveSession(session);
@@ -170,6 +172,7 @@ export class LocalStore implements Store {
   async deleteSession(sessionId: string) {
     const all = await this.listSessions();
     localStorage.setItem(LS.sessions, JSON.stringify(all.filter((s) => s.id !== sessionId)));
+    changed('workouts');
   }
   async listAllSessions() {
     return this.listSessions();
@@ -178,6 +181,7 @@ export class LocalStore implements Store {
     const incoming = new Map(sessions.map((s) => [s.id, { ...cleanCardio(s), userId: this.userId, loggedBy: this.userId }]));
     const all = (await this.listSessions()).filter((s) => !incoming.has(s.id));
     localStorage.setItem(LS.sessions, JSON.stringify([...all, ...incoming.values()]));
+    changed('workouts');
   }
   async listGroups() {
     return [];
@@ -267,7 +271,8 @@ function sharingOf(u: UserDoc, groupId: string): Sharing {
   return { progress: has('progress'), workouts: has('workouts'), health: has('health'), log: has('log') };
 }
 
-const MAX_SESSIONS = 200;
+/** How many of the latest workouts `listSessions` reads. */
+export const MAX_SESSIONS = 200;
 /** Newest nudges looked through in each group. */
 const MAX_NUDGES = 50;
 
@@ -426,6 +431,7 @@ export class FirestoreStore implements Store {
     batch.delete(doc(this.db, 'users', this.userId, 'sessions', sessionId));
     batch.delete(doc(this.db, 'users', this.userId, 'activity', sessionId));
     await batch.commit();
+    changed('workouts');
   }
 
   async listAllSessions(): Promise<WorkoutSession[]> {
@@ -439,6 +445,7 @@ export class FirestoreStore implements Store {
       const batch = writeBatch(this.db);
       for (const s of sessions.slice(i, i + 200)) this.addSessionWrites(batch, { ...s, userId: this.userId }, this.userId);
       await batch.commit();
+      changed('workouts');
     }
   }
 
@@ -447,6 +454,7 @@ export class FirestoreStore implements Store {
     const batch = writeBatch(this.db);
     this.addSessionWrites(batch, s, loggedBy);
     await batch.commit();
+    changed('workouts');
   }
 
   private addSessionWrites(batch: ReturnType<typeof writeBatch>, s: WorkoutSession, loggedBy: string) {

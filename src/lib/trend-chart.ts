@@ -1,9 +1,11 @@
 // The numbers behind the chart you can zoom: which stretch of time is showing,
 // what is averaged at that zoom, and where the axis marks go. Pure, so it is
 // tested without a phone. components/trend-chart.tsx draws it.
-import type { BioEntry } from './biometrics';
 
 const DAY = 86_400_000;
+
+/** Anything that can be drawn as a line: a weigh-in, a night, the top weight of a workout. */
+export type Reading = { at: string; value: number };
 
 /** A stretch of time, in milliseconds. */
 export type Span = { start: number; end: number };
@@ -21,7 +23,7 @@ export type TrendPoint = {
 export const CLOSEST = 7 * DAY;
 
 /** All there is to look at: the first reading to the latest, and never less than a week. */
-export function fullSpan(entries: BioEntry[]): Span {
+export function fullSpan(entries: Reading[]): Span {
   let start = Infinity;
   let end = -Infinity;
   for (const e of entries) {
@@ -31,6 +33,14 @@ export function fullSpan(entries: BioEntry[]): Span {
   }
   if (!Number.isFinite(end)) return { start: 0, end: CLOSEST };
   return { start: Math.min(start, end - CLOSEST), end };
+}
+
+/** All there is up to now, for a chart that sits under a choice of dates: its right edge is today, even when the last reading is older. */
+export function spanToNow(entries: Reading[], now: number): Span {
+  const full = fullSpan(entries);
+  const end = entries.length ? Math.max(full.end, now) : now;
+  const first = entries.length ? Math.min(...entries.map((e) => Date.parse(e.at))) : now;
+  return { start: Math.min(first, end - CLOSEST), end };
 }
 
 /** Keeps a span inside everything there is, without changing how much it shows unless it has to. */
@@ -84,7 +94,7 @@ export function showsPreset(s: Span, p: Preset | null, full: Span): boolean {
 }
 
 /** Where the chart opens: the last month, or further out when that holds fewer than two days with a reading. */
-export function firstSpan(entries: BioEntry[], full: Span): Span {
+export function firstSpan(entries: Reading[], full: Span): Span {
   const days = bucketed(entries, 'day');
   for (const p of presetsFor(full).filter((x) => x.days >= 30)) {
     const s = presetSpan(p, full);
@@ -106,8 +116,8 @@ function bucketStart(at: number, b: Bucket): number {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - (b === 'week' ? (d.getDay() + 6) % 7 : 0)).getTime();
 }
 
-/** Every reading averaged by day, week or month, oldest first. Whole weeks and months, so an average never changes as you drag. */
-export function bucketed(entries: BioEntry[], b: Bucket): TrendPoint[] {
+/** Every reading averaged by day, week or month, oldest first, or the highest of each with `how` as max. Whole weeks and months, so a point never changes as you drag. */
+export function bucketed(entries: Reading[], b: Bucket, how: 'mean' | 'max' = 'mean'): TrendPoint[] {
   const sums = new Map<number, { at: number; value: number; count: number }>();
   for (const e of entries) {
     const at = Date.parse(e.at);
@@ -115,12 +125,12 @@ export function bucketed(entries: BioEntry[], b: Bucket): TrendPoint[] {
     const s = sums.get(key);
     if (s) {
       s.at += at;
-      s.value += e.value;
+      s.value = how === 'max' ? Math.max(s.value, e.value) : s.value + e.value;
       s.count++;
     } else sums.set(key, { at, value: e.value, count: 1 });
   }
   return [...sums]
-    .map(([key, s]) => ({ key, at: s.at / s.count, value: s.value / s.count, count: s.count }))
+    .map(([key, s]) => ({ key, at: s.at / s.count, value: how === 'max' ? s.value : s.value / s.count, count: s.count }))
     .sort((a, z) => a.at - z.at);
 }
 
@@ -140,19 +150,24 @@ export function inView(points: TrendPoint[], s: Span): { shown: TrendPoint[]; li
 
 export type Scale = { low: number; high: number; ticks: number[] };
 
-/** Round numbers for the side of the chart, a few of them, around these values. */
-export function valueScale(values: number[], decimals: number): Scale {
+/**
+ * Round numbers for the side of the chart, a few of them, around these values.
+ * `steps` are the gaps to choose from for things that aren't counted in tens,
+ * like minutes and seconds; the smallest of them is also the least it covers.
+ */
+export function valueScale(values: number[], decimals: number, steps?: number[]): Scale {
   const min = values.length ? Math.min(...values) : 0;
   const max = values.length ? Math.max(...values) : 1;
   // A day's wobble shouldn't look like a mountain.
-  const least = decimals > 0 ? 2 : 6;
+  const least = steps ? steps[0] * 2 : decimals > 0 ? 2 : 6;
   const extra = Math.max(0, least - (max - min)) / 2;
   const lo = min - extra;
   const hi = max + extra;
   const rough = (hi - lo) / 3;
   const ten = 10 ** Math.floor(Math.log10(rough));
-  const step = [1, 2, 5, 10].map((m) => m * ten).find((x) => x >= rough - 1e-9)!;
-  const low = Math.floor(lo / step + 1e-9) * step;
+  const step = steps?.find((x) => x >= rough - 1e-9) ?? [1, 2, 5, 10].map((m) => m * ten).find((x) => x >= rough - 1e-9)!;
+  // Nothing that can't go below zero is given room below it.
+  const low = min >= 0 ? Math.max(0, Math.floor(lo / step + 1e-9) * step) : Math.floor(lo / step + 1e-9) * step;
   const high = Math.ceil(hi / step - 1e-9) * step;
   const ticks: number[] = [];
   for (let i = 0; low + i * step <= high + step / 1000; i++) ticks.push(Math.round((low + i * step) * 1000) / 1000);
@@ -204,6 +219,7 @@ export function spanLabel(s: Span): string {
 }
 
 export const BUCKET_LABEL: Record<Bucket, string | null> = { day: null, week: 'weekly averages', month: 'monthly averages' };
+export const BEST_LABEL: Record<Bucket, string | null> = { day: null, week: 'best of each week', month: 'best of each month' };
 
 /** What a point stands for: "Dec 8", "Week of Dec 7", "December 2026". */
 export function pointLabel(p: TrendPoint, b: Bucket): string {
@@ -223,17 +239,27 @@ function howLong(ms: number): string {
   return `${years} years`;
 }
 
-/** "Down 3.4 lb over 4 weeks", from the first point in view to the last. Null with fewer than two. */
-export function changeLabel(shown: TrendPoint[], unit: string, decimals: number): string | null {
+/** "Down 3.4 lb over 4 weeks", from the first point in view to the last. Null with fewer than two. `say` words the change itself for things like pace: "0:20 a mile quicker". */
+export function changeLabel(shown: TrendPoint[], unit: string, decimals: number, say?: (change: number) => string): string | null {
   if (shown.length < 2) return null;
   const [a, z] = [shown[0], shown[shown.length - 1]];
   const f = 10 ** decimals;
   const change = Math.round((z.value - a.value) * f) / f;
   const over = `over ${howLong(z.at - a.at)}`;
   if (change === 0) return `Steady ${over}`;
+  if (say) return `${say(change)} ${over}`;
   const size = Math.abs(change);
   const amount = `${size}${unit === '%' ? (size === 1 ? ' point' : ' points') : unit ? ` ${unit}` : ''}`;
   return `${change > 0 ? 'Up' : 'Down'} ${amount} ${over}`;
+}
+
+/** The change a chart opened on this stretch says it shows, so a number elsewhere never disagrees with it. Null with fewer than two points. */
+export function changeOver(entries: Reading[], range: Span, decimals: number): number | null {
+  if (!entries.length) return null;
+  const span = clampSpan(range, spanToNow(entries, range.end));
+  const { shown } = inView(bucketed(entries, bucketFor(span)), span);
+  const f = 10 ** decimals;
+  return shown.length < 2 ? null : Math.round((shown[shown.length - 1].value - shown[0].value) * f) / f;
 }
 
 /** The point nearest a moment, for a tap. */

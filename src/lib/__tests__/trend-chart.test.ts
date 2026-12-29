@@ -18,6 +18,7 @@ import {
   showsPreset,
   type Span,
   spanLabel,
+  spanToNow,
   timeTicks,
   valueScale,
   zoomSpan,
@@ -166,5 +167,31 @@ describe('the marks around it', () => {
     const p = bucketed([1, 5, 9].map((d) => e(at(2026, 3, d), 150 + d)), 'day');
     expect(nearest(p, at(2026, 3, 6))?.value).toBe(155);
     expect(nearest([], 0)).toBeNull();
+  });
+});
+
+describe('under a choice of dates', () => {
+  const now = at(2026, 12, 29, 14);
+  it('runs up to now even when the last reading is older, and never less than a week', () => {
+    expect(spanToNow([e(at(2026, 9, 1), 180), e(at(2026, 11, 1), 178)], now)).toEqual({ start: at(2026, 9, 1), end: now });
+    expect(spanToNow([e(at(2026, 12, 28), 180)], now)).toEqual({ start: now - CLOSEST, end: now });
+    expect(spanToNow([], now)).toEqual({ start: now - CLOSEST, end: now });
+  });
+  it('can show the best of a week in place of its average', () => {
+    const week = [e(at(2026, 12, 21), 50), e(at(2026, 12, 23), 60)];
+    expect(bucketed(week, 'week').map((p) => p.value)).toEqual([55]);
+    expect(bucketed(week, 'week', 'max').map((p) => [p.value, p.count])).toEqual([[60, 2]]);
+  });
+  it('marks minutes in halves and quarters, not tens', () => {
+    expect(valueScale([600, 700], 0, [15, 30, 60, 120]).ticks).toEqual([600, 660, 720]);
+    expect(valueScale([450], 0, [30, 60, 120]).ticks).toEqual([420, 450, 480]);
+  });
+  it('gives no room below zero to what can’t go there', () => {
+    expect(valueScale([0, 1], 0).low).toBe(0);
+    expect(valueScale([-5, 3], 0).low).toBeLessThan(-4);
+  });
+  it('words a change its own way when asked', () => {
+    const shown = bucketed([e(at(2026, 12, 1), 620), e(at(2026, 12, 29), 600)], 'day');
+    expect(changeLabel(shown, '', 0, (by) => `${Math.abs(by)} ${by < 0 ? 'quicker' : 'slower'}`)).toBe('20 quicker over 4 weeks');
   });
 });

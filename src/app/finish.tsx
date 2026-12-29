@@ -84,7 +84,7 @@ function Finish({ store, session, sessions, plan, now }: Props) {
               variant="ghost"
               accessibilityHint="Opens Progress."
               onPress={() => {
-                saveProgressPick(store.userId, progress.id);
+                saveProgressPick(store.userId, progress.id, true);
                 router.dismissTo('/progress');
               }}
             />

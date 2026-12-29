@@ -108,6 +108,7 @@ function Screens() {
         <Stack.Screen name="about-you" />
         <Stack.Screen name="runner" />
         <Stack.Screen name="runs" />
+        <Stack.Screen name="one-exercise" />
         <Stack.Screen name="saved-plans" />
         <Stack.Screen name="check-plan" />
         <Stack.Screen name="data" />

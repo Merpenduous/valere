@@ -11,6 +11,12 @@ export const colors = {
   orange: '#FF7A3D',
   green: '#1F7A5A',
   greenSoft: '#E7F4EE',
+  // Chart marks. Checked together for color blindness and against white; the green and orange above are too dull or too light for thin bars.
+  chartGreen: '#0E8A5F',
+  chartOrange: '#E8622A',
+  // Easy, right, hard: one hue, light to dark.
+  chartEasy: '#8FA6FF',
+  chartHard: '#1B2F8F',
   disabled: '#C3CAD4',
   placeholder: '#9AA4B2',
   // Spartan crest red from the app icon; marks where you are (active tab).
