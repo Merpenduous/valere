@@ -10,6 +10,7 @@ import { useAuth, useStore } from '@/lib/auth';
 import { sessionSummary } from '@/lib/cardio';
 import { GOALS, hasReason, toggleGoal } from '@/lib/onboarding-steps';
 import { computeStats, nextMilestone, type ProgressStats, type RecentWeeks, recentWeeksLabel } from '@/lib/progress';
+import { extrasThisWeek } from '@/lib/quick-log';
 import { formatDuration, sleepSummary, type SleepEntry } from '@/lib/sleep';
 import { listSleep } from '@/lib/sleep-store';
 import type { OnboardingAnswers, WorkoutSession } from '@/lib/types';
@@ -43,7 +44,7 @@ export default function YouScreen() {
   const now = new Date();
   const answers = data?.profile?.answers ?? null;
   const stats = data ? computeStats(data.sessions, now) : null;
-  const week = data ? weekCountLabel(weekCount(data.plan, data.sessions, now)) : null;
+  const week = data ? weekCountLabel(weekCount(data.plan, data.sessions, now), extrasThisWeek(data.plan, data.sessions, now)) : null;
   const name = data?.profile?.displayName.trim();
 
   return (

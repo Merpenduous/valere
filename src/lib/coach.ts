@@ -269,10 +269,10 @@ function climbingBackTo(past: Past[], level: (p: Past) => number | null, roundBy
  * The latest lifting workout felt bad, and so did the one before it that was
  * asked about, so nothing gets heavier today. The question only comes up every
  * third workout, so the ones in between have no answer and are looked past. A
- * walk or a run logged since says nothing about the lifts.
+ * walk, a run or a few push-ups logged since says nothing about the lifts.
  */
 export function lastTwoFeltBad(sessions: WorkoutSession[]): boolean {
-  const lifts = sessions.filter((s) => s.finishedAt !== null && s.sets.length > 0).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const lifts = sessions.filter((s) => s.finishedAt !== null && s.sets.length > 0 && !s.extra).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
   if (lifts[0]?.feel !== 'bad') return false;
   return lifts.slice(1).find((s) => s.feel)?.feel === 'bad';
 }

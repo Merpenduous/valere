@@ -26,14 +26,16 @@ type Props = {
   onRemove?(): void;
   /** Offer only these machines, e.g. outside and the treadmill for a run. Defaults to all of them. */
   machines?: CardioMachine[];
+  /** What it is was picked before this card, so it offers no machines, and changing it goes back there. */
+  onSwitch?(): void;
 };
 
 /** One cardio entry: which machine, how long, and the numbers that machine shows. */
-export function CardioFields({ form, onChange, cue, goal, last, title, onRemove, machines }: Props) {
+export function CardioFields({ form, onChange, cue, goal, last, title, onRemove, machines, onSwitch }: Props) {
   const spec = machineSpec(form.machine);
   // The plan says which machine, so its numbers come first and the other machines wait behind a tap.
   const [choosing, setChoosing] = useState(false);
-  const showMachines = (goal === undefined && !ownCardioName(form)) || choosing;
+  const showMachines = !onSwitch && ((goal === undefined && !ownCardioName(form)) || choosing);
 
   function pick(machine: CardioMachine) {
     if (machine === form.machine && !ownCardioName(form)) return;
@@ -111,8 +113,8 @@ export function CardioFields({ form, onChange, cue, goal, last, title, onRemove,
           />
         ))}
       </View>
-      <Text style={type.small}>Fill in what your machine shows. Anything you skip is fine.</Text>
-      {showMachines ? null : <Button label={ownCardioName(form) ? 'Did something else?' : 'Used a different machine?'} variant="ghost" onPress={() => setChoosing(true)} style={{ minHeight: 44 }} />}
+      <Text style={type.small}>{ownCardioName(form) || form.machine === 'outdoor' ? 'The time is all it needs. Anything else you skip is fine.' : 'Fill in what your machine shows. Anything you skip is fine.'}</Text>
+      {showMachines ? null : <Button label={ownCardioName(form) || onSwitch ? 'Did something else?' : 'Used a different machine?'} variant="ghost" onPress={onSwitch ?? (() => setChoosing(true))} style={{ minHeight: 44 }} />}
     </Card>
   );
 }

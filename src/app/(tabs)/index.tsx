@@ -4,6 +4,7 @@ import { AppState, Text, View } from 'react-native';
 
 import { DayList } from '@/components/day-list';
 import { DayPager } from '@/components/day-pager';
+import { LogActivityButton, LoggedToday } from '@/components/logged-today';
 import { TodayBody } from '@/components/today-body';
 import { ComebackCard, FirstDayCard, MissedCard, NothingTodayCard, NudgeCard } from '@/components/today-cards';
 import { Button, Card, ErrorText, Loading, Screen, Tip } from '@/components/ui';
@@ -16,6 +17,7 @@ import { dismissNudges, loadDismissed, nudgedToday, openNudges } from '@/lib/nud
 import { DAY_NAMES, mondayOf } from '@/lib/plan';
 import { runDraftDayId } from '@/lib/run-draft';
 import { type DayParts, dayParts, ensureRunWeek, runWeekNote } from '@/lib/run-plan';
+import { extrasOn } from '@/lib/quick-log';
 import { dateKey } from '@/lib/sleep';
 import { type DayPage, dayDone, nextFor, pageName, todayView } from '@/lib/today';
 import { exercisesOpened, keepToday, keptToday, loadToday, type TodayData } from '@/lib/today-data';
@@ -155,12 +157,20 @@ export default function TodayScreen() {
               <Text style={type.body}>Nothing to do today unless you want to. Your history is all still here.</Text>
               <Button label="Get a plan" accessibilityHint="Opens Plans: new workouts from Val, or one you saved." onPress={() => router.navigate('/plan')} />
             </Card>
+            <LoggedToday sessions={data.sessions} now={now} />
+            <LogActivityButton />
             {trackRun}
           </>
         ) : (
           <>
             <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
             {data ? <Button label="Set up my plan" onPress={() => router.push('/onboarding')} /> : <Button label="Try again" variant="outline" onPress={reload} />}
+            {data ? (
+              <>
+                <LoggedToday sessions={data.sessions} now={now} />
+                <LogActivityButton />
+              </>
+            ) : null}
           </>
         )}
       </Screen>
@@ -225,10 +235,12 @@ export default function TodayScreen() {
       ) : null}
       {view.firstDay ? <FirstDayCard /> : null}
       {today.day ? list(today, today.day) : null}
+      {today.day ? <LoggedToday sessions={sessions} now={now} /> : null}
       {!today.day && !view.empty ? (
         <NothingTodayCard
           quiet={view.comeback !== null}
           did={view.did}
+          active={extrasOn(sessions, now).length > 0}
           tomorrow={tomorrow}
           next={tomorrow ? null : nextFor(view, plan, sessions, now, tomorrowDate)}
           onAdd={(day) => put(tomorrowDate, day.id)}
@@ -236,6 +248,7 @@ export default function TodayScreen() {
           onUndo={() => put(tomorrowDate, null)}
         />
       ) : null}
+      {today.day ? null : <LoggedToday sessions={sessions} now={now} />}
       {view.empty ? (
         <Card>
           <Text style={type.title}>No workouts in your plan</Text>
@@ -270,6 +283,7 @@ export default function TodayScreen() {
         }
         below={
           <>
+            <LogActivityButton />
             <Button
               label="Change my plan"
               variant="ghost"

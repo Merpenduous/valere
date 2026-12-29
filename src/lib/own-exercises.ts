@@ -244,6 +244,7 @@ export function renamedSession(s: WorkoutSession, own: Pick<OwnExercise, 'name' 
     if (!s.sets.some((x) => sameName(x.exercise, own.name))) return null;
     return {
       ...s,
+      title: s.extra && sameName(s.title, own.name) ? to : s.title,
       sets: s.sets.map((x) => (sameName(x.exercise, own.name) ? { ...x, exercise: to } : x)),
       ...(s.added ? { added: s.added.map((n) => (sameName(n, own.name) ? to : n)) } : {}),
     };

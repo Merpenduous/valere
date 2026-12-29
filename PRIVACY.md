@@ -40,7 +40,7 @@ Pictures are redrawn on your phone before they are sent, which leaves out where 
 ## Who else sees your data
 
 - **Members of a group you join** always see your name and how many days a week you plan to train. Everything else is your choice, made separately for each group, and you can change it at any time on the Partners tab:
-  - **Weekly progress** (when you trained and how many workouts this week, no sets): on when you join, and you can turn it off.
+  - **Weekly progress** (when you trained, whether it was one of your workouts or something extra you logged such as a walk, and how many workouts this week; no sets and no names of what you did): on when you join, and you can turn it off.
   - **Let them log for me**: members can add workouts to your history from their phone when you train together. It does not let them read your past workouts. Off by default.
   - **Full workouts and plan** (your plan, every set, how your workouts felt, and your coaching basics so a shared phone suggests the right weights): off by default, and you confirm before it turns on.
   - **Health data** (sleep and body measurements): off by default, and you confirm before it turns on.

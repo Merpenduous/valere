@@ -21,9 +21,12 @@ function earlier(session: WorkoutSession, sessions: WorkoutSession[]): WorkoutSe
     .sort((a, b) => at(b) - at(a));
 }
 
+/** The same, without what was logged on the spot: someone who has logged a walk has still not done their first workout. */
+const workoutsBefore = (session: WorkoutSession, sessions: WorkoutSession[]) => earlier(session, sessions).filter((s) => !s.extra);
+
 /** Which workout this is, counting from 1. The history on hand stops at 200, so the count does too. */
 export function workoutNumber(session: WorkoutSession, sessions: WorkoutSession[]): number {
-  return earlier(session, sessions).length + 1;
+  return workoutsBefore(session, sessions).length + 1;
 }
 
 // ---------- What was done ----------
@@ -109,7 +112,7 @@ function didAllSets(session: WorkoutSession, day: PlanDay | null): boolean {
 /** One good thing to say about this workout. There always is one, and it is always true. */
 export function pickWin(session: WorkoutSession, sessions: WorkoutSession[], plan: Pick<WeeklyPlan, 'days'> | null, now: Date): Win {
   const before = earlier(session, sessions);
-  if (!before.length) return { kind: 'first', text: 'Your first workout is done. You’ve started.' };
+  if (!workoutsBefore(session, sessions).length) return { kind: 'first', text: 'Your first workout is done. You’ve started.' };
   if (daysBetween(new Date(before[0].startedAt), new Date(session.startedAt)) >= BACK_AFTER_DAYS) {
     return { kind: 'back', text: 'Welcome back. Picking it up again after a break takes something, and you did it.' };
   }

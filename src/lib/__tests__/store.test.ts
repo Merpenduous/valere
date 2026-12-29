@@ -187,6 +187,16 @@ describe('account store writes', () => {
     expect(Object.keys(activity).sort()).toEqual(['finishedAt', 'loggedBy', 'startedAt']);
   });
 
+  it('marks something logged on the spot in both places, by nothing but the mark in the summary', async () => {
+    await store.saveSession({ ...mine, id: 's9', planDayId: null, title: 'Family walk', cardio: [{ machine: 'other', name: 'Family walk', durationSec: 2700 }], extra: true });
+    expect(sessionDoc('s9')).toMatchObject({ extra: true, title: 'Family walk', planDayId: null });
+    const activity = mockWrites.find((w) => w.path === 'users/u1/activity/s9')!.data;
+    expect(Object.keys(activity).sort()).toEqual(['extra', 'finishedAt', 'loggedBy', 'startedAt']);
+    await store.saveSession(mine);
+    expect(sessionDoc('s1')).toBeDefined();
+    expect(sessionDoc('s1')).not.toHaveProperty('extra');
+  });
+
   it('keeps run details when a workout is edited or imported', async () => {
     await store.updateSession({ ...mine, cardio: [{ ...logged, distance: 4 }] });
     expect(sessionDoc('s1')?.cardio).toEqual([{ ...logged, distance: 4 }]);

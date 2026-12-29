@@ -407,6 +407,7 @@ export class FirestoreStore implements Store {
       ...(x.feel === 'good' || x.feel === 'ok' || x.feel === 'bad' ? { feel: x.feel } : {}),
       ...(x.short === true ? { short: true } : {}),
       ...(Array.isArray(x.added) ? { added: x.added.filter((n: unknown) => typeof n === 'string') } : {}),
+      ...(x.extra === true ? { extra: true } : {}),
     };
   }
 
@@ -467,11 +468,14 @@ export class FirestoreStore implements Store {
       ...(s.feel ? { feel: s.feel } : {}),
       ...(s.short ? { short: true } : {}),
       ...(s.added?.length ? { added: s.added } : {}),
+      ...(s.extra ? { extra: true } : {}),
     });
     batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
       loggedBy,
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
+      // So partners' count of the plan's workouts leaves it out, the way your own does.
+      ...(s.extra ? { extra: true } : {}),
     });
   }
 
@@ -491,17 +495,20 @@ export class FirestoreStore implements Store {
         : null;
     const done = (recent?.docs ?? []).map((d) => d.data()).filter((a) => a.finishedAt);
     const today = new Date().toDateString();
+    const doneToday = done.filter((a) => new Date(a.startedAt).toDateString() === today);
     return {
       userId,
       displayName: u.displayName || 'Member',
-      workoutsThisWeek: done.filter((a) => a.startedAt >= weekStart).length,
+      workoutsThisWeek: done.filter((a) => a.startedAt >= weekStart && a.extra !== true).length,
       plannedThisWeek: u.plannedPerWeek ?? 0,
       lastWorkoutAt: done[0]?.startedAt ?? null,
       todayStatus: !recent
         ? 'Keeps progress private'
-        : done.some((a) => new Date(a.startedAt).toDateString() === today)
+        : doneToday.some((a) => a.extra !== true)
           ? 'Trained today'
-          : 'Not logged today',
+          : doneToday.length
+            ? 'Active today'
+            : 'Not logged today',
       sharing,
       canLogFor: me || sharing.log,
     };

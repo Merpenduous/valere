@@ -265,6 +265,8 @@ export type WorkoutSession = {
   short?: boolean;
   /** Names of moves the person put in for that day, on top of the plan's. */
   added?: string[];
+  /** Logged on the spot, outside any workout: a family walk, a few push-ups. It is in the history and on Progress, and is never one of the plan's workouts. */
+  extra?: boolean;
 };
 
 export type WorkoutFeel = 'good' | 'ok' | 'bad';

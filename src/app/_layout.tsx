@@ -82,6 +82,7 @@ function Screens() {
         <Stack.Screen name="exercise" options={{ presentation: 'modal' }} />
         <Stack.Screen name="finish" />
         <Stack.Screen name="cardio" />
+        <Stack.Screen name="log-activity" />
         <Stack.Screen name="add-exercise" options={{ presentation: 'modal' }} />
         <Stack.Screen name="plan-exercise" options={{ presentation: 'modal' }} />
         <Stack.Screen name="plan-cardio" options={{ presentation: 'modal' }} />

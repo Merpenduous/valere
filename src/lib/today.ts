@@ -129,7 +129,7 @@ export function todayView(input: Input): TodayView {
     pages,
     comeback,
     missed: placed ? null : missed,
-    firstDay: !sessions.some((s) => s.finishedAt),
+    firstDay: !sessions.some((s) => s.finishedAt && !s.extra),
     did,
     empty: plan.days.length === 0,
   };

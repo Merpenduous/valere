@@ -95,6 +95,8 @@ export function ComebackCard({ day, freshWeek, paused, answers, onToday }: Comeb
 type RestProps = {
   /** A workout of another day that was done today. */
   did: PlanDay | null;
+  /** Something was logged on the spot today, so nobody needs telling to go for a walk. */
+  active?: boolean;
   /** Tomorrow, when it has a workout, from the plan or added here. */
   tomorrow: DayPage | null;
   /** What one tap adds for tomorrow, when it has none. */
@@ -108,12 +110,12 @@ type RestProps = {
 };
 
 /** A day with nothing on it: no workout, and one question. One tap says yes, and it can be taken back. */
-export function NothingTodayCard({ did, tomorrow, next, onAdd, onSee, onUndo, quiet }: RestProps) {
+export function NothingTodayCard({ did, active, tomorrow, next, onAdd, onSee, onUndo, quiet }: RestProps) {
   const added = tomorrow?.extra === true;
   return (
     <Card>
       <Text style={type.title}>{did ? 'Nice work today' : 'Nothing planned today'}</Text>
-      {did ? <Text style={type.body}>You did {DAY_NAMES[did.dayOfWeek]}’s workout.</Text> : tomorrow ? null : <Text style={type.body}>Rest, stretch, or go for a walk.</Text>}
+      {did ? <Text style={type.body}>You did {DAY_NAMES[did.dayOfWeek]}’s workout.</Text> : tomorrow || active ? null : <Text style={type.body}>Rest, stretch, or go for a walk.</Text>}
       {tomorrow?.day ? (
         <>
           <Text style={type.body} accessibilityLiveRegion="polite">

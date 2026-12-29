@@ -2,14 +2,16 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { Fragment, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { DayChoice } from '@/components/day-choice';
 import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { RunFeel } from '@/components/run-feel';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { type CardioForm, emptyForm, fromForm, toForm } from '@/lib/cardio';
+import { type CardioForm, cardioTitle, emptyForm, fromForm, toForm } from '@/lib/cardio';
 import { confirmDestructive } from '@/lib/confirm';
+import { daysBackOf, movedTo, quickTitle } from '@/lib/quick-log';
 import { withRunFeel } from '@/lib/run-log';
 import { runKindName } from '@/lib/run-plan';
 import type { CardioEntry, WorkoutSession } from '@/lib/types';
@@ -23,7 +25,8 @@ export default function EditSession() {
   const store = useStore();
   const { data, error: loadError, loading } = useFocusData(async () => {
     const sessions = await store.listSessions();
-    return sessions.find((s) => s.id === id) ?? null;
+    const session = sessions.find((s) => s.id === id);
+    return session ? { session, sessions } : null;
   });
 
   if (loadError) {
@@ -43,7 +46,7 @@ export default function EditSession() {
       </Screen>
     );
   }
-  return <Editor key={data.id} session={data} />;
+  return <Editor key={data.session.id} session={data.session} sessions={data.sessions} />;
 }
 
 function toRows(session: WorkoutSession): Row[] {
@@ -57,8 +60,11 @@ function toRows(session: WorkoutSession): Row[] {
   }));
 }
 
-function Editor({ session }: { session: WorkoutSession }) {
+function Editor({ session, sessions }: { session: WorkoutSession; sessions: WorkoutSession[] }) {
   const store = useStore();
+  // Something logged on the spot is on whichever day was picked for it, so that can be put right here too.
+  const [now] = useState(() => new Date());
+  const [back, setBack] = useState(() => daysBackOf(session, now));
   const [list, setRows] = useState<Row[]>(() => toRows(session));
   const [cardio, setCardio] = useState<CardioForm[]>(() => (session.cardio ?? []).map(toForm));
   const [busy, setBusy] = useState<'save' | 'delete' | null>(null);
@@ -88,8 +94,11 @@ function Editor({ session }: { session: WorkoutSession }) {
     setBusy('save');
     setError(null);
     try {
+      // It is named after what it was, so it follows a change to that.
+      const title = session.extra && !list.length ? (entries.length === 1 ? quickTitle({ cardio: entries[0] }) : cardioTitle(entries)) : session.title;
       await store.updateSession({
-        ...session,
+        ...(session.extra ? movedTo({ ...session, cardio: entries }, now, back, sessions) : session),
+        title,
         sets: list.map((r) => ({
           exercise: r.exercise,
           setIndex: r.setIndex,
@@ -108,7 +117,7 @@ function Editor({ session }: { session: WorkoutSession }) {
 
   async function remove_() {
     const ok = await confirmDestructive(
-      'Delete this workout?',
+      session.extra ? 'Delete this?' : 'Delete this workout?',
       `${session.title} on ${new Date(session.startedAt).toLocaleDateString()} will be removed from your progress. This can’t be undone.`,
     );
     if (!ok) return;
@@ -134,11 +143,18 @@ function Editor({ session }: { session: WorkoutSession }) {
         </View>
       }>
       <Text style={type.display} accessibilityRole="header">
-        Edit workout
+        {session.extra ? session.title : 'Edit workout'}
       </Text>
       <Text style={type.small}>
-        {session.title} · {new Date(session.startedAt).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}
+        {session.extra ? '' : `${session.title} · `}{new Date(session.startedAt).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}
       </Text>
+
+      {session.extra ? (
+        <Card>
+          <Text style={type.heading}>When</Text>
+          <DayChoice now={now} back={back} onChange={setBack} />
+        </Card>
+      ) : null}
 
       {exercises.map((name) => (
         <Card key={name}>
@@ -211,7 +227,7 @@ function Editor({ session }: { session: WorkoutSession }) {
 
       <ErrorText>{error}</ErrorText>
 
-      <Button label="Delete workout" variant="outline" onPress={remove_} loading={busy === 'delete'} disabled={busy !== null} />
+      <Button label={session.extra ? 'Delete this' : 'Delete workout'} variant="outline" onPress={remove_} loading={busy === 'delete'} disabled={busy !== null} />
     </Screen>
   );
 }

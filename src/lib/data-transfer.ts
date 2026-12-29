@@ -780,6 +780,7 @@ function readBackup(text: string, userId: string, now: Date): ImportResult {
       // Left out when missing, as in older backups.
       ...(s.feel === 'good' || s.feel === 'ok' || s.feel === 'bad' ? { feel: s.feel } : {}),
       ...(s.short === true ? { short: true } : {}),
+      ...(s.extra === true ? { extra: true } : {}),
     });
   }
   const plan = data.plan == null ? null : cleanBackupPlan(data.plan);

@@ -79,9 +79,9 @@ export default function PlanScreen() {
   }
 
   const thisWeek = mondayOf(new Date());
-  // Cardio logged on its own (a walk on a rest day) is extra, not one of the plan's days.
+  // Cardio logged on its own and anything logged on the spot is extra, not one of the plan's days.
   const doneThisWeek = (data?.sessions ?? []).filter(
-    (s) => s.finishedAt && mondayOf(new Date(s.startedAt)) === thisWeek && (s.sets.length > 0 || s.planDayId !== null),
+    (s) => s.finishedAt && mondayOf(new Date(s.startedAt)) === thisWeek && !s.extra && (s.sets.length > 0 || s.planDayId !== null),
   );
   const doneDayIds = new Set(doneThisWeek.map((s) => s.planDayId));
   const today = todaysDay(plan);
