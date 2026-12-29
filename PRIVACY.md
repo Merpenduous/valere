@@ -47,8 +47,27 @@ Pictures are redrawn on your phone before they are sent, which leaves out where 
 - **People in a family space you join** see the name you chose for it, that you are in it, and what you post, reply and react there. Nobody else using Valere can see any of it. A family space is separate from your groups: being in one shares nothing about your workouts, progress, plan, sleep or body measurements, unless you write or show it in a post yourself. People in your family can save or pass on what you post. When you delete a post, its pictures, videos and replies are deleted from our servers, but copies people saved are theirs. Someone who leaves or is removed can no longer open anything in the family space, and the key is changed so theirs is no use for anything posted later. An organizer (the person who started the family, or someone they chose) can remove posts and people.
 - **Reports.** If someone in a family space reports a post, a reply or a person, the reporter's phone sends us the key to that one post or reply. We then have a readable copy of it, including its pictures or video, and can see who posted it and who reported it, to decide what to do. That key opens nothing else. We may pass on material that harms children, or a threat to someone's life, to the authorities. Otherwise we cannot look inside family spaces.
 - Leaving a group stops all sharing with it at once. Workouts someone logged for you stay yours.
-- **Service providers** that run the app for us, under contract and only for that purpose: Google Firebase (sign-in, database, file storage, server functions, hosted in the United States) and Anthropic (the AI that writes your weekly plan from your workouts and coaching basics, and identifies equipment photos; it does not receive health data or anything from a family space, and does not train on it).
+- **Service providers** that run the app for us, under contract and only for that purpose: Google Firebase (sign-in, database, file storage, server functions, hosted in the United States) and Anthropic (the AI that writes your weekly plan, checks a plan you put in yourself and identifies equipment photos; see "What is sent to the AI coach" below. It does not receive health data or anything from a family space, and does not train on it).
 - We may disclose data if the law requires it.
+
+## What is sent to the AI coach
+
+When you are signed in and the app asks Val for a plan, it sends our server, and our server sends Anthropic:
+
+- **Your coaching answers**: goals and the note you wrote about them, experience, birth year, days per week, the days you picked or blacked out, minutes per workout, equipment, sore spots or limitations, and the gym equipment you scanned (name, type and suggested exercises).
+- **If you follow a running plan, this week's runs**, so the coach can choose a day for each. For each run: its number in the week, its kind (run/walk, easy, long, tempo, intervals or race), its length in minutes, a short label such as "Easy run 30 min", whether it counts as a hard run, and, if you have already done it this week, the day of the week you did it. Along with: your blacked-out days, your long run day, the days you like to run, the day of the week of last week's last hard run, today's day of the week when the week has already started, and, when a race is close, the day of the week of the race, the latest day the long run may go on and the days to keep free around it.
+
+What is **not** sent for a new plan: your running plan settings themselves (they are removed on your phone before the request, and again on our server, so the coach is not given your ability, your race date, your surface or where you are in the program; it can see the kinds and lengths of this week's runs, and in race week the label names the race distance, for example "Race day: 5K"); your logged runs' times, distances, pace, splits, effort and notes; your location or route; your logged sets and weights; and health data. The steps inside each run are worked out on your phone and are not sent either. The same goes for a plan check, apart from a race date you leave in the date box.
+
+**When you ask Val to check a plan you put in yourself**, it sends the coaching answers above and also:
+
+- **The plan**: its days, names, exercises, sets, reps or seconds, the weights you put in it, its cardio, and any notes in it, with a count of what is in it (such as sets a week for your legs). Text you paste is read on your phone. Only the plan made from it is sent, after you have seen it.
+- **The date** you want to reach your goal by, if you give one. If your running plan has a race date, it is filled in there for you, and you can clear it before you ask.
+- **If you follow a running plan**, the kind, length, label and hardness of this week's runs, without the rest of the list above.
+
+Our server doesn't keep the plan or the answer. The answer stays on your phone, and a plan is saved to your account only when you use it or save it. We keep a daily count of checks to prevent abuse. If you are under 18 by the birth year you gave, a goal of losing fat is sent as feeling healthier.
+
+Without an account nothing is sent: the plan is built, or checked, on your phone. The same built-in plan or check is used if the AI coach cannot be reached or fails.
 
 ## Keeping and deleting your data
 

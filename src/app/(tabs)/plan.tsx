@@ -155,13 +155,23 @@ export default function PlanScreen() {
       <Said>{note}</Said>
       {runNote ? <Tip>{runNote}</Tip> : null}
 
-      <CoachCard title={!lifting ? 'Just your runs for now' : plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
-      <Button
-        label="Saved plans"
-        variant="outline"
-        accessibilityHint="Save the plan you have now, or use one you saved before."
-        onPress={() => router.push('/saved-plans')}
-      />
+      <CoachCard title={!lifting ? 'Just your runs for now' : plan.own ? 'Your own plan' : plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
+      <View style={styles.pair}>
+        <Button
+          label="Saved plans"
+          variant="outline"
+          accessibilityHint="Save the plan you have now, or use one you saved before."
+          onPress={() => router.push('/saved-plans')}
+          style={styles.half}
+        />
+        <Button
+          label="Check a plan"
+          variant="outline"
+          accessibilityHint="Put in a plan of your own, and Val says if it fits your goal."
+          onPress={() => router.push('/check-plan')}
+          style={styles.half}
+        />
+      </View>
 
       {plan.days.map((day) => {
         const isNext = today?.day.id === day.id;
@@ -393,6 +403,8 @@ function Said({ children }: { children: string | null }) {
 }
 
 const styles = StyleSheet.create({
+  pair: { flexDirection: 'row', gap: space.sm },
+  half: { flex: 1 },
   head: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.md },
   headText: { flex: 1, minWidth: 0, gap: 2 },
   turned: { transform: [{ rotate: '90deg' }] },

@@ -10,7 +10,7 @@ import { scheduleFor } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import type { OnboardingAnswers, WorkoutSession } from '@/lib/types';
 
-/** The Plans tab for someone who has set up before and has no plan now: three ways to get one, the quickest first. */
+/** The Plans tab for someone who has set up before and has no plan now: four ways to get one, the quickest first. */
 export function NoPlan({ answers, sessions, onPlan }: { answers: OnboardingAnswers; sessions: WorkoutSession[]; onPlan: () => Promise<void> }) {
   const store = useStore();
   const [busy, setBusy] = useState(false);
@@ -42,6 +42,7 @@ export function NoPlan({ answers, sessions, onPlan }: { answers: OnboardingAnswe
         <ErrorText>{error}</ErrorText>
       </Card>
       <Button label="Use a saved plan" variant="outline" disabled={busy} onPress={() => router.push('/saved-plans')} />
+      <Button label="Put in my own plan" variant="outline" disabled={busy} accessibilityHint="Type or paste a plan, and Val says if it fits your goal." onPress={() => router.push('/check-plan')} />
       <Button label="Change my answers first" variant="outline" disabled={busy} accessibilityHint="Days, time, equipment and anything to work around. Then Val builds a plan." onPress={() => router.push('/onboarding')} />
     </>
   );

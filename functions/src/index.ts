@@ -18,7 +18,8 @@ import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
 
 import { leaveAllFamilies } from './family.js';
-import { buildPrompt, parseRunWeek, planSystemPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT } from './prompt.js';
+import { buildCheckPrompt, checkSystemPrompt, CheckSchema, cleanCheck, parseCheckRequest } from './plan-check.js';
+import { buildPrompt, parseRunWeek, planSystemPrompt, SCAN_PROMPT, SCAN_SYSTEM_PROMPT, slimAnswers } from './prompt.js';
 
 export {
   addFamilyPhone,
@@ -43,8 +44,13 @@ const db = getFirestore();
 
 const PLAN_MODEL = process.env.VALERE_PLAN_MODEL || 'claude-opus-5-5';
 const SCAN_MODEL = process.env.VALERE_SCAN_MODEL || PLAN_MODEL;
+const CHECK_MODEL = process.env.VALERE_CHECK_MODEL || PLAN_MODEL;
 // Scans per person per day (UTC). Keeps one stuck shutter button from running up the bill.
 const SCANS_PER_DAY = Number(process.env.VALERE_SCANS_PER_DAY) || 40;
+// Plan checks per person per day (UTC). A check costs about as much as a new plan or a little more.
+const CHECKS_PER_DAY = Number(process.env.VALERE_CHECKS_PER_DAY) || 10;
+/** Far more than the setup questions and thirty scanned machines come to. */
+const MAX_CHECK_ANSWERS = 60_000;
 // About 3.7 MB of JPEG. The app sends photos shrunk to 1280 px, which are far smaller.
 const MAX_IMAGE_BASE64 = 5_000_000;
 // The Google service account generatePlan runs as. The Claude Console federation
@@ -430,7 +436,22 @@ async function takeScan(uid: string): Promise<void> {
     if (count >= SCANS_PER_DAY) {
       throw new HttpsError('resource-exhausted', 'That’s a lot of scans for one day. Try again tomorrow.');
     }
-    tx.set(ref, { day, count: count + 1, updatedAt: FieldValue.serverTimestamp() });
+    // Merged, because plan checks are counted in the same document.
+    tx.set(ref, { day, count: count + 1, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  });
+}
+
+/** Counts a plan check against today's allowance, or refuses when it's used up. Kept with the scans, so deleting the account takes it too. */
+async function takeCheck(uid: string): Promise<void> {
+  const ref = db.collection('scanUsage').doc(uid);
+  const day = new Date().toISOString().slice(0, 10);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const count = snap.get('checkDay') === day ? ((snap.get('checks') as number | undefined) ?? 0) : 0;
+    if (count >= CHECKS_PER_DAY) {
+      throw new HttpsError('resource-exhausted', `Val has checked ${CHECKS_PER_DAY} plans for you today, which is the most in a day.`, { limit: 'checks' });
+    }
+    tx.set(ref, { checkDay: day, checks: count + 1, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   });
 }
 
@@ -489,6 +510,46 @@ export const identifyEquipment = onCall(
       if (err instanceof HttpsError) throw err;
       if (err instanceof Anthropic.RateLimitError) throw new HttpsError('resource-exhausted', 'Busy, try again shortly.');
       throw new HttpsError('internal', 'Scan service error.');
+    }
+  },
+);
+
+/**
+ * Reads a plan someone put in themselves and says whether it is going to meet
+ * their goal, why, and what to change. The plan is not stored here; only the
+ * answer goes back. App builds from before this never call it.
+ */
+export const checkPlan = onCall(
+  { serviceAccount: FUNCTIONS_SERVICE_ACCOUNT, timeoutSeconds: 120, memory: '512MiB' },
+  async (req) => {
+    const uid = uidOf(req);
+    const answers = req.data?.answers;
+    if (!answers || typeof answers !== 'object') throw new HttpsError('invalid-argument', 'answers is required.');
+    const check = parseCheckRequest(req.data?.check);
+    if (!check || JSON.stringify(slimAnswers(answers)).length > MAX_CHECK_ANSWERS) throw new HttpsError('invalid-argument', 'Val couldn’t read that plan.');
+    const client = claudeClient();
+    await takeCheck(uid);
+
+    try {
+      const response = await client.beta.messages.parse({
+        model: CHECK_MODEL,
+        max_tokens: 16000,
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
+        // A judgment, not a layout: a step up from the effort a new plan gets.
+        output_config: { effort: 'medium', format: betaZodOutputFormat(CheckSchema) },
+        system: checkSystemPrompt(answers),
+        messages: [{ role: 'user', content: buildCheckPrompt(answers, check) }],
+      });
+      if (response.stop_reason === 'refusal' || !response.parsed_output) {
+        // The app shows its own check instead.
+        throw new HttpsError('unavailable', 'No answer produced.');
+      }
+      return { answer: cleanCheck(response.parsed_output) };
+    } catch (err) {
+      if (err instanceof HttpsError) throw err;
+      if (err instanceof Anthropic.RateLimitError) throw new HttpsError('unavailable', 'Busy, try again shortly.');
+      throw new HttpsError('internal', 'Plan check error.');
     }
   },
 );

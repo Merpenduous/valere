@@ -119,6 +119,12 @@ function guideGroups(answers: unknown): Need[] {
   return ['bodyweight', 'dumbbells', 'gym'];
 }
 
+/** The guide names that fit the person's equipment, a line for each group. */
+export function guideNameLines(answers: unknown): string {
+  const groups = guideGroups(answers);
+  return groups.map((g) => `${groups.length > 1 ? `${NEED_LABEL[g]}: ` : ''}${GUIDE_NAMES[g].join(', ')}`).join('\n');
+}
+
 /**
  * The exercise names Val should use: the app has a written how-to guide for
  * each, found by name. Only the names the person's equipment covers are
@@ -127,10 +133,8 @@ function guideGroups(answers: unknown): Need[] {
  * depending on it.
  */
 export function exerciseNameRules(answers: unknown): string {
-  const groups = guideGroups(answers);
-  const lines = groups.map((g) => `${groups.length > 1 ? `${NEED_LABEL[g]}: ` : ''}${GUIDE_NAMES[g].join(', ')}`);
   return `Exercise names. The app has a step-by-step guide for each exercise named below. For every strength exercise, use one of these names exactly as written. When the move you want is not listed, choose the closest listed move instead of inventing a name. The one exception is a move on a scannedEquipment machine that no listed name fits: it keeps the name given in scannedEquipment. This list is only about names. The equipment and body-area rules above still decide which of these moves you may prescribe.
-${lines.join('\n')}`;
+${guideNameLines(answers)}`;
 }
 
 /** The whole system prompt for a plan request: the coaching rules, the running rules for a running week, then the exercise names. */

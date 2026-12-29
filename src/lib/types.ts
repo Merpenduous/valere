@@ -211,6 +211,8 @@ export type WeeklyPlan = {
   rationale: string;
   days: PlanDay[];
   source: 'ai' | 'rules';
+  /** The person put the plan in themselves. Its workouts are theirs, with or without changes Val suggested. */
+  own?: boolean;
 };
 
 export type LoggedSet = {

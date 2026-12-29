@@ -108,6 +108,7 @@ function Screens() {
         <Stack.Screen name="runner" />
         <Stack.Screen name="runs" />
         <Stack.Screen name="saved-plans" />
+        <Stack.Screen name="check-plan" />
         <Stack.Screen name="data" />
         <Stack.Screen name="feedback/index" />
         <Stack.Screen name="feedback/new" options={{ presentation: 'modal' }} />

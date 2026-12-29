@@ -50,6 +50,8 @@ The `generatePlan` function signs in to the Claude API with Workload Identity Fe
 
 The function uses Claude Opus 5.5 (`claude-opus-5-5`) at low effort with structured output, so plans always come back in the shape the app expects. It also turns on the API's automatic fallback, so if a request is declined, a fallback model writes the plan in the same call. To use another model, change `VALERE_PLAN_MODEL` in `functions/.env`. Until the IDs are filled in, or if the function fails for any reason, the app uses its built-in starter plan, so onboarding never gets stuck.
 
+`checkPlan` reads a plan someone put in themselves and says whether it fits their goal. It signs in the same way, at medium effort, one call a check. Each person gets 10 a day (UTC); `VALERE_CHECKS_PER_DAY` in `functions/.env` changes that, and `VALERE_CHECK_MODEL` its model. The count sits with the scan count in `scanUsage/{uid}`. Until it is deployed, the app's own simpler check answers and says so.
+
 ## 5. Build and run
 
 ```bash

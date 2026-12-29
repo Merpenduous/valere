@@ -871,6 +871,7 @@ export function cleanBackupPlan(raw: unknown): WeeklyPlan | null {
     rationale: raw.rationale.slice(0, PLAN_MAX_RATIONALE),
     days,
     source: raw.source === 'ai' ? 'ai' : 'rules',
+    ...(raw.own === true ? { own: true } : {}),
   };
   return isValidPlan(plan) ? plan : null;
 }
