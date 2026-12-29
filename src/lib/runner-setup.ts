@@ -170,7 +170,7 @@ export function validateRunnerForm(
   } else if (blackoutsOf(answers).includes(day)) {
     issues.push({
       field: 'longRunDay',
-      message: `${DAY_NAMES[day]} is blacked out. Pick another day for your long run, or bring ${DAY_NAMES[day]} back on the Plan tab.`,
+      message: `${DAY_NAMES[day]} is blacked out. Pick another day for your long run, or bring ${DAY_NAMES[day]} back on the Plans tab.`,
     });
   }
   return issues;
@@ -554,6 +554,7 @@ export function stopRunnerPlan<P extends WeeklyPlan | null>(answers: OnboardingA
 // ---------- Saving ----------
 
 type SetupStore = Pick<Store, 'saveProfile' | 'savePlan'>;
+type StopStore = SetupStore & Pick<Store, 'deletePlan'>;
 
 /** What the screen loaded. `sessions` are the logged workouts, so runs already done this week keep their day. */
 export type RunnerLoaded = { profile: Profile; plan: WeeklyPlan | null; sessions?: WorkoutSession[] };
@@ -604,16 +605,20 @@ export async function saveRunner(
  * Stop the running program: the running profile is cleared and the runs come
  * off the plan (see `stopRunnerPlan`). Workouts already logged are kept. If
  * the plan can't be saved the running profile is put back. Nothing is saved
- * for someone who isn't following the program.
+ * for someone who isn't following the program. A plan of only runs is deleted
+ * with them.
  */
-export async function stopRunner(store: SetupStore, loaded: RunnerLoaded): Promise<{ changed: boolean; answers: OnboardingAnswers | null; plan: WeeklyPlan | null }> {
+export async function stopRunner(store: StopStore, loaded: RunnerLoaded): Promise<{ changed: boolean; answers: OnboardingAnswers | null; plan: WeeklyPlan | null }> {
   const { profile, plan } = loaded;
   const answers = profile.answers;
   if (!answers?.runner) return { changed: false, answers, plan };
   const next = stopRunnerPlan(answers, plan);
+  // A plan that was only runs has nothing left on it, so there is no plan.
+  if (next.plan && !next.plan.days.length) next.plan = null;
   await store.saveProfile(profile.displayName, next.answers);
   try {
     if (next.plan) await store.savePlan(next.plan);
+    else if (plan) await store.deletePlan();
   } catch (e) {
     await store.saveProfile(profile.displayName, answers).catch(() => undefined);
     throw e;

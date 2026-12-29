@@ -198,12 +198,12 @@ export function withSchedule(answers: OnboardingAnswers): OnboardingAnswers {
 }
 
 /**
- * A day that is only a run from the running program: no lifts, and a planned
- * run as its cardio. Run days are placed around the lifting days by the
+ * A day that is only a run from the running program: no lifts, and no cardio
+ * but planned runs. Run days are placed around the lifting days by the
  * running program, so they are not part of the lifting schedule.
  */
 export function isRunOnlyDay(day: Pick<PlanDay, 'exercises' | 'cardio'>): boolean {
-  return day.exercises.length === 0 && (day.cardio ?? []).some((c) => c.run);
+  return day.exercises.length === 0 && Boolean(day.cardio?.length) && day.cardio!.every((c) => c.run);
 }
 
 /** The days the lifting schedule is made of: every day that is not only a run. */
@@ -412,6 +412,17 @@ export function slotOf(name: string, scanned?: ScannedEquipment[]): Slot | null 
     }
   }
   return SLOT_HINTS.find(([re]) => re.test(name))?.[1] ?? null;
+}
+
+/** A move Valere knows by this name, as it would be put in a workout, or null. `same` tells two names for one move apart. */
+export function libraryMove(name: string, same: (a: string, b: string) => boolean): PlanExercise | null {
+  for (const eq of Object.keys(LIB) as Equipment[]) {
+    for (const slot of Object.keys(LIB[eq]) as Slot[]) {
+      const e = LIB[eq][slot].find((x) => same(x.name, name));
+      if (e) return { name: e.name, sets: 3, reps: e.reps, ...(e.timed ? { timed: true } : {}), startWeightLb: e.startWeightLb, cue: e.cue };
+    }
+  }
+  return null;
 }
 
 /**

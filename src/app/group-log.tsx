@@ -6,6 +6,7 @@ import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
 import { SetList } from '@/components/set-list';
+import { SuggestedLoad } from '@/components/suggested-load';
 import { Avatar, Button, Card, Chip, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { EFFORTS, newSessionId } from '@/components/workout-logger';
 import { colors, radius, space, type } from '@/constants/theme';
@@ -36,7 +37,7 @@ import { lastSetsFor } from '@/lib/progress';
 import { todaysDay } from '@/lib/plan';
 import type { Effort, PlanDay, PlanExercise, WorkoutSession } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
-import { withReps, withWeight } from '@/lib/workout-flow';
+import { withLoad, withReps, withWeight } from '@/lib/workout-flow';
 
 const STEP_LB = 5;
 
@@ -119,7 +120,7 @@ export default function GroupLogScreen() {
           const plannedCardio = planDay?.cardio?.[0];
           setDraft(
             plannedCardio
-              ? { ...next, cardio: groupCardioFromPlan(plannedCardio, people) }
+              ? { ...next, cardio: groupCardioFromPlan(plannedCardio, people, loaded) }
               : next,
           );
         }}
@@ -616,6 +617,7 @@ function PersonCard({
       <Tip>
         {suggestion.reason} {suggestion.plan}
       </Tip>
+      <SuggestedLoad suggestion={suggestion} rows={rows} last={last} timed={timed} who={isMe ? undefined : first} onUse={() => onChange((rs) => withLoad(rs, suggestion))} />
       <SetList
         rows={rows}
         last={last}

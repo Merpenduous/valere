@@ -50,6 +50,8 @@ The `generatePlan` function signs in to the Claude API with Workload Identity Fe
 
 The function uses Claude Opus 5.5 (`claude-opus-5-5`) at low effort with structured output, so plans always come back in the shape the app expects. It also turns on the API's automatic fallback, so if a request is declined, a fallback model writes the plan in the same call. To use another model, change `VALERE_PLAN_MODEL` in `functions/.env`. Until the IDs are filled in, or if the function fails for any reason, the app uses its built-in starter plan, so onboarding never gets stuck.
 
+`checkPlan` reads a plan someone put in themselves and says whether it fits their goal. It signs in the same way, at medium effort, one call a check. Each person gets 10 a day (UTC); `VALERE_CHECKS_PER_DAY` in `functions/.env` changes that, and `VALERE_CHECK_MODEL` its model. The count sits with the scan count in `scanUsage/{uid}`. Until it is deployed, the app's own simpler check answers and says so.
+
 ## 5. Build and run
 
 ```bash
@@ -60,7 +62,26 @@ npx expo run:android
 npx eas-cli@latest build --profile development --platform ios
 ```
 
-## 6. Over-the-air updates
+## 6. Pictures and videos for the family space
+
+Needed once, before the family functions are deployed (three of them use the storage bucket, and a deploy fails without one).
+
+1. Firebase console → **Storage → Get started**. Pick **us-central1**: it matches the functions and has the free allowance. The place can't be changed later.
+2. Deploy the rules, the indexes and the functions, before the app update goes out:
+   ```bash
+   firebase deploy --only firestore,storage,functions
+   ```
+   The first time, the CLI asks to let the storage rules read Firestore. Say yes: that is how a file checks who is in the family.
+3. Make an alert for reports. Google Cloud console → **Logging → Logs Explorer**, search for `jsonPayload.message="Family report"`, then **Create alert** and pick your email. Read them in Firestore under `familyReports`, and set `status` to `closed` when done. They are the only family posts anyone here can read: the reporter's phone sends the key to that one post. Readable copies of its files are in Storage under `familyReports/`. `unreadable: true` means the reporter's phone couldn't open it either. Closed reports are deleted a year after they were made.
+4. Set a budget alert (Google Cloud console → **Billing → Budgets & alerts**).
+
+5. Check on the real project that links close, which the emulator can't show: post a picture, open its file in the console (it is encrypted, so it won't show a picture) and copy its download URL, remove any member from that family, and open the URL in a private window. It should be refused.
+
+`tidyFamilies` runs once a day (Cloud Scheduler) and finishes clean-ups that were cut short.
+
+Limits: 4 pictures (4 MB each, about 0.5 MB in practice) or 1 video (60 seconds, 150 MB) a post, 10 GB and 40 people a family, 5 families a person. They live in `src/lib/family.ts`, `firestore.rules`, `storage.rules` and `functions/src/family.ts`, and a test checks they agree.
+
+## 7. Over-the-air updates
 
 Store builds include `expo-updates`, so most changes reach installed apps without a new build or store review. Each build profile listens on the channel of the same name (`development`, `preview`, `production`).
 
@@ -73,5 +94,6 @@ Store builds include `expo-updates`, so most changes reach installed apps withou
 
 - **Demo mode.** If you tap “Try it without an account”, data stays on that phone. It is not moved to an account if you sign in later.
 - **Group sharing** is enforced by `firestore.rules`, not just in the app. Members of a group see each other's names and planned days. Everything else is each person's own choice per group, kept as lists of group ids on their `users/{uid}` doc (`progressGroupIds`, `workoutGroupIds`, `healthGroupIds`, `logGroupIds`) that only they can change, and only to groups they're in. Group membership is changed only by Cloud Functions, so leaving stops all sharing at once. `upgradeGroups` moved old crews and families over (families kept workouts and logging, and health for anyone who had it on). `functions/test/rules.test.mjs` checks these rules (`npm run test:rules`).
+- **The family space** (`families/*`) has nothing to do with groups or the old `familyIds`. Who is in one changes only through Cloud Functions (`functions/src/family.ts`), and `firestore.rules` and `storage.rules` check that list on every read. What people post is end-to-end encrypted, so the console shows only locked text and `.bin` files. `src/lib/family-crypto.ts` explains how. Changing a format there means changing `functions/src/family-open.ts` too, and old posts must still open.
 - **Feedback.** Bugs and ideas land in the Firestore `feedback` collection, newest first, each with `kind`, `title`, `body`, author, platform, app version and `up`/`down` totals. Votes live under `feedback/{id}/votes/{uid}`, one per person, and the `tallyFeedbackVote` function keeps the totals right. To triage, open Firestore in the console and change an item's `status` from `open`.
 - **Bodyweight vs weights.** Weights are in pounds. The app suggests the next weight from the last session and how it felt: easy adds 5 lb, just right keeps it, hard drops 5 lb.

@@ -13,7 +13,7 @@ export type OnboardingAnswers = {
   daysPerWeek: 2 | 3 | 4 | 5;
   /** Days the person chose to train, 0 = Monday ... 6 = Sunday. Older profiles may not have it. */
   trainingDays?: number[];
-  /** Days the person blacked out (long-press on the Plan screen). New plans leave them out. */
+  /** Days the person blacked out (long-press on the Plans tab). New plans leave them out. */
   blackoutDays?: number[];
   minutes: 30 | 45 | 60;
   equipment: Equipment;
@@ -163,25 +163,34 @@ export type PlanExercise = {
   /** Target reps per set. For timed holds this is seconds. */
   reps: number;
   timed?: boolean;
-  /** Starting weight in pounds, or null for bodyweight moves. */
+  /** Starting weight in pounds, or null for bodyweight moves. 0 when it takes a weight and nobody has said which yet. */
   startWeightLb: number | null;
   cue: string;
+  /** The person put it in the workout themselves. */
+  own?: boolean;
 };
 
 export type CardioMachine = 'treadmill' | 'bike' | 'elliptical' | 'rower' | 'stairs' | 'outdoor' | 'other';
 
-/** Cardio Val put on a plan day, e.g. a 12 minute incline walk after the lifts. */
+/** Cardio in a workout on the plan, e.g. a 12 minute incline walk after the lifts. */
 export type PlanCardio = {
   machine: CardioMachine;
   /** What to do, e.g. "Incline walk". */
   name: string;
+  /** How long to go for. 0 when the goal is only a distance. */
   minutes: number;
+  /** How far to go, in the machine's own unit (miles, or meters on a rower), when there is a distance to reach. */
+  distance?: number | null;
   /** Treadmill or elliptical incline to start at, in percent. */
   inclinePct?: number | null;
   /** One plain tip on pace or effort. */
   cue: string;
   /** The planned run, when this cardio is a run from the running program. */
   run?: PlanRun | null;
+  /** Done before the lifts instead of after them. */
+  first?: boolean;
+  /** The person put it there or changed it themselves, so the running program leaves it on the plan. */
+  own?: boolean;
 };
 
 export type PlanDay = {
@@ -191,7 +200,7 @@ export type PlanDay = {
   title: string;
   /** Strength moves. Empty on a cardio-only day. */
   exercises: PlanExercise[];
-  /** Cardio after the strength moves, or the whole day when there are none. Older plans don't have it. */
+  /** The workout's cardio, or the whole day when there are no strength moves. Older plans don't have it. */
   cardio?: PlanCardio[];
 };
 
@@ -202,6 +211,8 @@ export type WeeklyPlan = {
   rationale: string;
   days: PlanDay[];
   source: 'ai' | 'rules';
+  /** The person put the plan in themselves. Its workouts are theirs, with or without changes Val suggested. */
+  own?: boolean;
 };
 
 export type LoggedSet = {
@@ -218,6 +229,8 @@ export type LoggedSet = {
  */
 export type CardioEntry = {
   machine: CardioMachine;
+  /** What it was, for cardio the person named themselves ("Jump rope"). Always with the machine `other`. */
+  name?: string;
   durationSec: number;
   /** Miles, or meters on a rower. */
   distance?: number | null;
@@ -250,6 +263,10 @@ export type WorkoutSession = {
   feel?: WorkoutFeel | null;
   /** The short version of the day was done. It counts the same as the full one. */
   short?: boolean;
+  /** Names of moves the person put in for that day, on top of the plan's. */
+  added?: string[];
+  /** Logged on the spot, outside any workout: a family walk, a few push-ups. It is in the history and on Progress, and is never one of the plan's workouts. */
+  extra?: boolean;
 };
 
 export type WorkoutFeel = 'good' | 'ok' | 'bad';

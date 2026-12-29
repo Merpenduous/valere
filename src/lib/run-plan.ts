@@ -3,7 +3,7 @@
 // day (the lifts, the run) has been done. Everything here is rule-based and
 // works with no network, so it behaves the same in demo mode.
 import { liftKind } from './coach';
-import { blackoutsOf, DAY_NAMES, mondayOf, moveDays, scheduleDays } from './plan';
+import { blackoutsOf, DAY_NAMES, isRunOnlyDay, mondayOf, moveDays, scheduleDays } from './plan';
 import { lastWeekRuns, matchWeekRuns, plannedRuns, runDone, type RunTick, weekRuns } from './run';
 import {
   advanceRunner,
@@ -166,7 +166,8 @@ export function weekDone(runs: PlanRun[], sessions: WorkoutSession[], today: Dat
  * While someone follows the running program the runs are the only cardio on
  * the plan: the starter plan's cardio finisher, and any cardio the AI coach
  * added, is left off every day. Cardio outside the program would sit outside
- * its weekly limits.
+ * its weekly limits. Cardio the person put in a workout themselves is theirs,
+ * and stays.
  *
  * `limits` are the week's own limits from `planRunWeek` (the long run kept
  * clear of a race early next week, no run the day before race day). A hard
@@ -183,7 +184,7 @@ export function withRuns(plan: WeeklyPlan, runWeek: PlanRun[], answers: Onboardi
   const runner = answers.runner;
   if (!runner) return { plan, unplaced: [], compromises: [] };
 
-  const lifts = stripRuns(plan).days.flatMap((d) => withoutCardio(d, (c) => !c.run) ?? []);
+  const lifts = stripRuns(plan).days.flatMap((d) => withoutCardio(d, (c) => !c.run && !c.own) ?? []);
   const strength = lifts.filter((d) => d.exercises.length > 0);
   const toPlace = done ? done.rest : runWeek;
   // Race day only overrides a blackout in the week that has the race.
@@ -202,7 +203,7 @@ export function withRuns(plan: WeeklyPlan, runWeek: PlanRun[], answers: Onboardi
     const at = days.findIndex((d) => d.dayOfWeek === dayOfWeek);
     if (at < 0) days.push({ id: `day-${dayOfWeek}`, dayOfWeek, title: item.name, exercises: [], cardio: [item] });
     // A second run on a day that is only runs (both were done that day): the day is no longer named after the first one.
-    else days[at] = { ...days[at], ...(days[at].exercises.length ? {} : { title: 'Two runs' }), cardio: [...(days[at].cardio ?? []), item] };
+    else days[at] = { ...days[at], ...(isRunOnlyDay(days[at]) ? { title: 'Two runs' } : {}), cardio: [...(days[at].cardio ?? []), item] };
   }
   days.sort((a, b) => a.dayOfWeek - b.dayOfWeek);
   return { plan: { ...plan, days }, unplaced, leftOff, compromises };
@@ -231,19 +232,19 @@ export function replaceRuns(plan: WeeklyPlan, answers: OnboardingAnswers | null 
 const runSpot = (p: { run: PlanRun; dayOfWeek: number }) => `${p.dayOfWeek}:${p.run.kind}`;
 
 /**
- * On days that have a run, the run is the only cardio. Days without a run
+ * On days that have a run, the run is the only cardio, but for what the person added. Days without a run
  * are left alone. (`withRuns` goes further for a runner and takes every other
  * cardio item off the week.)
  */
 export function runsReplaceCardio(plan: WeeklyPlan): WeeklyPlan {
-  if (!plan.days.some((d) => hasRun(d) && (d.cardio ?? []).some((c) => !c.run))) return plan;
-  return { ...plan, days: plan.days.map((d) => (hasRun(d) ? { ...d, cardio: (d.cardio ?? []).filter((c) => c.run) } : d)) };
+  if (!plan.days.some((d) => hasRun(d) && (d.cardio ?? []).some((c) => !c.run && !c.own))) return plan;
+  return { ...plan, days: plan.days.map((d) => (hasRun(d) ? { ...d, cardio: (d.cardio ?? []).filter((c) => c.run || c.own) } : d)) };
 }
 
-// ---------- Changes made on the Plan tab ----------
+// ---------- Changes made on the Plans tab ----------
 
 /**
- * What to save when a day is blacked out or brought back on the Plan tab:
+ * What to save when a day is blacked out or brought back on the Plans tab:
  * the answers with the new blacked-out days, and the plan with the runs
  * placed again around them (null when the plan does not change). Runs never
  * sit on a blacked-out day. A run already done this week is left where it
@@ -263,7 +264,7 @@ export function withBlackouts(
 }
 
 /**
- * What to save when the lifting days are changed on the Plan tab. With the
+ * What to save when the lifting days are changed on the Plans tab. With the
  * same number of days the workouts move to the days picked and a runner's
  * runs are placed around them again (done runs stay where they were done).
  * A different number of days needs new workouts: `plan` is then null and the
@@ -276,7 +277,7 @@ export function withLiftDays(
   today: Date,
   sessions: WorkoutSession[],
 ): { answers: OnboardingAnswers; plan: WeeklyPlan | null } {
-  const next: OnboardingAnswers = { ...answers, daysPerWeek: picks.length as OnboardingAnswers['daysPerWeek'], trainingDays: picks };
+  const next: OnboardingAnswers = { ...answers, daysPerWeek: Math.max(2, picks.length) as OnboardingAnswers['daysPerWeek'], trainingDays: picks };
   if (picks.length !== scheduleDays(plan).length) return { answers: next, plan: null };
   return { answers: next, plan: replaceRuns(moveDays(plan, picks), next, today, sessions).plan };
 }

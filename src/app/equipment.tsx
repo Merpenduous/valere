@@ -5,13 +5,15 @@ import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
+import { PlanQuestion } from '@/components/plan-question';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { KIND_LABEL, mergeEquipment, toSaved } from '@/lib/equipment';
 import { getPhoto } from '@/lib/equipment-scan';
+import { hasWorkouts } from '@/lib/keep-plan';
 import { generatePlan } from '@/lib/plan-service';
-import type { OnboardingAnswers, ScannedEquipment, ScannedExercise, ScanResult } from '@/lib/types';
+import type { OnboardingAnswers, ScannedEquipment, ScannedExercise, ScanResult, WeeklyPlan } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
 function ExerciseLine({ e }: { e: ScannedExercise }) {
@@ -42,6 +44,8 @@ export default function EquipmentScreen() {
   const [saving, setSaving] = useState(false);
   const [savedNote, setSavedNote] = useState<string | null>(null);
   const [rebuilding, setRebuilding] = useState(false);
+  // The plan a new one would replace, while the person is being asked about it.
+  const [replacing, setReplacing] = useState<WeeklyPlan | null>(null);
 
   if (loading && !profile) return <Loading />;
   const answers = profile?.answers ?? null;
@@ -118,15 +122,23 @@ export default function EquipmentScreen() {
     }
   }
 
+  async function build(from: OnboardingAnswers) {
+    // A runner's runs already done this week keep their day in the new plan.
+    const sessions = from.runner ? await store.listSessions() : [];
+    await store.savePlan(await generatePlan(from, store.social, sessions));
+    setReplacing(null);
+    router.navigate('/plan');
+  }
+
+  /** With a plan already there, ask before its workouts are replaced. */
   async function rebuild() {
     if (!answers) return;
     setRebuilding(true);
     setError(null);
     try {
-      // A runner's runs already done this week keep their day in the new plan.
-      const sessions = answers.runner ? await store.listSessions() : [];
-      await store.savePlan(await generatePlan(answers, store.social, sessions));
-      router.navigate('/plan');
+      const current = await store.getPlan();
+      if (hasWorkouts(current)) setReplacing(current);
+      else await build(answers);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not build a new plan. Try again.');
     } finally {
@@ -241,6 +253,25 @@ export default function EquipmentScreen() {
           loading={rebuilding}
           disabled={busy !== null || saving}
           onPress={rebuild}
+        />
+      ) : null}
+
+      {replacing ? (
+        <PlanQuestion
+          title="Replace your workouts?"
+          intro="A plan with your gym takes the place of the one you have now."
+          current={replacing}
+          limitations={answers.limitations}
+          choices={[
+            {
+              label: 'Build new workouts',
+              lines: ['Val writes new workouts that use the gear you scanned. They replace the ones you have, and any exercises you swapped.'],
+              working: 'Val is writing your workouts. This can take a minute.',
+              run: () => build(answers),
+            },
+          ]}
+          cancel="Keep the plan I have"
+          onClose={() => setReplacing(null)}
         />
       ) : null}
     </Screen>

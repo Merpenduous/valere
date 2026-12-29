@@ -2,35 +2,30 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { DeletePlan, DeleteWorkout } from '@/components/delete-plan';
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
+import { NoPlan } from '@/components/no-plan';
+import { buildChoice, PlanQuestion } from '@/components/plan-question';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { planCardioLabel } from '@/lib/cardio';
-import { alternativeFor, blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, mondayOf, replaceExercise, scheduleDays, todaysDay } from '@/lib/plan';
-import { generatePlan } from '@/lib/plan-service';
-import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote, withBlackouts, withLiftDays } from '@/lib/run-plan';
+import { planCardioDetail, planGoal, plannedKind } from '@/lib/cardio';
+import { plannedRunUnderWay, RUN_UNDER_WAY } from '@/lib/delete-plan';
+import { hasWorkouts } from '@/lib/keep-plan';
+import { alternativeFor, DAY_NAMES, isRunOnlyDay, mondayOf, replaceExercise, todaysDay } from '@/lib/plan';
+import { canAddTo } from '@/lib/own-exercises';
+import { cardioInOrder } from '@/lib/plan-cardio';
+import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote } from '@/lib/run-plan';
 import { runLabel } from '@/lib/run-program';
-import type { OnboardingAnswers, PlanDay } from '@/lib/types';
+import type { PlanCardio, PlanDay } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 import { runDraftDayId } from '@/lib/run-draft';
 import { pausedDays } from '@/lib/workout-draft';
 import { weekCount } from '@/lib/you';
 
-const SHORT = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 /** Said once under a run that was logged but stopped well short. It never scolds. */
 const RUN_STARTED_NOTE = 'You logged part of this run. It is still here if you want another go.';
-
-function listDays(days: number[]): string {
-  const names = days.map((d) => DAY_NAMES[d]);
-  return names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-}
-
-function weekLabel(iso: string): string {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
 
 export default function PlanScreen() {
   const store = useStore();
@@ -40,54 +35,56 @@ export default function PlanScreen() {
     const week = await ensureRunWeek(store, new Date(), { profile, plan, sessions }).catch(() => null);
     return { plan: week ? week.plan : plan, sessions, profile: week ? week.profile : profile };
   });
-  const [rebuilding, setRebuilding] = useState(false);
+  // Asked before a fresh plan takes the place of the workouts on this one.
+  const [asking, setAsking] = useState(false);
+  // The workout, or the whole plan, being asked about before it is deleted.
+  const [deleting, setDeleting] = useState<PlanDay | 'plan' | null>(null);
+  // The delete button that can't do anything yet, because a planned run is under way: said right under it.
+  const [blocked, setBlocked] = useState<string | null>(null);
+  // What was just deleted.
+  const [note, setNote] = useState<string | null>(null);
   const [swapping, setSwapping] = useState<string | null>(null);
+  // The workouts tapped open. Each starts closed: its day, its name, and the way to start the next one.
+  const [opened, setOpened] = useState<string[]>([]);
   // What the last swap did, shown under its day. `swapped` is the move that came in, so its guide is one tap away.
   const [swapNote, setSwapNote] = useState<{ dayId: string; text: string; swapped?: { name: string; cue: string } } | null>(null);
-  // Editing which weekdays the plan uses.
-  const [picks, setPicks] = useState<number[] | null>(null);
-  const [savingDays, setSavingDays] = useState(false);
-  const [dayNote, setDayNote] = useState<string | null>(null);
-  // Shown right away while a blackout change saves.
-  const [pendingBlackouts, setPendingBlackouts] = useState<number[] | null>(null);
 
   if (loading && !data) return <Loading />;
-  // Cardio that isn't on the plan (a walk on a rest day, a bike ride) is logged from here, plan or no plan.
-  const logCardio = (style?: { flex: number }) => (
-    <Button
-      label="Log cardio"
-      variant="outline"
-      icon={<Icon name="plus" color={colors.blue} size={18} />}
-      accessibilityHint="Add a treadmill, bike, rower or other cardio session you did, on any day."
-      onPress={() => router.push('/cardio')}
-      style={style}
-    />
-  );
   const plan = data?.plan;
   if (!plan) {
+    const before = data?.profile?.answers;
     return (
-      <Screen tab={{ label: 'Plan', icon: 'plan' }}>
-        <Text style={type.display}>Your plan</Text>
-        <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
-        <Button label="Set up my plan" onPress={() => router.push('/onboarding')} />
-        {logCardio()}
+      <Screen tab={{ label: 'Plans', icon: 'plan' }}>
+        <Text style={type.display} accessibilityRole="header">
+          Plans
+        </Text>
+        <Said>{note}</Said>
+        {data && before ? (
+          <NoPlan
+            answers={before}
+            sessions={data.sessions}
+            onPlan={async () => {
+              setNote(null);
+              await reload();
+            }}
+          />
+        ) : (
+          <>
+            <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
+            {data ? <Button label="Set up my plan" onPress={() => router.push('/onboarding')} /> : <Button label="Try again" variant="outline" onPress={reload} />}
+          </>
+        )}
       </Screen>
     );
   }
 
   const thisWeek = mondayOf(new Date());
-  // Cardio logged on its own (a walk on a rest day) is extra, not one of the plan's days.
+  // Cardio logged on its own and anything logged on the spot is extra, not one of the plan's days.
   const doneThisWeek = (data?.sessions ?? []).filter(
-    (s) => s.finishedAt && mondayOf(new Date(s.startedAt)) === thisWeek && (s.sets.length > 0 || s.planDayId !== null),
+    (s) => s.finishedAt && mondayOf(new Date(s.startedAt)) === thisWeek && !s.extra && (s.sets.length > 0 || s.planDayId !== null),
   );
   const doneDayIds = new Set(doneThisWeek.map((s) => s.planDayId));
   const today = todaysDay(plan);
-  const todayDow = (new Date().getDay() + 6) % 7;
-  // The lifting schedule: every day but the ones that are only a run.
-  const liftDays = scheduleDays(plan);
-  const planDays = new Set(liftDays.map((d) => d.dayOfWeek));
-  const runDays = new Set(plan.days.filter(hasRun).map((d) => d.dayOfWeek));
-  const running = runDays.size > 0;
   const now = new Date();
   const sessions = data?.sessions ?? [];
   const count = weekCount(plan, sessions, now);
@@ -96,80 +93,32 @@ export default function PlanScreen() {
   const pausedDayIds = data ? pausedDays(store.userId, store.userId, plan.days) : [];
   const pausedRunDayId = data ? runDraftDayId(store.userId, store.userId) : null;
   const answers = data?.profile?.answers ?? null;
-  const blackouts = pendingBlackouts ?? blackoutsOf(answers);
-  const blocked = new Set(blackouts);
-  const editing = picks !== null;
-  const stillPlanned = liftDays.map((d) => d.dayOfWeek).filter((d) => blocked.has(d));
   const runNote = runWeekNote(plan, answers, now, sessions);
 
-  async function saveAnswers(next: OnboardingAnswers) {
-    await store.saveProfile(data?.profile?.displayName ?? '', next);
+  /** Nothing is deleted here: this opens the question. */
+  function ask(what: PlanDay | 'plan') {
+    setNote(null);
+    const running = plannedRunUnderWay(store.userId);
+    setBlocked(running ? (what === 'plan' ? what : what.id) : null);
+    if (!running) setDeleting(what);
   }
-
-  async function toggleBlackout(dow: number) {
-    if (!answers) return;
-    const adding = !blocked.has(dow);
-    if (adding && 7 - blackouts.length - 1 < MIN_OPEN_DAYS) {
-      setDayNote(`Keep at least ${MIN_OPEN_DAYS} days open to train.`);
-      return;
-    }
-    const next = adding ? [...blackouts, dow].sort((a, b) => a - b) : blackouts.filter((d) => d !== dow);
-    setDayNote(null);
-    setPendingBlackouts(next);
-    if (adding && picks?.includes(dow)) setPicks(picks.filter((d) => d !== dow));
-    try {
-      // Runs never sit on a blacked-out day, so the ones still to do are placed again right away.
-      // A run already done this week stays where it was done.
-      const edit = withBlackouts(plan, answers, next, new Date(), sessions);
-      await saveAnswers(edit.answers);
-      if (edit.plan) await store.savePlan(edit.plan);
+  const lifting = hasWorkouts(plan);
+  const about = {
+    plan,
+    answers,
+    sessions,
+    onDone: async (said: string) => {
+      setDeleting(null);
+      setSwapNote(null);
       await reload();
-    } catch {
-      setDayNote('Could not save that. Try again.');
-    } finally {
-      setPendingBlackouts(null);
-    }
-  }
-
-  function togglePick(dow: number) {
-    if (!picks) return;
-    if (blocked.has(dow)) {
-      setDayNote(`${DAY_NAMES[dow]} is blacked out. Long-press it to bring it back.`);
-      return;
-    }
-    setDayNote(null);
-    setPicks(picks.includes(dow) ? picks.filter((d) => d !== dow) : [...picks, dow].sort((a, b) => a - b));
-  }
-
-  async function saveDays() {
-    if (!plan || !picks || !answers || picks.length < 2 || picks.length > 5) return;
-    setSavingDays(true);
-    setDayNote(null);
-    try {
-      // Same number of days: keep the workouts and move them. A new count needs new workouts.
-      // Only the lifting days move; a runner's runs are then placed around them again.
-      const edit = withLiftDays(plan, answers, picks, new Date(), sessions);
-      await saveAnswers(edit.answers);
-      await store.savePlan(edit.plan ?? (await generatePlan(edit.answers, store.social, sessions)));
-      setPicks(null);
-      await reload();
-    } catch {
-      setDayNote('Could not save your days. Try again.');
-    } finally {
-      setSavingDays(false);
-    }
-  }
-
-  async function rebuild() {
-    if (!answers) return;
-    setRebuilding(true);
-    try {
-      await store.savePlan(await generatePlan(answers, store.social, sessions));
-      await reload();
-    } finally {
-      setRebuilding(false);
-    }
-  }
+      setNote(said);
+    },
+    onClose: () => {
+      setDeleting(null);
+      // It may be closed because the plan was changed on another phone.
+      void reload();
+    },
+  };
 
   async function swap(day: PlanDay, index: number) {
     if (!plan || !answers) return;
@@ -193,125 +142,36 @@ export default function PlanScreen() {
   }
 
   return (
-    <Screen tab={{ label: 'Plan', icon: 'plan' }}>
-      <View style={styles.headRow}>
-        <View>
-          <Text style={type.small}>Week of {weekLabel(thisWeek)}</Text>
-          <Text style={type.display} accessibilityRole="header">
-            Your plan
-          </Text>
-        </View>
-        <View style={{ alignItems: 'flex-end', gap: space.sm }}>
-          <Text style={{ color: colors.green, fontWeight: '700' }}>
-            {count.done > count.planned ? `${count.done} done` : `${count.done} of ${count.planned} done`}
-          </Text>
-        </View>
+    <Screen tab={{ label: 'Plans', icon: 'plan' }}>
+      <View>
+        <Text style={type.display} accessibilityRole="header">
+          Plans
+        </Text>
+        <Text style={{ color: colors.green, fontWeight: '700' }}>
+          {count.done > count.planned ? `${count.done} done` : `${count.done} of ${count.planned} done`} this week
+        </Text>
       </View>
 
-      <View style={styles.week} accessibilityLabel={`Training days: ${plan.days.map((d) => DAY_NAMES[d.dayOfWeek]).join(', ')}`}>
-        {SHORT.map((d, i) => {
-          const isToday = i === todayDow;
-          const off = blocked.has(i);
-          const train = editing ? picks.includes(i) : planDays.has(i);
-          const run = !editing && runDays.has(i);
-          const lit = isToday && !editing && !off;
-          return (
-            <Pressable
-              key={i}
-              accessibilityRole="button"
-              accessibilityLabel={`${DAY_NAMES[i]}${off ? ', blacked out' : train && run ? ', lifting and run day' : train ? ', training day' : run ? ', run day' : ''}`}
-              accessibilityState={{ selected: train }}
-              accessibilityHint={
-                answers ? `${editing ? 'Tap to add or remove. ' : ''}Long-press to ${off ? 'bring this day back' : 'black out this day for new plans'}.` : undefined
-              }
-              accessibilityActions={answers ? [{ name: 'longpress', label: off ? 'Bring day back' : 'Black out day' }] : undefined}
-              onAccessibilityAction={() => toggleBlackout(i)}
-              onPress={editing ? () => togglePick(i) : undefined}
-              onLongPress={answers ? () => toggleBlackout(i) : undefined}
-              delayLongPress={350}
-              style={({ pressed }) => [
-                styles.day,
-                run && { borderColor: colors.green },
-                train && { borderColor: colors.blue },
-                editing && train && { backgroundColor: colors.blueSoft },
-                lit && { backgroundColor: colors.blue, borderColor: colors.blue },
-                off && styles.dayOff,
-                off && isToday && { borderColor: colors.blue },
-                pressed && { opacity: 0.7 },
-              ]}>
-              <Text
-                style={[
-                  { fontWeight: '700', color: lit || off ? '#FFFFFF' : colors.ink },
-                  off && { textDecorationLine: 'line-through', opacity: 0.6 },
-                ]}>
-                {d}
-              </Text>
-              {off ? (
-                <Text style={styles.offTag}>OFF</Text>
-              ) : (
-                <View style={styles.dots}>
-                  {train || !run ? <View style={[styles.dot, { backgroundColor: lit ? '#FFFFFF' : train ? colors.orange : 'transparent' }]} /> : null}
-                  {run ? <View style={[styles.dot, { backgroundColor: lit ? '#FFFFFF' : colors.green }]} /> : null}
-                </View>
-              )}
-            </Pressable>
-          );
-        })}
-      </View>
-      {editing ? (
-        <Text style={type.small}>
-          {picks.length < 2
-            ? `Pick at least 2 days (${picks.length} picked).`
-            : picks.length > 5
-              ? `Pick up to 5 days (${picks.length} picked).`
-              : picks.length === liftDays.length
-                ? `${picks.length} days. Your workouts move to the days you picked.`
-                : `${picks.length} days. Val will build new workouts for ${picks.length} days a week.`}
-          {answers?.runner ? ' These are your lifting days. Your runs are placed around them.' : ''}
-        </Text>
-      ) : answers ? (
-        <Text style={type.small}>
-          {blackouts.length
-            ? `${listDays(blackouts)} ${blackouts.length === 1 ? 'is' : 'are'} blacked out, so new plans skip ${blackouts.length === 1 ? 'it' : 'them'}. Long-press to undo.`
-            : 'Long-press a day to black it out. New plans will leave it out.'}
-          {stillPlanned.length ? ` This week still has ${listDays(stillPlanned)}; tap Edit days to move ${stillPlanned.length === 1 ? 'it' : 'them'}.` : ''}
-        </Text>
-      ) : null}
-      {running && !editing ? <Text style={type.small}>Orange dots are lifting days. Green dots are runs.</Text> : null}
-      {dayNote ? <Text style={[type.small, { color: colors.ink }]}>{dayNote}</Text> : null}
-      {editing ? (
-        <View style={styles.editRow}>
-          <Button label="Cancel" variant="outline" onPress={() => { setPicks(null); setDayNote(null); }} style={{ flex: 1 }} />
-          <Button
-            label="Save days"
-            loading={savingDays}
-            disabled={picks.length < 2 || picks.length > 5}
-            onPress={saveDays}
-            style={{ flex: 1 }}
-          />
-        </View>
-      ) : (
-        // The week's own actions sit right under the week: move the days, or add cardio that isn't on the plan.
-        <View style={styles.editRow}>
-          {answers ? (
-            <Button
-              label="Edit days"
-              variant="ghost"
-              accessibilityHint={running ? 'Choose which days of the week you lift. Your runs are placed around them.' : 'Choose which days of the week you train.'}
-              onPress={() => {
-                setDayNote(null);
-                setPicks(liftDays.map((day) => day.dayOfWeek).filter((day) => !blocked.has(day)).sort((a, b) => a - b));
-              }}
-              style={{ flex: 1 }}
-            />
-          ) : null}
-          {logCardio({ flex: 1 })}
-        </View>
-      )}
-
+      <Said>{note}</Said>
       {runNote ? <Tip>{runNote}</Tip> : null}
 
-      <CoachCard title={plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
+      <CoachCard title={!lifting ? 'Just your runs for now' : plan.own ? 'Your own plan' : plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
+      <View style={styles.pair}>
+        <Button
+          label="Saved plans"
+          variant="outline"
+          accessibilityHint="Save the plan you have now, or use one you saved before."
+          onPress={() => router.push('/saved-plans')}
+          style={styles.half}
+        />
+        <Button
+          label="Check a plan"
+          variant="outline"
+          accessibilityHint="Put in a plan of your own, and Val says if it fits your goal."
+          onPress={() => router.push('/check-plan')}
+          style={styles.half}
+        />
+      </View>
 
       {plan.days.map((day) => {
         const isNext = today?.day.id === day.id;
@@ -327,60 +187,122 @@ export default function PlanScreen() {
         const runPaused = pausedRunDayId === day.id;
         // A day that is only a run starts the run; every other day starts the workout.
         const open = () => router.push(lifts || !withRun ? { pathname: '/workout', params: { day: day.id } } : runRoute(day.id));
+        const isOpen = opened.includes(day.id);
+        const label = `${isNext && today?.isToday ? 'TODAY · ' : isNext ? 'NEXT · ' : ''}${DAY_NAMES[day.dayOfWeek].toUpperCase()}${done ? ' · DONE' : partDone}`;
+        const cardio = cardioInOrder(day);
+        const cardioRow = ({ c, i }: { c: PlanCardio; i: number }) => {
+          // Each run on the day has its own tick (a day has two only when two were done on it).
+          const tick = c.run ? (dp?.runs[runIndex(day, i)] ?? 'open') : null;
+          return (
+            <View key={`cardio-${i}`} style={styles.exRow}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
+                <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioDetail(c)}</Text>
+                {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
+                {plannedKind(c).name ? null : <HowToLink machine={c.machine} name={c.name} cue={c.cue} />}
+              </View>
+              <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
+                {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : planGoal(c)}
+              </Text>
+              {c.run ? null : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Change ${c.name}`}
+                  accessibilityHint="Changes its time or distance, moves it, or takes it out."
+                  onPress={() => router.push({ pathname: '/plan-cardio', params: { day: day.id, index: String(i) } })}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.edit, pressed && { opacity: 0.6 }]}>
+                  <Text style={[type.small, styles.link]}>Edit</Text>
+                </Pressable>
+              )}
+            </View>
+          );
+        };
         return (
           <Card key={day.id} highlight={isNext && !done}>
-            <Text style={[type.label, isNext && { color: colors.blue }]}>
-              {isNext && today?.isToday ? 'TODAY · ' : isNext ? 'NEXT · ' : ''}
-              {DAY_NAMES[day.dayOfWeek].toUpperCase()}
-              {done ? ' · DONE' : partDone}
-            </Text>
-            <Text style={type.title}>{day.title}</Text>
-            {day.exercises.map((e, i) => (
-              <View key={`${i}-${e.name}`} style={styles.exRow}>
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[type.body, { fontWeight: '600' }]}>{e.name}</Text>
-                  <Text style={type.small}>{e.startWeightLb === null ? 'Bodyweight' : `Start: ${e.startWeightLb} lb`}</Text>
-                  <HowToLink name={e.name} cue={e.cue} />
-                </View>
-                <Text style={[type.small, { fontWeight: '700' }]}>
-                  {e.sets} × {e.reps}
-                  {e.timed ? ' sec' : ''}
-                </Text>
-                {data?.profile?.answers ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`${label.toLowerCase().replaceAll(' ·', ',')}, ${day.title}`}
+              accessibilityState={{ expanded: isOpen }}
+              accessibilityHint={isOpen ? 'Closes it.' : 'Shows what’s in it.'}
+              onPress={() => setOpened(isOpen ? opened.filter((id) => id !== day.id) : [...opened, day.id])}
+              style={({ pressed }) => [styles.head, pressed && { opacity: 0.6 }]}>
+              <View style={styles.headText}>
+                <Text style={[type.label, isNext && { color: colors.blue }]}>{label}</Text>
+                <Text style={type.title}>{day.title}</Text>
+              </View>
+              <View style={isOpen && styles.turned}>
+                <Icon name="right" color={colors.muted} size={22} />
+              </View>
+            </Pressable>
+            {isOpen ? (
+              <>
+                {cardio.before.map(cardioRow)}
+                {day.exercises.map((e, i) => (
+                  <View key={`${i}-${e.name}`} style={styles.exRow}>
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text style={[type.body, { fontWeight: '600' }]}>{e.name}</Text>
+                      <Text style={type.small}>{e.startWeightLb === null ? 'Bodyweight' : e.startWeightLb === 0 ? 'Your exercise' : `Start: ${e.startWeightLb} lb`}</Text>
+                      <HowToLink name={e.name} cue={e.cue} />
+                    </View>
+                    <Text style={[type.small, { fontWeight: '700' }]}>
+                      {e.sets} × {e.reps}
+                      {e.timed ? ' sec' : ''}
+                    </Text>
+                    {e.own ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Change ${e.name}`}
+                        accessibilityHint="Changes its sets and reps, or takes it out."
+                        onPress={() => router.push({ pathname: '/plan-exercise', params: { day: day.id, index: String(i) } })}
+                        hitSlop={8}
+                        style={({ pressed }) => [styles.edit, pressed && { opacity: 0.6 }]}>
+                        <Text style={[type.small, styles.link]}>Edit</Text>
+                      </Pressable>
+                    ) : data?.profile?.answers ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`Swap ${e.name} for a similar exercise`}
+                        disabled={swapping !== null}
+                        onPress={() => swap(day, i)}
+                        hitSlop={8}
+                        style={({ pressed }) => [styles.swap, (pressed || swapping === `${day.id}:${i}`) && { opacity: 0.5 }]}>
+                        <Icon name="swap" color={colors.blue} size={18} />
+                      </Pressable>
+                    ) : null}
+                  </View>
+                ))}
+                {cardio.after.map(cardioRow)}
+                {canAddTo(day) ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={`Swap ${e.name} for a similar exercise`}
-                    disabled={swapping !== null}
-                    onPress={() => swap(day, i)}
-                    hitSlop={8}
-                    style={({ pressed }) => [styles.swap, (pressed || swapping === `${day.id}:${i}`) && { opacity: 0.5 }]}>
-                    <Icon name="swap" color={colors.blue} size={18} />
+                    accessibilityLabel={`Add an exercise to ${day.title}`}
+                    accessibilityHint="Puts weights or cardio in this workout every week. The rest stays as it is."
+                    onPress={() => router.push({ pathname: '/add-exercise', params: { day: day.id } })}
+                    style={({ pressed }) => [styles.add, pressed && { opacity: 0.6 }]}>
+                    <Icon name="plus" color={colors.blue} size={18} />
+                    <Text style={[type.body, styles.link]}>Add exercise</Text>
                   </Pressable>
                 ) : null}
-              </View>
-            ))}
-            {(day.cardio ?? []).map((c, i) => {
-              // Each run on the day has its own tick (a day has two only when two were done on it).
-              const tick = c.run ? (dp?.runs[runIndex(day, i)] ?? 'open') : null;
-              return (
-                <View key={`cardio-${i}`} style={styles.exRow}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={[type.body, { fontWeight: '600' }]}>{c.run ? runLabel(c.run) : c.name}</Text>
-                    <Text style={type.small}>{c.run ? runRowLabel(c) : planCardioLabel(c)}</Text>
-                    {tick === 'started' ? <Text style={type.small}>{RUN_STARTED_NOTE}</Text> : null}
-                    <HowToLink machine={c.machine} name={c.name} cue={c.cue} />
+                {isRunOnlyDay(day) ? null : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${DAY_NAMES[day.dayOfWeek]}’s ${day.title}`}
+                    accessibilityHint="Asks first. Your history stays."
+                    onPress={() => ask(day)}
+                    style={({ pressed }) => [styles.add, pressed && { opacity: 0.6 }]}>
+                    <Icon name="close" color={colors.crest} size={18} />
+                    <Text style={[type.body, styles.remove]}>Delete this workout</Text>
+                  </Pressable>
+                )}
+                <Said>{blocked === day.id ? RUN_UNDER_WAY : null}</Said>
+                {swapNote?.dayId === day.id ? (
+                  <View style={styles.swapNote} accessibilityLiveRegion="polite">
+                    <Text style={[type.small, { flexShrink: 1 }]}>{swapNote.text}</Text>
+                    {swapNote.swapped ? <HowToLink name={swapNote.swapped.name} cue={swapNote.swapped.cue} /> : null}
                   </View>
-                  <Text style={[type.small, { fontWeight: '700' }, tick === 'done' ? { color: colors.green } : null]}>
-                    {c.run ? (tick === 'done' ? 'RUN · DONE' : tick === 'started' ? 'RUN · STARTED' : 'RUN') : 'CARDIO'}
-                  </Text>
-                </View>
-              );
-            })}
-            {swapNote?.dayId === day.id ? (
-              <View style={styles.swapNote} accessibilityLiveRegion="polite">
-                <Text style={[type.small, { flexShrink: 1 }]}>{swapNote.text}</Text>
-                {swapNote.swapped ? <HowToLink name={swapNote.swapped.name} cue={swapNote.swapped.cue} /> : null}
-              </View>
+                ) : null}
+              </>
             ) : null}
             {isNext || paused ? (
               <Button
@@ -404,7 +326,7 @@ export default function PlanScreen() {
                 style={{ marginTop: space.sm }}
               />
             ) : null}
-            {(isNext || paused) && lifts && withRun ? (
+            {(isOpen || runPaused) && (isNext || paused) && lifts && withRun ? (
               <Button
                 label={runPaused ? 'Resume run' : dp?.run ? 'Run it again' : runStarted ? 'Have another go' : 'Start run'}
                 variant="outline"
@@ -413,7 +335,7 @@ export default function PlanScreen() {
                 onPress={() => router.push(runRoute(day.id))}
               />
             ) : null}
-            {(isNext || paused) && store.social && (lifts || !withRun) ? (
+            {isOpen && (isNext || paused) && store.social && (lifts || !withRun) ? (
               <Button
                 label="Start with partners"
                 variant="outline"
@@ -421,7 +343,7 @@ export default function PlanScreen() {
                 onPress={() => router.push({ pathname: '/group-log', params: { day: day.id } })}
               />
             ) : null}
-            {isNext || paused ? null : (
+            {!isOpen || isNext || paused ? null : (
               <Button
                 label="Start this one instead"
                 variant="ghost"
@@ -445,30 +367,52 @@ export default function PlanScreen() {
         accessibilityHint={answers?.runner ? 'Change or stop your running program.' : 'Add a running program around your lifting days.'}
         onPress={() => router.push('/runner')}
       />
-      <Button label="Ask Val for a fresh plan" variant="outline" loading={rebuilding} onPress={rebuild} />
+      {answers ? <Button label={lifting ? 'Ask Val for a fresh plan' : 'Ask Val for new workouts'} variant="outline" onPress={() => setAsking(true)} /> : null}
+      <Button label="Delete my plan" variant="danger" accessibilityHint="Asks first. Your history stays." onPress={() => ask('plan')} />
+      <Said>{blocked === 'plan' ? RUN_UNDER_WAY : null}</Said>
+
+      {asking && answers ? (
+        <PlanQuestion
+          title={lifting ? 'Replace your workouts?' : 'Get new workouts?'}
+          intro={lifting ? 'A fresh plan takes the place of the one you have now.' : 'They go on your week with your runs around them.'}
+          current={lifting ? plan : null}
+          limitations={answers.limitations}
+          choices={[
+            buildChoice(store, { displayName: data?.profile?.displayName ?? '', answers }, answers, sessions, async () => {
+              setAsking(false);
+              setNote(null);
+              await reload();
+            }, lifting),
+          ]}
+          cancel={lifting ? 'Keep the plan I have' : 'Not now'}
+          onClose={() => setAsking(false)}
+        />
+      ) : null}
+      {deleting === 'plan' ? <DeletePlan {...about} /> : deleting ? <DeleteWorkout day={deleting} {...about} /> : null}
     </Screen>
   );
 }
 
+/** What was just deleted, or why it can't be yet, read out as it appears. */
+function Said({ children }: { children: string | null }) {
+  return children ? (
+    <View accessibilityLiveRegion="polite">
+      <Tip>{children}</Tip>
+    </View>
+  ) : null;
+}
+
 const styles = StyleSheet.create({
-  headRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' },
-  week: { flexDirection: 'row', gap: 6 },
-  day: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: colors.card,
-    borderWidth: 1,
-    borderColor: colors.line,
-  },
+  pair: { flexDirection: 'row', gap: space.sm },
+  half: { flex: 1 },
+  head: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.md },
+  headText: { flex: 1, minWidth: 0, gap: 2 },
+  turned: { transform: [{ rotate: '90deg' }] },
+  add: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.sm, borderTopWidth: 1, borderTopColor: colors.line },
+  edit: { minHeight: 36, minWidth: 36, alignItems: 'center', justifyContent: 'center' },
+  link: { color: colors.blue, fontWeight: '700' },
+  remove: { color: colors.crest, fontWeight: '700' },
   swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft },
   swapNote: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: 4 },
-  dots: { flexDirection: 'row', gap: 3 },
-  dot: { width: 6, height: 6, borderRadius: 3 },
-  dayOff: { backgroundColor: colors.ink, borderColor: colors.ink },
-  offTag: { fontSize: 8, lineHeight: 10, fontWeight: '800', color: '#FFFFFF', letterSpacing: 0.5, marginTop: -2 },
-  editRow: { flexDirection: 'row', gap: space.sm },
   exRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },
 });

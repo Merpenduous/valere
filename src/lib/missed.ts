@@ -46,13 +46,14 @@ function liftsLogged(day: PlanDay, week: WorkoutSession[]): boolean {
  * training days were moved. Each covers one day: the plan day on the date it
  * was done, or else the earliest day still open. Without this, someone who
  * lifted with a friend on Monday would be told Monday is still waiting.
+ * Something logged on the spot is not a workout, so it covers none.
  */
 function coveredByOthers(plan: WeeklyPlan, week: WorkoutSession[], open: PlanDay[], now: Date): Set<string> {
   const ids = new Set(plan.days.map((d) => d.id));
   const covered = new Set<string>();
   const today = weekdayOf(now);
   for (const s of week) {
-    if (!s.sets.length || (s.planDayId !== null && ids.has(s.planDayId))) continue;
+    if (!s.sets.length || s.extra || (s.planDayId !== null && ids.has(s.planDayId))) continue;
     const on = weekdayOf(new Date(s.startedAt));
     // It was today's own workout, logged another way: it says nothing about an earlier day.
     if (on === today && plan.days.some((d) => d.dayOfWeek === today && d.exercises.length > 0 && !liftsLogged(d, week))) continue;
@@ -70,7 +71,7 @@ function planHadBegun(plan: WeeklyPlan, date: Date, sessions: WorkoutSession[], 
   if (plan.weekStart < mondayOf(now)) return true;
   return sessions.some((s) => {
     const at = readTime(s.startedAt);
-    return s.finishedAt !== null && at !== null && daysBetween(at, date) > 0;
+    return s.finishedAt !== null && !s.extra && at !== null && daysBetween(at, date) > 0;
   });
 }
 

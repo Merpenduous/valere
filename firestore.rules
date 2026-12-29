@@ -17,9 +17,16 @@ rules_version = '2';
 //     that person can change it.
 //   - Feedback (bugs and ideas) is open to everyone signed in. Each person
 //     gets one vote per item; the totals are kept by a Cloud Function.
+//   - A family space (families/*) is separate from workout groups. Being in one
+//     together shows nobody your workouts, plan, progress or health: members
+//     see the family's name, each other's family nicknames, and what people
+//     choose to post, which is encrypted on their phones: nobody else can
+//     read it, this server included. Its pictures and videos are in Cloud
+//     Storage, guarded by storage.rules.
 // Group membership (groupIds, groups/*) is written only by Cloud Functions.
+// So is who is in a family space, who runs it, and its invite code.
 // familyIds and groups' kind are from before crews and families merged and are
-// no longer read here.
+// no longer read here. They have nothing to do with families/*.
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
@@ -219,6 +226,84 @@ service cloud.firestore {
           && request.resource.data.keys().hasOnly(['uid', 'value'])
           && request.resource.data.uid == voterId
           && request.resource.data.value in [1, -1];
+      }
+    }
+
+    // A family space. memberIds, organizerIds and people (nicknames) are
+    // written only by Cloud Functions. familyInvites, familyJoins and
+    // familyReports have no rule here, so no phone can read or write them.
+    match /families/{familyId} {
+      function family() {
+        return get(/databases/$(database)/documents/families/$(familyId)).data;
+      }
+      function inFamily() {
+        return signedIn() && request.auth.uid in family().memberIds;
+      }
+      function organizes() {
+        return signedIn() && request.auth.uid in family().organizerIds;
+      }
+      // What people post is encrypted on their phones, so its insides can't be
+      // checked here. This checks its size, that it is text a phone encrypted,
+      // and that it uses the family's newest key: not one that someone who has
+      // left still knows.
+      function newestKey() {
+        return family().keyEpoch;
+      }
+      function sealedOk(d, max) {
+        return family().rekey == false && d.epoch == newestKey()
+          && d.body is string && d.body.size() >= 60 && d.body.size() <= max && d.body.matches('^[A-Za-z0-9_-]+$');
+      }
+
+      allow read: if signedIn() && request.auth.uid in resource.data.memberIds;
+      // An organizer may rename the family. Nothing else about it changes from a phone.
+      allow update: if signedIn() && request.auth.uid in resource.data.organizerIds
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name'])
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 40;
+
+      // The invite code, encrypted for the family, for organizers to pass on.
+      match /organizer/invite {
+        allow read: if organizes();
+      }
+
+      // Each phone's public key and its own sealed copy of the family key, and
+      // the chain that opens older posts. Changed only by Cloud Functions.
+      match /phones/{phoneId} {
+        allow read: if inFamily();
+      }
+      match /keys/{epoch} {
+        allow read: if inFamily();
+      }
+
+      match /posts/{postId} {
+        allow read: if inFamily();
+        allow create: if inFamily() && postId.matches('^[A-Za-z0-9]{20}$')
+          && request.resource.data.keys().hasOnly(['authorId', 'epoch', 'body', 'reactions', 'createdAt'])
+          && request.resource.data.authorId == request.auth.uid
+          && sealedOk(request.resource.data, 16000)
+          && request.resource.data.reactions == {}
+          && request.resource.data.createdAt == request.time;
+        // One reaction each: you add, change or take back only your own.
+        allow update: if inFamily()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+          && request.resource.data.reactions.diff(resource.data.reactions).affectedKeys().hasOnly([request.auth.uid])
+          && (!(request.auth.uid in request.resource.data.reactions)
+            || (family().rekey == false
+              && request.resource.data.reactions[request.auth.uid] is string
+              && request.resource.data.reactions[request.auth.uid].size() <= 160
+              && request.resource.data.reactions[request.auth.uid].matches('^' + string(newestKey()) + '[.][A-Za-z0-9_-]+$')));
+        allow delete: if inFamily() && (resource.data.authorId == request.auth.uid || organizes());
+
+        match /comments/{commentId} {
+          allow read: if inFamily();
+          allow create: if inFamily() && commentId.matches('^[A-Za-z0-9]{20}$')
+            && exists(/databases/$(database)/documents/families/$(familyId)/posts/$(postId))
+            && request.resource.data.keys().hasOnly(['authorId', 'epoch', 'body', 'createdAt'])
+            && request.resource.data.authorId == request.auth.uid
+            && sealedOk(request.resource.data, 8000)
+            && request.resource.data.createdAt == request.time;
+          allow delete: if inFamily() && (resource.data.authorId == request.auth.uid || organizes());
+        }
       }
     }
 

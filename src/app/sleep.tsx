@@ -13,21 +13,14 @@ import {
   minutesBetween,
   recentNights,
   sleepSummary,
-  suggestSleep,
-  windowEnd,
-  windowStart,
   type SleepEntry,
   type SleepSuggestion,
 } from '@/lib/sleep';
+import { guessNights } from '@/lib/sleep-guess';
 import { deleteSleep, listSleep, saveSleep } from '@/lib/sleep-store';
 import { useFocusData } from '@/lib/use-async';
 
-import {
-  getScreenEvents,
-  hasScreenEventAccess,
-  openScreenEventSettings,
-  screenEventsSupported,
-} from '../../modules/screen-events';
+import { hasScreenEventAccess, openScreenEventSettings, screenEventsSupported } from '../../modules/screen-events';
 
 const NIGHTS_BACK = 7;
 const STEP_MS = 15 * 60_000;
@@ -62,16 +55,7 @@ export default function SleepScreen() {
     const entries = await listSleep(store);
     const nights = recentNights(Date.now(), NIGHTS_BACK);
     const logged = new Set(entries.map((e) => e.night));
-    let suggestions: SleepSuggestion[] = [];
-    if (supported && hasScreenEventAccess()) {
-      // Read the whole week at once; the raw events stay on this phone.
-      const from = windowStart(nights[nights.length - 1]) - 2 * 3600_000;
-      const events = await getScreenEvents(from, Date.now());
-      suggestions = nights
-        .filter((n) => !logged.has(n))
-        .map((n) => suggestSleep(n, events.filter((e) => e.time <= windowEnd(n))))
-        .filter((s): s is SleepSuggestion => s !== null);
-    }
+    const suggestions = await guessNights(nights.filter((n) => !logged.has(n)));
     return { entries, suggestions, nights };
   });
 

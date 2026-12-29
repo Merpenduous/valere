@@ -5,7 +5,7 @@ import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
 import * as ImagePicker from 'expo-image-picker';
 
 import type { Barcode } from './barcode';
-import { readBarcode } from './barcode-read';
+import { type GrayImage, readBarcode } from './barcode-read';
 import { base64Bytes, jpegToGray } from './photo-pixels';
 import { deleteCopies } from './photo-copies';
 
@@ -34,8 +34,8 @@ async function pixels(uri: string, width: number, height: number, crop: Crop | n
   return jpegToGray(base64Bytes(saved.base64));
 }
 
-/** Take a photo of a barcode (or pick one) and read it. `onPhoto` is called once there is a photo to work on. */
-export async function scanBarcode(source: 'camera' | 'library', onPhoto?: () => void): Promise<BarcodeScan> {
+/** Take a photo of a barcode (or pick one) and read it with `read`. `onPhoto` is called once there is a photo to work on. */
+export async function scanBarcode(source: 'camera' | 'library', onPhoto?: () => void, read: (img: GrayImage) => Barcode | null = readBarcode): Promise<BarcodeScan> {
   if (source === 'camera') {
     const perm = await ImagePicker.requestCameraPermissionsAsync();
     if (!perm.granted) return { kind: 'denied', canAskAgain: perm.canAskAgain };
@@ -50,14 +50,14 @@ export async function scanBarcode(source: 'camera' | 'library', onPhoto?: () => 
     onPhoto?.();
     // Reading keeps the phone busy for a moment, so let the screen say so first.
     await new Promise((r) => setTimeout(r, 60));
-    const whole = readBarcode(await pixels(uri, width, height, null, copies));
+    const whole = read(await pixels(uri, width, height, null, copies));
     if (whole) return { kind: 'found', barcode: whole };
     if (Math.max(width, height) > SIDE * 1.25) {
       // A tag held too far away: look again at just the middle, with nothing shrunk away.
       const w = Math.round(width / 2);
       const h = Math.round(height / 2);
       const crop = { originX: Math.floor((width - w) / 2), originY: Math.floor((height - h) / 2), width: w, height: h };
-      const middle = readBarcode(await pixels(uri, width, height, crop, copies));
+      const middle = read(await pixels(uri, width, height, crop, copies));
       if (middle) return { kind: 'found', barcode: middle };
     }
     return { kind: 'nothing' };

@@ -66,6 +66,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       // The plugin needs a URL scheme to build for iOS; a placeholder keeps Android/web builds working.
       { iosUrlScheme: googleIosUrlScheme ?? 'com.googleusercontent.apps.REPLACE_ME' },
     ],
+    // Reading a smart scale over Bluetooth.
+    [
+      'react-native-ble-manager',
+      {
+        neverForLocation: true,
+        bluetoothAlwaysPermission: 'Valere uses Bluetooth to read your weigh-in when you step on your smart scale.',
+      },
+    ],
+    './plugins/with-old-android-location',
     [
       'expo-splash-screen',
       {

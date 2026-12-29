@@ -3,13 +3,12 @@ import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
 import { Icon } from '@/components/icon';
-import { Button } from '@/components/ui';
 import { colors, radius, space } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { loadGymBarcode } from '@/lib/gym-barcode';
 
 /** Whether there is a barcode saved, looked up again each time the screen is. */
-function useHasBarcode(): boolean {
+export function useHasBarcode(): boolean {
   const { userId } = useStore();
   const [has, setHas] = useState(() => loadGymBarcode(userId) !== null);
   useFocusEffect(useCallback(() => setHas(loadGymBarcode(userId) !== null), [userId]));
@@ -29,20 +28,6 @@ export function GymBarcodeLink() {
       <Icon name="barcode" color={colors.blue} size={22} />
       <Text style={styles.text}>Show my gym barcode</Text>
     </Pressable>
-  );
-}
-
-/** The way to add one, at the foot of Today. Gone once there is one. */
-export function AddGymBarcode() {
-  if (useHasBarcode()) return null;
-  return (
-    <Button
-      label="Add my gym barcode"
-      variant="ghost"
-      accessibilityHint="Scan your gym keytag, so you can check in with your phone."
-      onPress={() => router.push('/gym-barcode')}
-      style={{ minHeight: 44 }}
-    />
   );
 }
 

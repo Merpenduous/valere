@@ -5,7 +5,7 @@
 //
 // Nothing here is saved. It is all worked out from the workout history each
 // time, so fixing a set or a cardio entry in the editor fixes its progress too.
-import { cardioBests, cardioEntries, cardioThisWeek, distanceLabel, entrySummary, machineSpec, minutesLabel, weeklyCardioMinutes } from './cardio';
+import { cardioBests, cardioEntries, cardioKey, cardioLabel, cardioThisWeek, distanceLabel, entrySummary, minutesLabel, weeklyCardioMinutes } from './cardio';
 import { normalizeWords } from './exercise-guides';
 import { mondayOf } from './plan';
 import { type LoggedRun, paceSecPerMile, runEntries } from './run';
@@ -141,7 +141,7 @@ function liftKindOf(group: LiftGroup, timed: Set<string>): LiftKind {
 export const RUNNING_ID = 'running';
 export const ALL_CARDIO_ID = 'cardio:all';
 const liftId = (key: string) => `lift:${key}`;
-const cardioId = (machine: CardioMachine) => `cardio:${machine}`;
+export const cardioId = (e: { machine: CardioMachine; name?: string }) => `cardio:${cardioKey(e)}`;
 
 export type ProgressEntry = {
   /** Stable across sessions: this is what is remembered on the device. */
@@ -223,13 +223,13 @@ export function listProgressEntries(index: ProgressIndex): ProgressEntry[] {
   const plain = cardioOnly(index.sessions, isPlainCardio);
   const bests = cardioBests(plain);
   for (const b of bests) {
-    const count = plain.filter((s) => (s.cardio ?? []).some((e) => e.machine === b.machine)).length;
+    const count = plain.filter((s) => (s.cardio ?? []).some((e) => cardioKey(e) === cardioKey(b))).length;
     const far = b.farthest ? distanceLabel({ machine: b.machine, distance: b.farthest }) : null;
     rows.push({
       entry: {
-        id: cardioId(b.machine),
+        id: cardioId(b),
         kind: 'cardio',
-        label: machineSpec(b.machine).label,
+        label: cardioLabel(b),
         lastAt: b.at,
         sessions: count,
         detail: `Longest ${minutesLabel(b.longestSec)}${far ? ` · farthest ${far}` : ''}`,
@@ -440,6 +440,14 @@ export function liftProgress(index: ProgressIndex, id: string, now: Date): LiftP
 
 // ---------- One cardio machine, or all cardio ----------
 
+/** The latest of a number that isn't in every entry. */
+export type Reading = { value: number; at: string; before: number | null };
+
+function latestReading(entries: { entry: CardioEntry; at: string }[], key: 'inclinePct' | 'avgHeartRate'): Reading | null {
+  const [now, before] = entries.filter((c) => typeof c.entry[key] === 'number');
+  return now ? { value: now.entry[key] as number, at: now.at, before: before ? (before.entry[key] as number) : null } : null;
+}
+
 export type CardioProgress = {
   id: string;
   label: string;
@@ -460,8 +468,11 @@ export type CardioProgress = {
   farthest: string | null;
   /** Seconds per mile of the latest entry with a distance, on a treadmill or outside. */
   latestPaceSecPerMi: number | null;
+  /** The incline and the average heart rate, from the latest entry that has each, with the one before it. Null when none has, and for all cardio. */
+  incline: Reading | null;
+  heartRate: Reading | null;
   /** Each machine's longest and farthest, for all cardio. */
-  machines: { machine: CardioMachine; label: string; longestSec: number; farthest: string | null }[];
+  machines: { key: string; machine: CardioMachine; label: string; longestSec: number; farthest: string | null }[];
   summary: string;
 };
 
@@ -471,11 +482,11 @@ export function cardioProgress(index: ProgressIndex, id: string, now: Date): Car
   const which = id.slice(7);
   const all = id === ALL_CARDIO_ID;
   // Runs have their own entry, so a machine's page leaves them out. All cardio counts everything, runs too.
-  const sessions = all ? index.sessions : cardioOnly(index.sessions, (e) => isPlainCardio(e) && e.machine === which);
+  const sessions = all ? index.sessions : cardioOnly(index.sessions, (e) => isPlainCardio(e) && cardioKey(e) === which);
   const entries = cardioEntries(sessions);
   if (!entries.length) return null;
   const machine = all ? null : entries[0].entry.machine;
-  const label = machine ? machineSpec(machine).label : 'All cardio';
+  const label = machine ? cardioLabel(entries[0].entry) : 'All cardio';
 
   const minutes = weeklyCardioMinutes(sessions);
   const byWeek = new Map(minutes.map((w) => [w.weekStart, w.value]));
@@ -505,7 +516,9 @@ export function cardioProgress(index: ProgressIndex, id: string, now: Date): Car
     longestSec: all ? null : (bests[0]?.longestSec ?? null),
     farthest: all ? null : bests[0] ? far(bests[0]) : null,
     latestPaceSecPerMi: withPace ? paceSecPerMile(withPace.entry) : null,
-    machines: all ? bests.map((b) => ({ machine: b.machine, label: machineSpec(b.machine).label, longestSec: b.longestSec, farthest: far(b) })) : [],
+    incline: all ? null : latestReading(entries, 'inclinePct'),
+    heartRate: all ? null : latestReading(entries, 'avgHeartRate'),
+    machines: all ? bests.map((b) => ({ key: cardioKey(b), machine: b.machine, label: cardioLabel(b), longestSec: b.longestSec, farthest: far(b) })) : [],
     summary,
   };
 }

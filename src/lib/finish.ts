@@ -2,8 +2,8 @@
 // what comes next, and now and then a question about how it felt. Pure
 // functions only. Anything said here is worked out from the person's own log,
 // so nothing is claimed that did not happen.
-import { machineSpec, minutesLabel } from './cardio';
-import { buildProgressIndex, exerciseKey, liftProgress, RUNNING_ID } from './exercise-progress';
+import { cardioLabel, minutesLabel } from './cardio';
+import { buildProgressIndex, cardioId, exerciseKey, liftProgress, RUNNING_ID } from './exercise-progress';
 import { DAY_NAMES, mondayOf } from './plan';
 import { dayParts, weekParts } from './run-plan';
 import type { PlanDay, WeeklyPlan, WorkoutSession } from './types';
@@ -21,9 +21,12 @@ function earlier(session: WorkoutSession, sessions: WorkoutSession[]): WorkoutSe
     .sort((a, b) => at(b) - at(a));
 }
 
+/** The same, without what was logged on the spot: someone who has logged a walk has still not done their first workout. */
+const workoutsBefore = (session: WorkoutSession, sessions: WorkoutSession[]) => earlier(session, sessions).filter((s) => !s.extra);
+
 /** Which workout this is, counting from 1. The history on hand stops at 200, so the count does too. */
 export function workoutNumber(session: WorkoutSession, sessions: WorkoutSession[]): number {
-  return earlier(session, sessions).length + 1;
+  return workoutsBefore(session, sessions).length + 1;
 }
 
 // ---------- What was done ----------
@@ -40,7 +43,7 @@ export function whatWasDone(session: WorkoutSession): string[] {
     const minutes = session.finishedAt ? Math.round((new Date(session.finishedAt).getTime() - at(session)) / 60000) : NaN;
     if (minutes >= 1 && minutes <= MAX_MINUTES) out.push(`${plural(minutes, 'minute')} start to finish`);
   }
-  for (const c of session.cardio ?? []) out.push(`${c.run ? 'Run' : machineSpec(c.machine).label}, ${minutesLabel(c.durationSec)}`);
+  for (const c of session.cardio ?? []) out.push(`${c.run ? 'Run' : cardioLabel(c)}, ${minutesLabel(c.durationSec)}`);
   return out;
 }
 
@@ -94,7 +97,9 @@ function liftWin(session: WorkoutSession, before: WorkoutSession[], plan: Pick<W
 function didAllSets(session: WorkoutSession, day: PlanDay | null): boolean {
   if (!day?.exercises.length || session.short) return false;
   const done = new Map<string, number>();
-  for (const s of session.sets) done.set(exerciseKey(s.exercise), (done.get(exerciseKey(s.exercise)) ?? 0) + 1);
+  // One the person put in the workout as well doesn't stand in for one they left out.
+  const added = new Set((session.added ?? []).map(exerciseKey));
+  for (const s of session.sets) if (!added.has(exerciseKey(s.exercise))) done.set(exerciseKey(s.exercise), (done.get(exerciseKey(s.exercise)) ?? 0) + 1);
   let missing = 0;
   for (const e of day.exercises) {
     missing += Math.max(0, e.sets - (done.get(exerciseKey(e.name)) ?? 0));
@@ -107,7 +112,7 @@ function didAllSets(session: WorkoutSession, day: PlanDay | null): boolean {
 /** One good thing to say about this workout. There always is one, and it is always true. */
 export function pickWin(session: WorkoutSession, sessions: WorkoutSession[], plan: Pick<WeeklyPlan, 'days'> | null, now: Date): Win {
   const before = earlier(session, sessions);
-  if (!before.length) return { kind: 'first', text: 'Your first workout is done. You’ve started.' };
+  if (!workoutsBefore(session, sessions).length) return { kind: 'first', text: 'Your first workout is done. You’ve started.' };
   if (daysBetween(new Date(before[0].startedAt), new Date(session.startedAt)) >= BACK_AFTER_DAYS) {
     return { kind: 'back', text: 'Welcome back. Picking it up again after a break takes something, and you did it.' };
   }
@@ -135,7 +140,7 @@ export function progressPickFor(session: WorkoutSession, win: Win): { id: string
   if (lift) return { id: liftId(lift.exercise), label: lift.exercise };
   const cardio = session.cardio?.[0];
   if (!cardio) return null;
-  return cardio.run ? { id: RUNNING_ID, label: 'your running' } : { id: `cardio:${cardio.machine}`, label: machineSpec(cardio.machine).label };
+  return cardio.run ? { id: RUNNING_ID, label: 'your running' } : { id: cardioId(cardio), label: cardioLabel(cardio) };
 }
 
 // ---------- What comes next ----------

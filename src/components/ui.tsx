@@ -4,6 +4,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,12 +26,15 @@ export function Screen({
   footer,
   scroll = true,
   tab,
+  refresh,
 }: {
   children: ReactNode;
   footer?: ReactNode;
   scroll?: boolean;
   /** On a bottom-tab screen, shows which tab you are on at the top, with the way to the You page beside it. */
   tab?: ScreenTab;
+  /** Lets the person pull down to load the screen again. */
+  refresh?: { refreshing: boolean; onRefresh: () => void };
 }) {
   // The app draws edge to edge, so Android no longer resizes the window for the
   // keyboard. Pad the screen ourselves so focused fields and the footer stay visible.
@@ -54,7 +58,8 @@ export function Screen({
             style={styles.flex}
             contentContainerStyle={styles.scroll}
             keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="interactive">
+            keyboardDismissMode="interactive"
+            refreshControl={refresh ? <RefreshControl {...refresh} tintColor={colors.blue} colors={[colors.blue]} /> : undefined}>
             {children}
           </ScrollView>
         ) : (
@@ -69,7 +74,7 @@ export function Screen({
 type ButtonProps = {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'outline' | 'ghost' | 'success';
+  variant?: 'primary' | 'outline' | 'ghost' | 'success' | 'danger';
   disabled?: boolean;
   loading?: boolean;
   icon?: ReactNode;
@@ -104,6 +109,8 @@ const buttonVariants = {
   success: { container: { backgroundColor: colors.green, borderColor: colors.green }, text: { color: '#FFFFFF' } },
   outline: { container: { backgroundColor: colors.card, borderColor: colors.blue }, text: { color: colors.blue } },
   ghost: { container: { backgroundColor: 'transparent', borderColor: 'transparent' }, text: { color: colors.muted } },
+  // Opens a question about deleting something. Quiet, so it is never the first thing to tap.
+  danger: { container: { backgroundColor: 'transparent', borderColor: 'transparent' }, text: { color: colors.crest } },
 } as const;
 
 export function Card({ children, style, highlight }: { children: ReactNode; style?: StyleProp<ViewStyle>; highlight?: boolean }) {

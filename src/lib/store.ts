@@ -12,6 +12,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -59,6 +60,8 @@ export interface Store {
   getCoachProfile(userId?: string): Promise<CoachProfile | null>;
   getPlan(userId?: string): Promise<WeeklyPlan | null>;
   savePlan(plan: WeeklyPlan): Promise<void>;
+  /** Leaves no plan in use. The history is not touched, and saved plans stay. */
+  deletePlan(): Promise<void>;
   listSessions(userId?: string): Promise<WorkoutSession[]>;
   /** Saves a finished workout. `session.userId` may be a group mate who lets you log for them. */
   saveSession(session: WorkoutSession): Promise<void>;
@@ -74,6 +77,8 @@ export interface Store {
   createGroup(name: string, sharing: Sharing): Promise<Group>;
   joinGroup(code: string, sharing: Sharing): Promise<Group>;
   leaveGroup(groupId: string): Promise<void>;
+  /** Calls back with who is in the group, now and each time it changes, until the function it returns is called. `onLost` when it can't be followed. */
+  watchGroup(groupId: string, onMembers: (userIds: string[]) => void, onLost: () => void): () => void;
   nudge(groupId: string, toUserId: string): Promise<void>;
   /** Nudges sent to you in the last few days, the newest from each person. */
   listNudges(now?: Date): Promise<Nudge[]>;
@@ -149,6 +154,9 @@ export class LocalStore implements Store {
   async savePlan(plan: WeeklyPlan) {
     localStorage.setItem(LS.plan, JSON.stringify(plan));
   }
+  async deletePlan() {
+    localStorage.removeItem(LS.plan);
+  }
   async listSessions() {
     return read<WorkoutSession[]>(LS.sessions, []);
   }
@@ -182,6 +190,9 @@ export class LocalStore implements Store {
   }
   async leaveGroup() {
     throw new SocialUnavailableError();
+  }
+  watchGroup() {
+    return () => undefined;
   }
   async nudge() {
     throw new SocialUnavailableError();
@@ -218,9 +229,11 @@ export class LocalStore implements Store {
 //                                 and what the person shares with each group (their own choice):
 //                                 progressGroupIds, workoutGroupIds, healthGroupIds, logGroupIds
 // users/{uid}/private/profile     onboarding answers (owner only)
+// users/{uid}/private/scale       height and formula for a smart scale (owner only); see scale-profile.ts
 // users/{uid}/coach/basics        birth year, experience, goals, sore spots (owner writes; groups they
 //                                 share workouts with read), so a shared phone can suggest weights
-// users/{uid}/plans/{id}          weekly plans (owner, and groups they share workouts with)
+// users/{uid}/plans/{id}          weekly plans, the newest in use (owner, and groups they share workouts with).
+//                                 A newest one with no plan in it means the plan was deleted
 // users/{uid}/sessions/{id}       workouts with every set and cardio entry (same)
 // users/{uid}/activity/{id}       when each workout happened, no sets (groups they share progress with)
 // groups/{gid}                    a group of training partners; members and invite code
@@ -306,7 +319,8 @@ export class FirestoreStore implements Store {
     const batch = writeBatch(this.db);
     batch.set(
       doc(this.db, 'users', this.userId),
-      { displayName, plannedPerWeek: answers.daysPerWeek },
+      // How many workouts are planned goes with the plan (savePlan, deletePlan), so changing an answer never tells partners about workouts that aren't there.
+      { displayName },
       { merge: true },
     );
     batch.set(doc(this.db, 'users', this.userId, 'private', 'profile'), { answers, updatedAt: serverTimestamp() });
@@ -359,6 +373,19 @@ export class FirestoreStore implements Store {
     await batch.commit();
   }
 
+  async deletePlan() {
+    // The plan in use is the newest one, and the rules let nobody take one out. So the newest becomes "none",
+    // which every version of the app reads as having no plan.
+    const batch = writeBatch(this.db);
+    batch.set(doc(collection(this.db, 'users', this.userId, 'plans')), {
+      plan: null,
+      weekStart: mondayOf(new Date()),
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(this.db, 'users', this.userId), { plannedPerWeek: 0 }, { merge: true });
+    await batch.commit();
+  }
+
   async listSessions(userId = this.userId): Promise<WorkoutSession[]> {
     const snap = await getDocs(
       query(collection(this.db, 'users', userId, 'sessions'), orderBy('startedAt', 'desc'), limit(MAX_SESSIONS)),
@@ -379,6 +406,8 @@ export class FirestoreStore implements Store {
       cardio: (x.cardio ?? []) as CardioEntry[],
       ...(x.feel === 'good' || x.feel === 'ok' || x.feel === 'bad' ? { feel: x.feel } : {}),
       ...(x.short === true ? { short: true } : {}),
+      ...(Array.isArray(x.added) ? { added: x.added.filter((n: unknown) => typeof n === 'string') } : {}),
+      ...(x.extra === true ? { extra: true } : {}),
     };
   }
 
@@ -438,11 +467,15 @@ export class FirestoreStore implements Store {
       cardio: (s.cardio ?? []).map(cleanEntry),
       ...(s.feel ? { feel: s.feel } : {}),
       ...(s.short ? { short: true } : {}),
+      ...(s.added?.length ? { added: s.added } : {}),
+      ...(s.extra ? { extra: true } : {}),
     });
     batch.set(doc(this.db, 'users', s.userId, 'activity', s.id), {
       loggedBy,
       startedAt: s.startedAt,
       finishedAt: s.finishedAt,
+      // So partners' count of the plan's workouts leaves it out, the way your own does.
+      ...(s.extra ? { extra: true } : {}),
     });
   }
 
@@ -462,17 +495,20 @@ export class FirestoreStore implements Store {
         : null;
     const done = (recent?.docs ?? []).map((d) => d.data()).filter((a) => a.finishedAt);
     const today = new Date().toDateString();
+    const doneToday = done.filter((a) => new Date(a.startedAt).toDateString() === today);
     return {
       userId,
       displayName: u.displayName || 'Member',
-      workoutsThisWeek: done.filter((a) => a.startedAt >= weekStart).length,
+      workoutsThisWeek: done.filter((a) => a.startedAt >= weekStart && a.extra !== true).length,
       plannedThisWeek: u.plannedPerWeek ?? 0,
       lastWorkoutAt: done[0]?.startedAt ?? null,
       todayStatus: !recent
         ? 'Keeps progress private'
-        : done.some((a) => new Date(a.startedAt).toDateString() === today)
+        : doneToday.some((a) => a.extra !== true)
           ? 'Trained today'
-          : 'Not logged today',
+          : doneToday.length
+            ? 'Active today'
+            : 'Not logged today',
       sharing,
       canLogFor: me || sharing.log,
     };
@@ -537,6 +573,10 @@ export class FirestoreStore implements Store {
 
   async leaveGroup(groupId: string) {
     await this.call<{ groupId: string }, { ok: boolean }>('leaveGroup', { groupId });
+  }
+
+  watchGroup(groupId: string, onMembers: (userIds: string[]) => void, onLost: () => void) {
+    return onSnapshot(doc(this.db, 'groups', groupId), (snap) => onMembers((snap.data() as GroupDoc | undefined)?.memberIds ?? []), onLost);
   }
 
   async nudge(groupId: string, toUserId: string) {

@@ -81,6 +81,12 @@ export default function NewFeedback() {
         Send feedback
       </Text>
       <Text style={type.body}>Everyone using Valere can see what you send and vote on it.</Text>
+      <Button
+        label="Vote on feedback"
+        variant="outline"
+        accessibilityHint="Shows what people have sent, with votes. What you typed here stays."
+        onPress={() => router.push({ pathname: '/feedback', params: { writing: '1' } })}
+      />
 
       <View style={{ gap: space.sm }}>
         {KINDS.map((k) => (

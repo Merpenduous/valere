@@ -1,12 +1,16 @@
-import { router } from 'expo-router';
-import { useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { Icon } from '@/components/icon';
+import { InviteSheet } from '@/components/invite-sheet';
+import { ScanInvite } from '@/components/scan-invite';
 import { SharingGrid } from '@/components/sharing-grid';
 import { SharingSwitches } from '@/components/sharing-switches';
 import { Avatar, Button, Card, CoachCard, ErrorText, Loading, ProgressBar, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
+import { cleanCode, listNames } from '@/lib/invite';
 import { couldUseNudge, nudgedToday, rememberNudged, trainTogetherMessage } from '@/lib/nudges';
 import { confirmSharing } from '@/lib/sharing';
 import { DEFAULT_SHARING, type Group, type SharingKey } from '@/lib/types';
@@ -19,6 +23,23 @@ export default function PartnersScreen() {
   const { signOut } = useAuth();
   const [picked, setPicked] = useState<string | null>(null);
   const { data: groups, loading, error, reload, setData } = useFocusData(() => store.listGroups());
+  /** The list as it was when a brand new group was picked, so the wait for it ends with the next one. */
+  const [before, setBefore] = useState<Group[] | null>(null);
+  /** The group whose invite QR code is up. */
+  const [inviting, setInviting] = useState<string | null>(null);
+  /** The group just joined, until they leave the tab. */
+  const [welcome, setWelcome] = useState<string | null>(null);
+
+  // Coming from the join screen. `at` makes every visit from there a new one.
+  const from = useLocalSearchParams<{ group?: string; joined?: string; at?: string }>();
+  const [cameAt, setCameAt] = useState<string | undefined>(undefined);
+  if (from.at && from.group && from.at !== cameAt) {
+    setCameAt(from.at);
+    setPicked(from.group);
+    setBefore(groups);
+    setWelcome(from.joined ? from.group : null);
+  }
+  useFocusEffect(useCallback(() => () => setWelcome(null), []));
 
   if (!store.social) {
     return (
@@ -35,6 +56,8 @@ export default function PartnersScreen() {
   if (loading && !groups) return <Loading />;
 
   const list = groups ?? [];
+  // Just started or joined, and not in the list yet: a moment's wait beats showing another group, or none.
+  if (picked && picked !== NEW && groups === before && !error && !list.some((g) => g.id === picked)) return <Loading />;
   const current = picked === NEW ? null : (list.find((g) => g.id === picked) ?? list[0] ?? null);
 
   return (
@@ -71,6 +94,8 @@ export default function PartnersScreen() {
         <GroupView
           key={current.id}
           group={current}
+          welcome={welcome === current.id}
+          onInvite={() => setInviting(current.id)}
           onChange={reload}
           onSharing={(g) => setData(list.map((x) => (x.id === g.id ? g : x)))}
           onLeft={() => {
@@ -81,29 +106,33 @@ export default function PartnersScreen() {
       ) : (
         <StartOrJoin
           first={list.length === 0}
-          onDone={(id) => {
+          onStarted={(id) => {
+            setBefore(groups);
             setPicked(id);
+            setInviting(id);
             reload();
           }}
         />
       )}
+      {current && inviting === current.id ? <InviteSheet group={current} onJoined={reload} onClose={() => setInviting(null)} /> : null}
     </Screen>
   );
 }
 
-function StartOrJoin({ first, onDone }: { first: boolean; onDone: (groupId: string) => void }) {
+function StartOrJoin({ first, onStarted }: { first: boolean; onStarted: (groupId: string) => void }) {
   const store = useStore();
   const [name, setName] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const cleaned = cleanCode(code);
 
   async function create() {
     setBusy(true);
     setError(null);
     try {
-      const g = await store.createGroup(name.trim() || 'My group', DEFAULT_SHARING);
-      onDone(g.id);
+      const g = await store.createGroup(name.trim() || 'Training partners', DEFAULT_SHARING);
+      onStarted(g.id);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not create it.');
     } finally {
@@ -119,37 +148,44 @@ function StartOrJoin({ first, onDone }: { first: boolean; onDone: (groupId: stri
           : 'You can be in more than one group, and share different things with each. For example, progress with gym friends and everything with family.'}
       </CoachCard>
       <Card>
-        <Text style={type.heading}>Start a group</Text>
+        <Text style={type.heading}>Invite a partner</Text>
+        <Text style={type.small}>You’ll get a QR code for them to scan. It starts a group for the two of you, and more people can join later.</Text>
         <TextInput
-          accessibilityLabel="Group name"
+          accessibilityLabel="Group name, if you want one"
           value={name}
           onChangeText={setName}
-          placeholder="e.g. Morning Lifters or The Riveras"
+          maxLength={60}
+          placeholder="Group name (optional)"
           placeholderTextColor={colors.placeholder}
           style={styles.input}
         />
+        <Button label="Invite a partner" icon={<Icon name="qr" color="#FFFFFF" size={20} />} loading={busy} onPress={create} />
+        <ErrorText>{error}</ErrorText>
         <Text style={type.small}>You start out sharing weekly progress only. Change it any time.</Text>
-        <Button label="Create group" loading={busy} onPress={create} />
       </Card>
       <Card>
-        <Text style={type.heading}>Have an invite code?</Text>
-        <TextInput
-          accessibilityLabel="Invite code"
-          value={code}
-          onChangeText={setCode}
-          autoCapitalize="characters"
-          placeholder="8-letter code"
-          placeholderTextColor={colors.placeholder}
-          style={styles.input}
-        />
-        <Button
-          label="Join group"
-          variant="outline"
-          disabled={code.trim().length < 4}
-          onPress={() => router.push({ pathname: '/group/join', params: { code: code.trim().toUpperCase() } })}
-        />
+        <Text style={type.heading}>Were you invited?</Text>
+        <ScanInvite variant="outline" />
+        <View style={styles.typed}>
+          <TextInput
+            accessibilityLabel="Invite code"
+            value={code}
+            onChangeText={setCode}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            placeholder="Or type the code"
+            placeholderTextColor={colors.placeholder}
+            style={[styles.input, { flex: 1, minWidth: 0 }]}
+          />
+          <Button
+            label="Join"
+            variant="outline"
+            disabled={!cleaned}
+            style={{ minHeight: 48 }}
+            onPress={() => cleaned && router.push({ pathname: '/group/join', params: { code: cleaned } })}
+          />
+        </View>
       </Card>
-      <ErrorText>{error}</ErrorText>
     </>
   );
 }
@@ -228,33 +264,46 @@ function MySharingCard({ group, onSharing }: { group: Group; onSharing: (g: Grou
   );
 }
 
-function InviteCard({ group }: { group: Group }) {
+function InviteCard({ onInvite }: { onInvite: () => void }) {
   return (
     <Card>
-      <Text style={type.label}>INVITE CODE</Text>
-      <Text style={{ fontSize: 26, fontWeight: '700', letterSpacing: 3, color: colors.ink }} selectable>
-        {group.inviteCode}
-      </Text>
       <Button
         label="Invite a partner"
-        variant="outline"
-        onPress={() =>
-          Share.share({
-            message: `Join my group “${group.name}” on Valere. Open the app, go to Partners, and enter code ${group.inviteCode}.`,
-          })
-        }
+        icon={<Icon name="qr" color="#FFFFFF" size={20} />}
+        accessibilityHint="Shows a QR code for them to scan with Valere on their phone."
+        onPress={onInvite}
       />
+      <ScanInvite variant="outline" />
     </Card>
+  );
+}
+
+/** The first thing someone sees after joining: who they are now connected with. */
+function WelcomeCard({ names }: { names: string[] }) {
+  return (
+    <View style={styles.welcome} accessibilityLiveRegion="polite">
+      <Icon name="check" color={colors.green} size={22} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={[type.heading, { color: colors.green }]}>You’re in</Text>
+        <Text style={type.body}>
+          {names.length ? `${listNames(['You', ...names])} are training partners now.` : 'Your partners will show up here.'}
+        </Text>
+      </View>
+    </View>
   );
 }
 
 function GroupView({
   group,
+  welcome,
+  onInvite,
   onChange,
   onSharing,
   onLeft,
 }: {
   group: Group;
+  welcome: boolean;
+  onInvite: () => void;
   onChange: () => void;
   onSharing: (g: Group) => void;
   onLeft: () => void;
@@ -284,6 +333,7 @@ function GroupView({
 
   return (
     <>
+      {welcome ? <WelcomeCard names={group.members.filter((m) => m.userId !== store.userId).map((m) => m.displayName)} /> : null}
       <View style={styles.banner}>
         <Text style={[type.label, { color: '#DCE4FF' }]}>YOUR GROUP</Text>
         <Text style={{ fontSize: 22, fontWeight: '700', color: '#FFFFFF' }}>{group.name}</Text>
@@ -348,10 +398,10 @@ function GroupView({
           );
         })}
       </Card>
+      <InviteCard onInvite={onInvite} />
       <TrainTogetherCard group={group} />
       {group.members.length > 1 ? <SharingGrid group={group} me={store.userId} /> : null}
       <MySharingCard group={group} onSharing={onSharing} />
-      <InviteCard group={group} />
       <Button
         label={`Leave ${group.name} and stop sharing`}
         variant="ghost"
@@ -367,7 +417,7 @@ function GroupView({
 
 const styles = StyleSheet.create({
   seg: { flexDirection: 'row', flexWrap: 'wrap', gap: 4, padding: 4, borderRadius: radius.md, backgroundColor: '#E9EDF2' },
-  segBtn: { flexGrow: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 12 },
+  segBtn: { flexGrow: 1, maxWidth: '100%', minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, paddingHorizontal: 12 },
   segNew: { flexGrow: 0 },
   segOn: { backgroundColor: colors.card },
   segText: { fontSize: 14, fontWeight: '700' },
@@ -381,6 +431,8 @@ const styles = StyleSheet.create({
     backgroundColor: colors.card,
     color: colors.ink,
   },
+  typed: { flexDirection: 'row', gap: space.sm },
+  welcome: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg, borderRadius: radius.lg, backgroundColor: colors.greenSoft },
   banner: { backgroundColor: colors.blue, borderRadius: radius.lg, padding: space.lg, gap: space.sm },
   member: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 10, borderTopWidth: 1, borderTopColor: colors.line },
 });

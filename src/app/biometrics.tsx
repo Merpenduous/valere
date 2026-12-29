@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { HealthSharing } from '@/components/health-sharing';
+import { TrendChart } from '@/components/trend-chart';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
@@ -28,7 +29,9 @@ import {
 } from '@/lib/biometrics';
 import { type BioStore, bioStoreFor } from '@/lib/biometrics-store';
 import { confirmDestructive } from '@/lib/confirm';
+import { scaleLink } from '@/lib/scale-link';
 import { useFocusData } from '@/lib/use-async';
+import { sameWeighIn } from '@/lib/weigh-in';
 
 const DECIMAL_KEYBOARD = Platform.OS === 'ios' ? 'decimal-pad' : 'numeric';
 const GROUPS: MetricGroup[] = ['body', 'heart', 'tape', 'other'];
@@ -78,6 +81,8 @@ export default function BiometricsScreen() {
       </Text>
       <Tip>Private to you unless you turn on health sharing for a group. Valere never uses them for ads or sells them.</Tip>
 
+      {scaleLink.available ? <Button label="Weigh in with my scale" onPress={() => router.push('/scale')} /> : null}
+
       {GROUPS.map((g) => {
         const metrics = allMetrics(merged).filter((m) => m.group === g);
         if (!metrics.length) return null;
@@ -87,6 +92,9 @@ export default function BiometricsScreen() {
             {metrics.map((m) => (
               <MetricRow key={m.key} def={m} entries={entriesFor(merged, m.key)} onPress={() => setOpen(m.key)} />
             ))}
+            {g === 'body' ? (
+              <Button label="Bring in weigh-ins from a file" variant="ghost" onPress={() => router.push('/import-weigh-ins')} style={{ minHeight: 44 }} />
+            ) : null}
           </Card>
         );
       })}
@@ -218,11 +226,16 @@ function MetricDetail({ bio, def, data, onChange, onRemoved, onBack }: DetailPro
   }
 
   async function remove(e: BioEntry) {
-    const ok = await confirmDestructive('Delete this reading?', `${formatReading(def, e)} on ${new Date(e.at).toLocaleDateString()}`);
+    // The numbers from one step on a scale go together, so a weigh-in that wasn't yours is gone in one go.
+    const ids = new Set(sameWeighIn(data.entries, e).map((x) => x.id));
+    const ok = await confirmDestructive(
+      ids.size > 1 ? 'Delete this weigh-in?' : 'Delete this reading?',
+      `${formatReading(def, e)} on ${new Date(e.at).toLocaleDateString()}${ids.size > 1 ? ', and the other numbers from the same weigh-in' : ''}`,
+    );
     if (!ok) return;
     try {
-      await bio.remove(e.id);
-      onChange({ ...data, entries: data.entries.filter((x) => x.id !== e.id) });
+      await bio.removeMany([...ids]);
+      onChange({ ...data, entries: data.entries.filter((x) => !ids.has(x.id)) });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete. Try again.');
     }
@@ -288,7 +301,11 @@ function MetricDetail({ bio, def, data, onChange, onRemoved, onBack }: DetailPro
         </View>
       </Card>
 
-      {series.length >= 2 ? (
+      {!def.pair && entries.length >= 2 ? (
+        <Card>
+          <TrendChart def={def} entries={entries} />
+        </Card>
+      ) : series.length >= 2 ? (
         <Card>
           <Text style={type.heading}>Last {series.length} readings</Text>
           {trend ? <Text style={type.small}>{trendLabel(def, trend)}</Text> : null}

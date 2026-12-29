@@ -2,12 +2,15 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { useHasBarcode } from '@/components/gym-barcode-link';
+import { WorkoutDays } from '@/components/workout-days';
 import { Button, Card, Chip, CoachCard, ErrorText, Loading, ProgressBar, Screen, StatTile } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useAuth, useStore } from '@/lib/auth';
 import { sessionSummary } from '@/lib/cardio';
 import { GOALS, hasReason, toggleGoal } from '@/lib/onboarding-steps';
 import { computeStats, nextMilestone, type ProgressStats, type RecentWeeks, recentWeeksLabel } from '@/lib/progress';
+import { extrasThisWeek } from '@/lib/quick-log';
 import { formatDuration, sleepSummary, type SleepEntry } from '@/lib/sleep';
 import { listSleep } from '@/lib/sleep-store';
 import type { OnboardingAnswers, WorkoutSession } from '@/lib/types';
@@ -15,19 +18,21 @@ import { useFocusData } from '@/lib/use-async';
 import { weekCount, weekCountLabel, withReason } from '@/lib/you';
 
 /**
- * You: why you train, all your training added up, every workout, your health,
+ * You: why you train, which days you work out, all your training added up, every workout, your health,
  * and the account's own controls. Opened from the top of every tab. How each
- * exercise is going lives on Progress; what changes the plan lives on Plan.
+ * exercise is going lives on Progress; what changes the workouts lives on Plans.
  */
 export default function YouScreen() {
   const store = useStore();
   const { signOut } = useAuth();
+  const hasBarcode = useHasBarcode();
   // Read again on every visit, so a workout fixed or deleted a moment ago is already right here.
   const { data, error, loading, reload } = useFocusData(async () => {
     const [sessions, plan, sleep, profile] = await Promise.all([
       store.listSessions(),
       // These are extras; a failure in one shouldn't hide your workouts.
-      store.getPlan().catch(() => null),
+      // Undefined when it couldn't be read, which is not the same as having none.
+      store.getPlan().catch(() => undefined),
       listSleep(store).catch(() => [] as SleepEntry[]),
       store.getProfile().catch(() => null),
     ]);
@@ -39,7 +44,7 @@ export default function YouScreen() {
   const now = new Date();
   const answers = data?.profile?.answers ?? null;
   const stats = data ? computeStats(data.sessions, now) : null;
-  const week = data ? weekCountLabel(weekCount(data.plan, data.sessions, now)) : null;
+  const week = data ? weekCountLabel(weekCount(data.plan, data.sessions, now), extrasThisWeek(data.plan, data.sessions, now)) : null;
   const name = data?.profile?.displayName.trim();
 
   return (
@@ -60,6 +65,10 @@ export default function YouScreen() {
 
       {answers ? <ReasonCard answers={answers} onSaved={reload} /> : null}
 
+      {answers && data && data.plan !== undefined ? (
+        <WorkoutDays plan={data.plan} answers={answers} displayName={data.profile?.displayName ?? ''} sessions={data.sessions} onSaved={reload} />
+      ) : null}
+
       {stats && week ? (
         stats.workouts === 0 ? (
           <CoachCard title="Your training adds up here">
@@ -75,11 +84,15 @@ export default function YouScreen() {
 
       <Card>
         <Text style={type.heading}>Settings</Text>
-        <LinkRow title="Gym barcode" sub="Scan your gym keytag once, then check in with your phone." onPress={() => router.push('/gym-barcode')} />
+        <LinkRow
+          title="Gym barcode"
+          sub={hasBarcode ? 'Replace or remove the one saved on this phone.' : 'Scan your gym keytag once, then check in with your phone.'}
+          onPress={() => router.push({ pathname: '/gym-barcode', params: { manage: '1' } })}
+        />
         {answers ? (
           <LinkRow
             title="Your age and experience"
-            sub="Val uses these to pick your weights and how fast to add more."
+            sub="Val uses these to suggest your weights and how fast to add more."
             onPress={() => router.push('/about-you')}
           />
         ) : null}
@@ -286,7 +299,7 @@ function HealthCard({ sleep }: { sleep: SleepEntry[] }) {
         }
         onPress={() => router.push('/sleep')}
       />
-      <LinkRow title="Body" sub="Weight, resting heart rate, blood pressure and more." onPress={() => router.push('/biometrics')} />
+      <LinkRow title="Body" sub="Weigh-ins, resting heart rate, blood pressure and more." onPress={() => router.push('/biometrics')} />
     </Card>
   );
 }

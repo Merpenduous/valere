@@ -33,6 +33,8 @@ export const METRICS: MetricDef[] = [
   { key: 'weight', label: 'Body weight', unit: 'lb', group: 'body', min: 40, max: 800, decimals: 1, hint: 'Same time of day, ideally in the morning.' },
   { key: 'bodyFat', label: 'Body fat', unit: '%', group: 'body', min: 2, max: 75, decimals: 1, hint: 'From a smart scale, calipers or a scan.' },
   { key: 'muscleMass', label: 'Muscle mass', unit: 'lb', group: 'body', min: 10, max: 400, decimals: 1 },
+  { key: 'water', label: 'Body water', unit: '%', group: 'body', min: 20, max: 85, decimals: 1, hint: 'From a smart scale.' },
+  { key: 'boneMass', label: 'Bone mass', unit: 'lb', group: 'body', min: 0.5, max: 25, decimals: 1, hint: 'From a smart scale.' },
   { key: 'restingHr', label: 'Resting heart rate', unit: 'bpm', group: 'heart', min: 25, max: 200, decimals: 0, lowerIsBetter: true, hint: 'Take it right after you wake up.' },
   {
     key: 'bloodPressure',

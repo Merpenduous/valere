@@ -1,21 +1,124 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { SharingSwitches } from '@/components/sharing-switches';
-import { Button, Card, ErrorText, Screen } from '@/components/ui';
+import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
-import { useStore } from '@/lib/auth';
+import { useAuth, useStore } from '@/lib/auth';
+import { cleanCode, holdInvite } from '@/lib/invite';
 import { needsConsent, SHARING_INFO, SHARING_ORDER } from '@/lib/sharing';
+import type { Store } from '@/lib/store';
 import { DEFAULT_SHARING, type Sharing } from '@/lib/types';
+
+const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
+
+/** `joined` says to welcome them; the time makes it news even for a group they were in before. */
+function openGroup(id: string, joined: boolean) {
+  router.dismissTo({ pathname: '/partners', params: { group: id, joined: joined ? '1' : '', at: String(Date.now()) } });
+}
+
+type Standing =
+  /** Can go ahead. */
+  | { kind: 'ask' }
+  /** Has an account but hasn't answered the setup questions, so partners would see no name. */
+  | { kind: 'setup' }
+  | { kind: 'member'; groupId: string; groupName: string; alone: boolean };
+
+async function standing(store: Store, code: string): Promise<Standing> {
+  // If either can't be fetched, let them try: joining says what is wrong.
+  const [profile, groups] = await Promise.all([store.getProfile().catch(() => undefined), store.listGroups().catch(() => [])]);
+  if (profile !== undefined && !profile?.answers) return { kind: 'setup' };
+  const mine = groups.find((g) => g.inviteCode === code);
+  return mine ? { kind: 'member', groupId: mine.id, groupName: mine.name, alone: mine.members.length < 2 } : { kind: 'ask' };
+}
+
+/** Where an invite ends up: a scanned or opened QR code, or a code typed on Partners. */
+export default function JoinGroup() {
+  const code = cleanCode(useLocalSearchParams<{ code: string }>().code);
+  // A second link opened on top of the first starts over.
+  return <Invite key={code} code={code} />;
+}
+
+function Invite({ code }: { code: string | null }) {
+  const store = useStore();
+  const { signOut } = useAuth();
+  const [where, setWhere] = useState<Standing | null>(null);
+  const canAsk = store.social && code !== null;
+
+  useEffect(() => {
+    if (!canAsk) return;
+    let gone = false;
+    standing(store, code).then((s) => {
+      if (gone) return;
+      if (s.kind === 'setup') {
+        // Setup comes first. The invite opens again as soon as it is done.
+        holdInvite(code);
+        router.replace('/');
+      } else setWhere(s);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [store, code, canAsk]);
+
+  if (!code) {
+    return (
+      <Notice title="That invite didn’t work" button="Back to Partners" onPress={() => router.dismissTo('/partners')}>
+        There’s no invite code in it. Ask your partner to open Partners, tap Invite a partner, and let you scan the QR code again.
+      </Notice>
+    );
+  }
+  if (!store.social) {
+    return (
+      <Notice
+        title="Sign in to join"
+        button="Sign in"
+        onPress={() => {
+          holdInvite(code);
+          signOut();
+        }}>
+        Training with a partner needs an account, so you can see each other’s progress. Sign in with Apple or Google and this invite will be waiting.
+      </Notice>
+    );
+  }
+  if (!where || where.kind === 'setup') return <Loading />;
+  if (where.kind === 'member') {
+    return (
+      <Notice title={`You’re already in ${where.groupName}`} button="See the group" onPress={() => openGroup(where.groupId, false)}>
+        {where.alone
+          ? 'This is your own invite. It’s for your partner: they scan it with Valere on their phone.'
+          : 'Nothing to do. What you share with it stays as you set it.'}
+      </Notice>
+    );
+  }
+  return <ChooseAndJoin code={code} />;
+}
+
+/** The invite can't be used right now, with the one thing to do about it. */
+function Notice({ title, button, onPress, children }: { title: string; button: string; onPress: () => void; children: string }) {
+  return (
+    <Screen
+      footer={
+        <>
+          <Button label={button} onPress={onPress} />
+          <Button label="Not now" variant="ghost" onPress={leave} />
+        </>
+      }>
+      <Text style={type.display} accessibilityRole="header">
+        {title}
+      </Text>
+      <CoachCard title="Training partners">{children}</CoachCard>
+    </Screen>
+  );
+}
 
 /**
  * Joining a group: pick what you share with it first. Only weekly progress is
  * on to start. Anything more personal needs a tick to confirm.
  */
-export default function JoinGroup() {
-  const { code } = useLocalSearchParams<{ code: string }>();
+function ChooseAndJoin({ code }: { code: string }) {
   const store = useStore();
   const [sharing, setSharing] = useState<Sharing>(DEFAULT_SHARING);
   const [agreed, setAgreed] = useState(false);
@@ -30,8 +133,8 @@ export default function JoinGroup() {
     setBusy(true);
     setError(null);
     try {
-      await store.joinGroup(code ?? '', sharing);
-      router.back();
+      const group = await store.joinGroup(code, sharing);
+      openGroup(group.id, true);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not join this group.');
     } finally {
@@ -44,7 +147,7 @@ export default function JoinGroup() {
       footer={
         <>
           <Button label="Join group" disabled={consent && !agreed} loading={busy} onPress={join} />
-          <Button label="Not now" variant="ghost" onPress={() => router.back()} />
+          <Button label="Not now" variant="ghost" onPress={leave} />
           <ErrorText>{error}</ErrorText>
         </>
       }>

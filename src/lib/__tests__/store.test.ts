@@ -187,6 +187,16 @@ describe('account store writes', () => {
     expect(Object.keys(activity).sort()).toEqual(['finishedAt', 'loggedBy', 'startedAt']);
   });
 
+  it('marks something logged on the spot in both places, by nothing but the mark in the summary', async () => {
+    await store.saveSession({ ...mine, id: 's9', planDayId: null, title: 'Family walk', cardio: [{ machine: 'other', name: 'Family walk', durationSec: 2700 }], extra: true });
+    expect(sessionDoc('s9')).toMatchObject({ extra: true, title: 'Family walk', planDayId: null });
+    const activity = mockWrites.find((w) => w.path === 'users/u1/activity/s9')!.data;
+    expect(Object.keys(activity).sort()).toEqual(['extra', 'finishedAt', 'loggedBy', 'startedAt']);
+    await store.saveSession(mine);
+    expect(sessionDoc('s1')).toBeDefined();
+    expect(sessionDoc('s1')).not.toHaveProperty('extra');
+  });
+
   it('keeps run details when a workout is edited or imported', async () => {
     await store.updateSession({ ...mine, cardio: [{ ...logged, distance: 4 }] });
     expect(sessionDoc('s1')?.cardio).toEqual([{ ...logged, distance: 4 }]);
@@ -214,6 +224,16 @@ describe('account store writes', () => {
     const coach = mockWrites.find((w) => w.path === 'users/u1/coach/basics')!.data;
     expect(coach).toEqual({ birthYear: 1980, experience: 'new', goals: ['health'], limitations: ['knees'], updatedAt: 'now' });
     const user = mockWrites.find((w) => w.path === 'users/u1')!.data;
-    expect(user).toEqual({ displayName: 'Sam', plannedPerWeek: 3 });
+    // How many workouts are planned is saved with the plan, never from the answers.
+    expect(user).toEqual({ displayName: 'Sam' });
+  });
+
+  it('deletes the plan by putting an empty one on top, and tells partners none is planned', async () => {
+    mockWrites.length = 0;
+    await store.deletePlan();
+    const top = mockWrites.find((w) => w.path === 'users/u1/plans')!.data;
+    expect(top).toEqual({ plan: null, weekStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), createdAt: 'now' });
+    expect(mockWrites.find((w) => w.path === 'users/u1')?.data).toEqual({ plannedPerWeek: 0 });
+    expect(mockWrites).toHaveLength(2);
   });
 });

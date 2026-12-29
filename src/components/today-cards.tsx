@@ -4,12 +4,12 @@ import { StyleSheet, Text, View } from 'react-native';
 
 import { Icon } from '@/components/icon';
 import { Button, Card, ErrorText } from '@/components/ui';
-import { colors, space, type } from '@/constants/theme';
+import { space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { type Nudge, nudgeTitle, rememberNudged } from '@/lib/nudges';
 import { DAY_NAMES } from '@/lib/plan';
 import { hasRun, runRoute } from '@/lib/run-plan';
-import { comebackWords } from '@/lib/today';
+import { comebackWords, type DayPage } from '@/lib/today';
 import type { OnboardingAnswers, PlanDay } from '@/lib/types';
 
 /** Start a day: its workout, or its run when a run is all there is. `short` opens the short version of the lifts. */
@@ -24,42 +24,58 @@ function movesLine(day: PlanDay): string {
   return names.length <= 3 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
 }
 
-/** An earlier workout this week, still there to do. */
-export function MissedCard({ day, compact, paused, onSkip }: { day: PlanDay; compact: boolean; paused: boolean; onSkip: () => void }) {
+type MissedProps = {
+  day: PlanDay;
+  /** Today has a workout of its own, so this one is a small offer under it. */
+  compact: boolean;
+  paused: boolean;
+  /** Puts it on today. Without it, the workout starts at once. */
+  onToday?: () => void;
+  onSkip: () => void;
+};
+
+/** An earlier workout this week, still there to do. Its exercises are not listed until it is picked. */
+export function MissedCard({ day, compact, paused, onToday, onSkip }: MissedProps) {
   return (
-    <Card highlight={!compact}>
+    <Card>
       <Text style={type.heading} accessibilityRole="header">
         {DAY_NAMES[day.dayOfWeek]}’s workout is still here.
       </Text>
-      <Text style={type.small}>
-        {day.title} · {movesLine(day)}
-      </Text>
-      {compact ? null : <Text style={type.body}>Do it today if it suits you, or skip it. The rest of your week stays as it is.</Text>}
+      <Text style={type.small}>{compact ? movesLine(day) : 'Do it today if it suits you, or skip it. The rest of your week stays as it is.'}</Text>
       <Button
         label={paused ? 'Resume workout' : 'Do it today'}
-        variant={compact && !paused ? 'outline' : 'primary'}
-        icon={<Icon name="play" color={compact && !paused ? colors.blue : '#FFFFFF'} size={18} />}
-        accessibilityHint={`Starts ${DAY_NAMES[day.dayOfWeek]}’s workout now.`}
-        onPress={() => startDay(day)}
-        style={compact ? styles.small : { marginTop: space.sm }}
+        variant={paused ? 'primary' : 'outline'}
+        icon={paused ? <Icon name="play" color="#FFFFFF" size={18} /> : undefined}
+        accessibilityHint={onToday ? 'Puts it on today.' : `Starts ${DAY_NAMES[day.dayOfWeek]}’s workout now.`}
+        onPress={() => (onToday && !paused ? onToday() : startDay(day))}
+        style={styles.small}
       />
       {paused ? null : (
         <View style={styles.row}>
-          <Button label="Do a short one" variant="outline" accessibilityHint="A shorter version of the same workout." onPress={() => startDay(day, true)} style={styles.half} />
-          <Button label="Skip it" variant="ghost" accessibilityHint="Puts this card away for the week. The workout stays on your Plan tab." onPress={onSkip} style={styles.half} />
+          <Button label="Do a short one" variant="outline" accessibilityHint="A shorter version of the same workout. Starts now." onPress={() => startDay(day, true)} style={styles.half} />
+          <Button label="Skip it" variant="ghost" accessibilityHint="Puts this card away for the week. The workout stays on your Plans tab." onPress={onSkip} style={styles.half} />
         </View>
       )}
     </Card>
   );
 }
 
+type ComebackProps = {
+  /** Today's workout, or the next one coming up. */
+  day: PlanDay | null;
+  freshWeek: boolean;
+  paused: boolean;
+  answers: OnboardingAnswers | null | undefined;
+  /** Puts `day` on today. Left out when it is today's already, with its start button right under this card. */
+  onToday?: () => void;
+};
+
 /** Shown after ten or more days without a workout. Warm, short, and one tap from training. */
-export function ComebackCard({ day, early, freshWeek, paused, answers }: { day: PlanDay; early: boolean; freshWeek: boolean; paused: boolean; answers: OnboardingAnswers | null | undefined }) {
-  const lifts = day.exercises.length > 0;
-  const { title, lines } = comebackWords(freshWeek, answers, lifts);
-  const what = lifts || !hasRun(day) ? 'workout' : 'run';
+export function ComebackCard({ day, freshWeek, paused, answers, onToday }: ComebackProps) {
+  const lifts = !!day && day.exercises.length > 0;
+  const { title, lines } = comebackWords(freshWeek, answers, lifts || !day);
   return (
-    <Card highlight>
+    <Card highlight={!!onToday}>
       <Text style={type.title} accessibilityRole="header">
         {title}
       </Text>
@@ -68,15 +84,59 @@ export function ComebackCard({ day, early, freshWeek, paused, answers }: { day: 
           {line}
         </Text>
       ))}
-      <Button
-        label={paused ? `Resume ${what}` : early ? 'Start it today' : `Start ${what}`}
-        icon={<Icon name="play" color="#FFFFFF" size={18} />}
-        accessibilityHint={`${DAY_NAMES[day.dayOfWeek]}: ${day.title}.`}
-        onPress={() => startDay(day)}
-        style={{ marginTop: space.sm }}
-      />
-      {lifts && !paused ? (
-        <Button label="Do a short one" variant="outline" accessibilityHint="A shorter version of the same workout." onPress={() => startDay(day, true)} />
+      {onToday && day ? <Button label="Pick it up today" accessibilityHint={`Puts ${day.title} on today.`} onPress={onToday} style={{ marginTop: space.sm }} /> : null}
+      {day && lifts && !paused ? (
+        <Button label="Do a short one" variant="outline" accessibilityHint="A shorter version of the same workout. Starts now." onPress={() => startDay(day, true)} />
+      ) : null}
+    </Card>
+  );
+}
+
+type RestProps = {
+  /** A workout of another day that was done today. */
+  did: PlanDay | null;
+  /** Something was logged on the spot today, so nobody needs telling to go for a walk. */
+  active?: boolean;
+  /** Tomorrow, when it has a workout, from the plan or added here. */
+  tomorrow: DayPage | null;
+  /** What one tap adds for tomorrow, when it has none. */
+  next: PlanDay | null;
+  onAdd: (day: PlanDay) => void;
+  onSee: () => void;
+  /** Takes the added one off again. */
+  onUndo: () => void;
+  /** Another card on the screen has the main button. */
+  quiet?: boolean;
+};
+
+/** A day with nothing on it: no workout, and one question. One tap says yes, and it can be taken back. */
+export function NothingTodayCard({ did, active, tomorrow, next, onAdd, onSee, onUndo, quiet }: RestProps) {
+  const added = tomorrow?.extra === true;
+  return (
+    <Card>
+      <Text style={type.title}>{did ? 'Nice work today' : 'Nothing planned today'}</Text>
+      {did ? <Text style={type.body}>You did {DAY_NAMES[did.dayOfWeek]}’s workout.</Text> : tomorrow || active ? null : <Text style={type.body}>Rest, stretch, or go for a walk.</Text>}
+      {tomorrow?.day ? (
+        <>
+          <Text style={type.body} accessibilityLiveRegion="polite">
+            {added ? `${tomorrow.day.title} is on for tomorrow. Your weekly plan stays as it is.` : `Tomorrow is ${tomorrow.day.title}.`}
+          </Text>
+          <View style={styles.row}>
+            <Button label="See it" variant="outline" accessibilityHint="Shows tomorrow’s workout." onPress={onSee} style={styles.half} />
+            {added ? <Button label="Undo" variant="ghost" accessibilityHint="Takes it off tomorrow." onPress={onUndo} style={styles.half} /> : null}
+          </View>
+        </>
+      ) : next ? (
+        <>
+          <Button
+            label="Are you working out tomorrow?"
+            variant={quiet ? 'outline' : 'primary'}
+            accessibilityHint={`Adds ${next.title} for tomorrow only.`}
+            onPress={() => onAdd(next)}
+            style={{ marginTop: space.xs }}
+          />
+          <Text style={[type.small, { textAlign: 'center' }]}>Tap to add {next.title} for tomorrow only.</Text>
+        </>
       ) : null}
     </Card>
   );

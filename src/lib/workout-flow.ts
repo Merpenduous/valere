@@ -27,13 +27,18 @@ export type WorkoutFlow = {
   short: boolean;
 };
 
-/** What to start a move at: today's suggested weight and reps. */
-export type LoadFor = (exercise: PlanExercise) => { weightLb: number | null; reps: number };
+/** What to start a move at. `sets` are last time's, one by one; a set past the end of them starts like the last one. */
+export type Load = { weightLb: number | null; reps: number; sets?: { weightLb: number | null; reps: number }[] };
+export type LoadFor = (exercise: PlanExercise) => Load;
 
 const sameMove = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 const isOpen = (item: FlowItem) => item.rows.some((r) => !r.done);
-const newRows = (n: number, load: { weightLb: number | null; reps: number }): SetRow[] =>
-  Array.from({ length: n }, () => ({ weightLb: load.weightLb, reps: load.reps, done: false }));
+/** `n` sets still to do. */
+export const newRows = (n: number, load: Load): SetRow[] =>
+  Array.from({ length: n }, (_, i) => {
+    const at = load.sets?.[i] ?? load;
+    return { weightLb: at.weightLb, reps: at.reps, done: false };
+  });
 
 export function startFlow(day: Pick<PlanDay, 'exercises'>, loadFor: LoadFor): WorkoutFlow {
   return {
@@ -52,12 +57,26 @@ export function startFlow(day: Pick<PlanDay, 'exercises'>, loadFor: LoadFor): Wo
 // ---------- Sets ----------
 
 /**
- * Change the weight on one set. The sets after it that are not done yet
- * follow, so a new weight is set once. Reps stay as they are: a set that
- * went short says nothing about the next one.
+ * Change the weight on one set. The sets right after it that had the same
+ * weight and are not done yet follow, so a new weight is set once. One that
+ * was heavier or lighter last time keeps its own, and so do the ones after it.
+ * Reps stay as they are: a set that went short says nothing about the next one.
  */
 export function withWeight<R extends { weightLb: number | null; done: boolean }>(rows: R[], at: number, weightLb: number): R[] {
-  return rows.map((r, i) => (i === at || (i > at && !r.done) ? { ...r, weightLb } : r));
+  const was = rows[at]?.weightLb;
+  let end = at + 1;
+  while (end < rows.length && (rows[end].done || rows[end].weightLb === was)) end++;
+  return rows.map((r, i) => (i === at || (i > at && i < end && !r.done) ? { ...r, weightLb } : r));
+}
+
+/** Put one weight and count on every set still to do. A move with a weight box keeps it: 0 when the idea is bodyweight. */
+export function withLoad<R extends { weightLb: number | null; reps: number; done: boolean }>(rows: R[], load: { weightLb: number | null; reps: number }): R[] {
+  return rows.map((r) => (r.done ? r : { ...r, weightLb: load.weightLb ?? (r.weightLb === null ? null : 0), reps: load.reps }));
+}
+
+/** Whether a set still to do has another weight or count than this. */
+export function differs(rows: { weightLb: number | null; reps: number; done: boolean }[], load: { weightLb: number | null; reps: number }): boolean {
+  return rows.some((r) => !r.done && ((r.weightLb ?? 0) !== (load.weightLb ?? 0) || r.reps !== load.reps));
 }
 
 export function withReps<R extends { reps: number }>(rows: R[], at: number, reps: number): R[] {
@@ -94,6 +113,11 @@ export function setWeight(flow: WorkoutFlow, at: number, weightLb: number): Work
 
 export function setReps(flow: WorkoutFlow, at: number, reps: number): WorkoutFlow {
   return changeRows(flow, (rows) => withReps(rows, at, reps));
+}
+
+/** Use Val's idea on the sets still to do. */
+export function setLoad(flow: WorkoutFlow, load: { weightLb: number | null; reps: number }): WorkoutFlow {
+  return changeRows(flow, (rows) => withLoad(rows, load));
 }
 
 /** Tick a set, or take the tick back. */
@@ -209,6 +233,61 @@ export function planNowUses(flow: WorkoutFlow, slot: number, name: string): Work
   };
 }
 
+// ---------- Moves of your own, on top of the plan's ----------
+
+/** Places from here on are for moves put in for this workout only, clear of the plan's own places. */
+export const ADDED_SLOT = 100;
+
+export const isAdded = (item: Pick<FlowItem, 'slot'>) => item.slot >= ADDED_SLOT;
+
+/** The workout with one more move at the end, just for today. The same workout when it is in there already. */
+export function addMove(flow: WorkoutFlow, exercise: PlanExercise, loadFor: LoadFor): WorkoutFlow {
+  if (flow.items.some((i) => sameMove(i.exercise.name, exercise.name))) return flow;
+  const slot = Math.max(ADDED_SLOT - 1, ...flow.items.map((i) => i.slot)) + 1;
+  return { ...flow, items: [...flow.items, { exercise, slot, effort: null, rows: newRows(Math.max(1, exercise.sets), loadFor(exercise)) }] };
+}
+
+/** Takes a move put in for today out again. One with ticked sets stays, and so does one of the plan's. */
+export function dropMove(flow: WorkoutFlow, name: string): WorkoutFlow {
+  const items = flow.items.filter((i) => !(isAdded(i) && sameMove(i.exercise.name, name) && !i.rows.some((r) => r.done)));
+  return { ...flow, items, index: Math.max(0, Math.min(flow.index, items.length - 1)) };
+}
+
+/** The names of the moves put in for today that were done, for the saved workout. */
+export function addedNames(flow: WorkoutFlow): string[] {
+  return flow.items.filter((i) => isAdded(i) && i.rows.some((r) => r.done)).map((i) => i.exercise.name);
+}
+
+/** The plan day got a move at its end while this workout was under way, so the workout gets it too. */
+export function planGained(flow: WorkoutFlow, exercise: PlanExercise, loadFor: LoadFor): WorkoutFlow {
+  const slot = flow.planNames.length;
+  const planNames = [...flow.planNames, exercise.name];
+  if (flow.items.some((i) => sameMove(i.exercise.name, exercise.name))) {
+    return { ...flow, planNames, items: flow.items.map((i) => (sameMove(i.exercise.name, exercise.name) ? { ...i, slot } : i)) };
+  }
+  return { ...flow, planNames, items: [...flow.items, { exercise, slot, effort: null, rows: newRows(Math.max(1, exercise.sets), loadFor(exercise)) }] };
+}
+
+/** The plan day lost its move at `slot` while this workout was under way. Sets already ticked on it stay in the workout. */
+export function planLost(flow: WorkoutFlow, slot: number): WorkoutFlow {
+  let extra = Math.max(ADDED_SLOT - 1, ...flow.items.map((i) => i.slot));
+  const items = flow.items.flatMap((i) => {
+    if (i.slot !== slot) return [isAdded(i) || i.slot < slot ? i : { ...i, slot: i.slot - 1 }];
+    const done = i.rows.filter((r) => r.done);
+    return done.length ? [{ ...i, slot: ++extra, rows: done }] : [];
+  });
+  return { ...flow, planNames: flow.planNames.filter((_, i) => i !== slot), items, index: Math.max(0, Math.min(flow.index, items.length - 1)) };
+}
+
+/** The same workout with one move called something else, on the plan and in it. */
+export function renameMove(flow: WorkoutFlow, from: string, to: string): WorkoutFlow {
+  return {
+    ...flow,
+    planNames: flow.planNames.map((n) => (sameMove(n, from) ? to : n)),
+    items: flow.items.map((i) => (sameMove(i.exercise.name, from) ? { ...i, exercise: { ...i.exercise, name: to } } : i)),
+  };
+}
+
 // ---------- The short version ----------
 
 /**
@@ -219,7 +298,9 @@ export function toShort(flow: WorkoutFlow, scanned?: ScannedEquipment[]): Workou
   if (flow.short) return flow;
   const started = flow.items.flatMap((item, i) => (item.rows.some((r) => r.done) ? [i] : []));
   const keep = shortMoves(flow.items.map((item) => item.exercise), started, scanned);
-  const items = keep.map((i) => {
+  // A move the person put in themselves is wanted, so it stays.
+  const wanted = flow.items.flatMap((item, i) => (isAdded(item) && !keep.includes(i) ? [i] : []));
+  const items = [...keep, ...wanted].map((i) => {
     const item = flow.items[i];
     return { ...item, rows: started.includes(i) ? item.rows.filter((r) => r.done) : item.rows.slice(0, 1) };
   });

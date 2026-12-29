@@ -77,7 +77,7 @@ function Form({ displayName, answers }: { displayName: string; answers: Onboardi
       }>
       <Text style={type.display}>About you</Text>
       <Text style={type.small}>
-        Val uses this to pick your weights and how quickly to add more. Groups you share full workouts with can see it,
+        Val uses this to suggest your weights and how quickly to add more. Groups you share full workouts with can see it,
         so their phone suggests the right weights for you too.
       </Text>
 

@@ -219,16 +219,23 @@ function readAngle(img: GrayImage, degrees: number, votes: Vote[]): void {
   }
 }
 
+/** Finds a QR code in a photo, and nothing else. */
+export function readQrPhoto(img: GrayImage): Barcode | null {
+  for (const side of QR_SIDES) {
+    const qr = readQr(shrink(img, side));
+    if (qr) return qr;
+  }
+  return null;
+}
+
 /** The barcode or QR code in a picture, or null when there isn't one that can be read for certain. */
 export function readBarcode(img: GrayImage): Barcode | null {
   const votes: Vote[] = [];
   for (const angle of FIRST_ANGLES) readAngle(img, angle, votes);
   const straight = winner(votes);
   if (straight) return straight;
-  for (const side of QR_SIDES) {
-    const qr = readQr(shrink(img, side));
-    if (qr) return qr;
-  }
+  const qr = readQrPhoto(img);
+  if (qr) return qr;
   for (const angle of TILTS) {
     readAngle(img, angle, votes);
     const found = winner(votes);

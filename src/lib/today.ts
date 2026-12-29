@@ -1,35 +1,43 @@
-// What the Today screen shows, and in what order. Kept apart from the screen
-// so every mix (first day, missed day, back after a break, rest day, run day)
-// can be tested without drawing anything.
+// What the Today screen shows: today's workout (or none), and a page for each
+// workout coming up, to swipe to. Kept apart from the screen so every mix
+// (first day, missed day, back after a break, rest day, run day, a workout put
+// on a day by hand) can be tested without drawing anything.
 import { COMEBACK_DAYS } from './coach';
 import { daysBetween, readTime, weekdayOf } from './days';
+import type { ExtraDay } from './extra-day';
 import { missedDay, type SkippedDays } from './missed';
-import { mondayOf, todaysDay } from './plan';
+import { mondayOf } from './plan';
 import { dayParts, hasRun } from './run-plan';
+import { dateKey } from './sleep';
 import type { Goal, OnboardingAnswers, PlanDay, WeeklyPlan, WorkoutSession } from './types';
 
-export type TodayCard =
-  /** Back after a break: one warm card, with the start button for `day`. */
-  | { kind: 'comeback'; day: PlanDay; freshWeek: boolean }
-  /** An earlier workout this week that is still there to do. Compact when today has a workout of its own. */
-  | { kind: 'missed'; day: PlanDay; compact: boolean }
-  /** The way in to the first-day guide, until a first workout is finished. */
-  | { kind: 'firstDay' }
-  /** Nothing on the plan today. `did` is a workout from another day that was done today. */
-  | { kind: 'rest'; did: PlanDay | null; next: PlanDay }
-  /**
-   * A workout. `early` when it is a later day's, `nextWeek` when that day is
-   * in the coming week (so what was done this week says nothing about it), and
-   * `startAbove` when a card above already has its start button.
-   */
-  | { kind: 'day'; day: PlanDay; early: boolean; nextWeek: boolean; startAbove: boolean }
-  /** The plan has no days on it. */
-  | { kind: 'empty' };
+/** One page of Today: a date, and the workout on it. */
+export type DayPage = {
+  /** The date, as YYYY-MM-DD. */
+  date: string;
+  /** Days from now: 0 is today, 1 tomorrow. */
+  ahead: number;
+  /** The workout. Null only for today, when there is nothing on it. */
+  day: PlanDay | null;
+  /** Put on this date by hand. Its own day on the plan is another one. */
+  extra: boolean;
+  /** The date is in a coming week, so what was logged this week says nothing about it. */
+  nextWeek: boolean;
+};
 
 export type TodayView = {
-  cards: TodayCard[];
-  /** Offer "Log cardio" here. On a training day it lives on the Plan tab only. */
-  logCardio: boolean;
+  /** Today first, then each workout coming up. Never empty. */
+  pages: DayPage[];
+  /** Back after a break of ten days or more. */
+  comeback: { freshWeek: boolean } | null;
+  /** An earlier workout this week that is still there to do. */
+  missed: PlanDay | null;
+  /** Nobody has finished a workout yet: offer the first-day guide. */
+  firstDay: boolean;
+  /** A workout from another day that was done today. */
+  did: PlanDay | null;
+  /** The plan has no workouts on it. */
+  empty: boolean;
 };
 
 type Input = {
@@ -38,6 +46,7 @@ type Input = {
   now: Date;
   answers?: Pick<OnboardingAnswers, 'blackoutDays'> | null;
   skipped?: SkippedDays | null;
+  extras?: ExtraDay[];
 };
 
 /** Whether a plan day is done this week: each part of it on a day with a run, or anything logged for it on any other day. */
@@ -59,14 +68,6 @@ export function backAfterBreak(sessions: WorkoutSession[], now: Date): boolean {
   return days.length > 0 && Math.min(...days) >= COMEBACK_DAYS;
 }
 
-/** The next plan day after today: the first one left this week that isn't done yet, or else the first of next week. */
-function nextUp(plan: WeeklyPlan, sessions: WorkoutSession[], now: Date): { day: PlanDay; nextWeek: boolean } | null {
-  const days = [...plan.days].sort((a, b) => a.dayOfWeek - b.dayOfWeek);
-  if (!days.length) return null;
-  const later = days.find((d) => d.dayOfWeek > weekdayOf(now) && !dayDone(d, sessions, now, plan));
-  return later ? { day: later, nextWeek: false } : { day: days[0], nextWeek: true };
-}
-
 /** The workout of another day that was done today, if there was one. */
 function doneTodayFrom(plan: WeeklyPlan, sessions: WorkoutSession[], now: Date): PlanDay | null {
   const today = sessions.filter((s) => {
@@ -76,46 +77,85 @@ function doneTodayFrom(plan: WeeklyPlan, sessions: WorkoutSession[], now: Date):
   return plan.days.find((d) => d.dayOfWeek !== weekdayOf(now) && today.some((s) => s.planDayId === d.id)) ?? null;
 }
 
-/**
- * The cards on Today, top to bottom.
- *
- * - Someone back after a break gets the comeback card and nothing about
- *   missed days.
- * - A missed workout leads on a rest day. On a training day today's own
- *   workout leads, and the missed one is a small card under it. It is not
- *   offered on a day they already trained.
- */
-export function todayCards({ plan, sessions, now, answers, skipped }: Input): TodayView {
-  const next = nextUp(plan, sessions, now);
-  if (!next) return { cards: [{ kind: 'empty' }], logCardio: true };
-  const pick = todaysDay(plan, now);
-  const today = pick?.isToday ? pick.day : null;
-  const day: Extract<TodayCard, { kind: 'day' }> = today
-    ? { kind: 'day', day: today, early: false, nextWeek: false, startAbove: false }
-    : { kind: 'day', day: next.day, early: true, nextWeek: next.nextWeek, startAbove: false };
-  const logCardio = !today;
-
-  if (backAfterBreak(sessions, now)) {
-    return { cards: [{ kind: 'comeback', day: day.day, freshWeek: weekdayOf(now) === 0 }, { ...day, startAbove: true }], logCardio };
-  }
-
-  const did = doneTodayFrom(plan, sessions, now);
-  const trainedToday = did !== null || (today !== null && today.exercises.length > 0 && dayParts(today, sessions, now, plan).lifts === true);
-  const missed = trainedToday ? null : missedDay({ plan, sessions, now, answers, skipped });
-  const cards: TodayCard[] = [];
-  if (missed && !today) cards.push({ kind: 'missed', day: missed, compact: false });
-  if (!sessions.some((s) => s.finishedAt)) cards.push({ kind: 'firstDay' });
-  if (!today && !missed) cards.push({ kind: 'rest', did, next: day.day });
-  // Late in the week the next day can be the missed one again, a week on. One card for it is enough.
-  if (!(missed && !today && missed.id === day.day.id)) cards.push(day);
-  if (missed && today) cards.push({ kind: 'missed', day: missed, compact: true });
-  return { cards, logCardio };
+function addDays(now: Date, ahead: number): Date {
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + ahead);
 }
 
-/** The workout the screen is leading with, for a start button that sits outside the cards. */
-export function leadingDay(view: TodayView): PlanDay | null {
-  for (const c of view.cards) if (c.kind === 'comeback' || c.kind === 'missed' || c.kind === 'day') return c.day;
-  return null;
+/** How far ahead the pages go: every other weekday once. */
+const DAYS_AHEAD = 6;
+
+/**
+ * Today, then each workout coming up in the next six days. Rest days have no
+ * page, so one swipe always lands on a workout. A workout already done this
+ * week is left out, and so is one that was put on another date this week. With
+ * a single workout on the plan, next week's is the page after today.
+ */
+function pagesFor({ plan, sessions, now, extras = [] }: Input): DayPage[] {
+  const today = weekdayOf(now);
+  const page = (ahead: number): DayPage => {
+    const date = addDays(now, ahead);
+    const key = dateKey(date);
+    const own = plan.days.find((d) => d.dayOfWeek === (today + ahead) % 7) ?? null;
+    const nextWeek = today + ahead > 6;
+    if (own) return { date: key, ahead, day: own, extra: false, nextWeek };
+    const put = extras.find((e) => e.date === key);
+    const day = put ? (plan.days.find((d) => d.id === put.dayId) ?? null) : null;
+    return { date: key, ahead, day, extra: day !== null, nextWeek };
+  };
+  const first = page(0);
+  const onOtherDate = (p: DayPage) =>
+    !p.extra && Array.from({ length: DAYS_AHEAD + 1 }, (_, i) => page(i)).some((q) => q.extra && q.day?.id === p.day?.id && q.nextWeek === p.nextWeek);
+  // One put there by hand stays, done already this week or not: they asked for it.
+  const wanted = (p: DayPage) => p.day !== null && (p.extra || (!(!p.nextWeek && dayDone(p.day, sessions, now, plan)) && !onOtherDate(p)));
+  const later = Array.from({ length: DAYS_AHEAD }, (_, i) => page(i + 1)).filter(wanted);
+  return [first, ...(later.length ? later : [page(DAYS_AHEAD + 1)].filter(wanted))];
+}
+
+/**
+ * What to show. Someone back after a break gets a warm word and nothing about
+ * missed days. A missed workout is not offered on a day they already trained,
+ * or once it has been put on a day of its own.
+ */
+export function todayView(input: Input): TodayView {
+  const { plan, sessions, now, answers, skipped } = input;
+  const pages = pagesFor(input);
+  const today = pages[0].day;
+  const comeback = plan.days.length > 0 && backAfterBreak(sessions, now) ? { freshWeek: weekdayOf(now) === 0 } : null;
+  const did = doneTodayFrom(plan, sessions, now);
+  const trained = did !== null || (today !== null && today.exercises.length > 0 && dayParts(today, sessions, now, plan).lifts === true);
+  const missed = trained || comeback ? null : missedDay({ plan, sessions, now, answers, skipped });
+  const placed = missed !== null && pages.some((p) => p.extra && p.day?.id === missed.id && !p.nextWeek);
+  return {
+    pages,
+    comeback,
+    missed: placed ? null : missed,
+    firstDay: !sessions.some((s) => s.finishedAt && !s.extra),
+    did,
+    empty: plan.days.length === 0,
+  };
+}
+
+/** "Today", "Tomorrow", or the weekday and date. */
+export function pageName(page: DayPage): string {
+  if (page.ahead === 0) return 'Today';
+  if (page.ahead === 1) return 'Tomorrow';
+  const [y, m, d] = page.date.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+}
+
+/**
+ * The workout to put on `date`, a day with nothing on it: the next one coming
+ * up, then one missed this week, then the rest. One done already that week
+ * comes last. Runs are placed by the running program, so a day that is only a
+ * run is used when there is nothing else. Null when the plan is empty.
+ */
+export function nextFor(view: TodayView, plan: WeeklyPlan, sessions: WorkoutSession[], now: Date, date: string): PlanDay | null {
+  const sameWeek = mondayOf(new Date(`${date}T12:00:00`)) === mondayOf(now);
+  const coming = view.pages.filter((p) => p.ahead > 0 && p.day && !p.extra).map((p) => p.day!.id);
+  const rank = (d: PlanDay) => (coming.includes(d.id) ? coming.indexOf(d.id) : 10 + d.dayOfWeek);
+  const done = (d: PlanDay) => sameWeek && dayDone(d, sessions, now, plan);
+  const lifting = plan.days.filter((d) => d.exercises.length > 0);
+  return [...(lifting.length ? lifting : plan.days)].sort((a, b) => Number(done(a)) - Number(done(b)) || rank(a) - rank(b))[0] ?? null;
 }
 
 // ---------- The comeback card's words ----------
@@ -154,7 +194,7 @@ export function comebackWords(
       ...(why ? [why] : []),
       // Modest on purpose: one study had people regain in about five weeks what a ten-week break cost them.
       lifts
-        ? 'Strength usually comes back faster than it was first built. Val picks today’s weights with your time away in mind.'
+        ? 'Strength usually comes back faster than it was first built. Val suggests today’s weights with your time away in mind.'
         : 'Start easy and see how it feels.',
     ],
   };

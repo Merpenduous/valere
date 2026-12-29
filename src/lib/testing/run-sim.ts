@@ -95,10 +95,10 @@ export function memStore(L: any) {
 
 /**
  * The thinnest possible adapter between the checker and a branch.
- *  - gen 0 (runner/8): replaceRuns/runWeekNote take no sessions; the Plan tab's blackout and
+ *  - gen 0 (runner/8): replaceRuns/runWeekNote take no sessions; the Plans tab's blackout and
  *    lift-day edits were inline in the screen, reproduced here exactly as the screen did them;
  *    ensureRunWeek read last week as lastWeekRuns(sessions, plan, stepWeek, now, runsPerWeek).
- *  - gen 1 (runner/9): sessions are passed; withBlackouts/withLiftDays are the Plan tab's edits;
+ *  - gen 1 (runner/9): sessions are passed; withBlackouts/withLiftDays are the Plans tab's edits;
  *    ensureRunWeek also passes startedOn and the program's runs.
  *  - gen 2 (runner/10): as gen 1; `weekBefore` (exported) is what ensureRunWeek reads last week with.
  * Nothing here changes what is checked.

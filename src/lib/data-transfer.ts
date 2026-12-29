@@ -6,7 +6,7 @@
 // any spreadsheet with date, exercise, weight and reps columns.
 //
 // Everything here is pure, so it is tested without a phone.
-import { cleanEntry, cleanPlanCardio } from './cardio';
+import { cleanEntry, cleanPlanCardio, ownCardioName } from './cardio';
 import { isValidPlan } from './plan';
 import { cleanRunnerProfile, isRunMachine, paceSecPerMile, restoredRunnerProfile } from './run';
 import type {
@@ -202,7 +202,7 @@ export function sessionsToCsv(sessions: WorkoutSession[]): string {
         date,
         s.title,
         'Cardio',
-        MACHINE_LABEL[c.machine],
+        ownCardioName(c) ?? MACHINE_LABEL[c.machine],
         '',
         '',
         '',
@@ -780,6 +780,7 @@ function readBackup(text: string, userId: string, now: Date): ImportResult {
       // Left out when missing, as in older backups.
       ...(s.feel === 'good' || s.feel === 'ok' || s.feel === 'bad' ? { feel: s.feel } : {}),
       ...(s.short === true ? { short: true } : {}),
+      ...(s.extra === true ? { extra: true } : {}),
     });
   }
   const plan = data.plan == null ? null : cleanBackupPlan(data.plan);
@@ -791,7 +792,7 @@ function readBackup(text: string, userId: string, now: Date): ImportResult {
 // coach makes, so a real backup comes back exactly as it was.
 const PLAN_MAX_RATIONALE = 4000;
 const PLAN_MAX_TITLE = 120;
-const PLAN_MAX_EXERCISES = 30;
+export const PLAN_MAX_EXERCISES = 30;
 const PLAN_MAX_NAME = 120;
 const PLAN_MAX_CUE = 500;
 const PLAN_MAX_SETS = 50;
@@ -816,6 +817,7 @@ function cleanBackupExercise(raw: unknown): PlanExercise | null {
     cue: typeof raw.cue === 'string' ? raw.cue.slice(0, PLAN_MAX_CUE) : '',
   };
   if (typeof raw.timed === 'boolean') out.timed = raw.timed;
+  if (raw.own === true) out.own = true;
   return out;
 }
 
@@ -870,6 +872,7 @@ export function cleanBackupPlan(raw: unknown): WeeklyPlan | null {
     rationale: raw.rationale.slice(0, PLAN_MAX_RATIONALE),
     days,
     source: raw.source === 'ai' ? 'ai' : 'rules',
+    ...(raw.own === true ? { own: true } : {}),
   };
   return isValidPlan(plan) ? plan : null;
 }
