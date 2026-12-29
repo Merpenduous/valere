@@ -131,13 +131,38 @@ export default function TodayScreen() {
     </View>
   );
 
+  // Any run, any length: it needs no plan.
+  const trackRun = (
+    <Button
+      label={data?.pausedRunDayId === OPEN_RUN_ID ? 'Resume your run' : 'Track a run'}
+      variant="outline"
+      accessibilityHint="Shows where you are on a map, with your time, distance and pace."
+      onPress={() => router.push({ pathname: '/run', params: { open: '1' } })}
+      style={{ minHeight: 48 }}
+    />
+  );
+
   if (!data || !plan) {
     return (
       <Screen tab={{ label: 'Today', icon: 'workout' }}>
         {head}
         <TodayBody />
-        <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
-        <Button label="Set up my plan" onPress={() => router.push('/onboarding')} />
+        {data?.left.length ? <Tip>These were ticked but never finished, so they’re saved now. {data.left.join('. ')}.</Tip> : null}
+        {data?.profile?.answers ? (
+          <>
+            <Card>
+              <Text style={type.title}>No plan right now</Text>
+              <Text style={type.body}>Nothing to do today unless you want to. Your history is all still here.</Text>
+              <Button label="Get a plan" accessibilityHint="Opens Plans: new workouts from Val, or one you saved." onPress={() => router.navigate('/plan')} />
+            </Card>
+            {trackRun}
+          </>
+        ) : (
+          <>
+            <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
+            {data ? <Button label="Set up my plan" onPress={() => router.push('/onboarding')} /> : <Button label="Try again" variant="outline" onPress={reload} />}
+          </>
+        )}
       </Screen>
     );
   }
@@ -248,7 +273,7 @@ export default function TodayScreen() {
             <Button
               label="Change my plan"
               variant="ghost"
-              accessibilityHint="Swap exercises, or use another plan. Your workout days are under You."
+              accessibilityHint="Swap exercises, delete a workout, or use another plan. Your workout days are under You."
               onPress={() => router.navigate('/plan')}
               style={{ minHeight: 44 }}
             />

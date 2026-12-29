@@ -11,6 +11,7 @@ import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { KIND_LABEL, mergeEquipment, toSaved } from '@/lib/equipment';
 import { getPhoto } from '@/lib/equipment-scan';
+import { hasWorkouts } from '@/lib/keep-plan';
 import { generatePlan } from '@/lib/plan-service';
 import type { OnboardingAnswers, ScannedEquipment, ScannedExercise, ScanResult, WeeklyPlan } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
@@ -136,7 +137,7 @@ export default function EquipmentScreen() {
     setError(null);
     try {
       const current = await store.getPlan();
-      if (current) setReplacing(current);
+      if (hasWorkouts(current)) setReplacing(current);
       else await build(answers);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not build a new plan. Try again.');

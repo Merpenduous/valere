@@ -110,4 +110,16 @@ describe('earlierPlans', () => {
     expect(earlierPlans(versions, oldSwapped, [])).toEqual([]);
     expect(earlierPlans([], null, [])).toEqual([]);
   });
+  it('lists a deleted plan as ending the day it was deleted, with and without a new one since', () => {
+    const deleted = [v('6', 25, null), v('5', 20, four), v('4', 12, oldSwapped)];
+    expect(earlierPlans(deleted, null, []).map((e) => [e.id, e.until])).toEqual([['5', at(25)], ['4', at(20)]]);
+    const since = moveDays(four, [0, 1, 2, 4]);
+    expect(earlierPlans([v('7', 27, { ...since, startedOn: at(27) }), ...deleted], since, []).map((e) => e.id)).toEqual(['5', '4']);
+  });
+  it('keeps one that was taken off the list off it, and the same workouts from longer ago', () => {
+    const again = { ...four, startedOn: at(1) };
+    const list = [v('6', 25, null), v('5', 20, four), v('4', 12, oldSwapped), v('3', 1, again)];
+    expect(earlierPlans(list, null, [], ['5']).map((e) => e.id)).toEqual(['4']);
+    expect(earlierPlans(list, null, [], ['5', '4'])).toEqual([]);
+  });
 });

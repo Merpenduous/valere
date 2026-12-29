@@ -5,6 +5,7 @@ import { Sheet } from '@/components/sheet';
 import { Button, ErrorText } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
+import { StopError } from '@/lib/delete-plan';
 import { keepCopy, savedAs, savedPlansFor } from '@/lib/saved-plans';
 import { savePlanChange } from '@/lib/keep-plan';
 import { generatePlan } from '@/lib/plan-service';
@@ -19,6 +20,8 @@ export type PlanChoice = {
   working: string;
   /** Does it, and saves it. Nothing has been saved before this is called, but for the copy the person asked for. */
   run: () => Promise<void>;
+  /** It takes something away for good, so it is red and never the one that stands out. */
+  danger?: boolean;
 };
 
 /** New workouts from Val for these answers. They are built before anything is saved. */
@@ -28,10 +31,12 @@ export function buildChoice(
   next: OnboardingAnswers,
   sessions: WorkoutSession[],
   onSaved: () => Promise<void>,
+  /** False when there are no workouts to replace. */
+  replaces = true,
 ): PlanChoice {
   return {
     label: 'Build new workouts',
-    lines: [`Val writes ${next.daysPerWeek} new workouts. They replace the ones you have, and any exercises you swapped or added.`],
+    lines: [`Val writes ${next.daysPerWeek} new workouts.${replaces ? ' They replace the ones you have, and any exercises you swapped or added.' : ''}`],
     working: 'Val is writing your workouts. This can take a minute.',
     run: async () => {
       const plan = await generatePlan(next, store.social, sessions);
@@ -53,6 +58,7 @@ export function PlanQuestion({
   limitations,
   choices,
   cancel,
+  noCopy,
   onClose,
 }: {
   title: string;
@@ -62,6 +68,8 @@ export function PlanQuestion({
   limitations?: Limitation[];
   choices: PlanChoice[];
   cancel: string;
+  /** What happens without the copy, said when it is switched off. */
+  noCopy?: string;
   onClose: () => void;
 }) {
   const store = useStore();
@@ -97,7 +105,7 @@ export function PlanQuestion({
       }
       await choices[i].run();
     } catch (e) {
-      setError(`${e instanceof Error ? e.message : 'That did not save.'} Try again.`);
+      setError(e instanceof StopError ? e.message : `${e instanceof Error ? e.message : 'That did not save.'} Try again.`);
     } finally {
       setBusy(null);
     }
@@ -114,10 +122,10 @@ export function PlanQuestion({
           accessibilityState={{ disabled: busy !== null, busy: busy === i }}
           disabled={busy !== null}
           onPress={() => choose(i)}
-          style={({ pressed }) => [styles.choice, i === 0 && styles.first, pressed && { opacity: 0.8 }, busy !== null && busy !== i && { opacity: 0.45 }]}>
+          style={({ pressed }) => [styles.choice, i === 0 && !c.danger && styles.first, pressed && { opacity: 0.8 }, busy !== null && busy !== i && { opacity: 0.45 }]}>
           <View style={styles.choiceHead}>
-            <Text style={[type.heading, styles.choiceTitle, i === 0 && { color: colors.blue }]}>{c.label}</Text>
-            {busy === i ? <ActivityIndicator color={colors.blue} /> : null}
+            <Text style={[type.heading, styles.choiceTitle, c.danger ? { color: colors.crest } : i === 0 && { color: colors.blue }]}>{c.label}</Text>
+            {busy === i ? <ActivityIndicator color={c.danger ? colors.crest : colors.blue} /> : null}
           </View>
           {busy === i ? (
             <Text style={type.small} accessibilityLiveRegion="polite">
@@ -138,7 +146,7 @@ export function PlanQuestion({
         <View style={styles.copy}>
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[type.body, { fontWeight: '700' }]}>Save a copy of my plan first</Text>
-            <Text style={type.small}>You can go back to it from Saved plans.</Text>
+            <Text style={type.small}>{copy || !noCopy ? 'You can go back to it from Saved plans.' : noCopy}</Text>
           </View>
           <Switch
             value={copy}

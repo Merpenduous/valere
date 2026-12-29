@@ -214,6 +214,16 @@ describe('account store writes', () => {
     const coach = mockWrites.find((w) => w.path === 'users/u1/coach/basics')!.data;
     expect(coach).toEqual({ birthYear: 1980, experience: 'new', goals: ['health'], limitations: ['knees'], updatedAt: 'now' });
     const user = mockWrites.find((w) => w.path === 'users/u1')!.data;
-    expect(user).toEqual({ displayName: 'Sam', plannedPerWeek: 3 });
+    // How many workouts are planned is saved with the plan, never from the answers.
+    expect(user).toEqual({ displayName: 'Sam' });
+  });
+
+  it('deletes the plan by putting an empty one on top, and tells partners none is planned', async () => {
+    mockWrites.length = 0;
+    await store.deletePlan();
+    const top = mockWrites.find((w) => w.path === 'users/u1/plans')!.data;
+    expect(top).toEqual({ plan: null, weekStart: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), createdAt: 'now' });
+    expect(mockWrites.find((w) => w.path === 'users/u1')?.data).toEqual({ plannedPerWeek: 0 });
+    expect(mockWrites).toHaveLength(2);
   });
 });

@@ -37,3 +37,15 @@ export function setExtraDay(userId: string, date: string, dayId: string | null, 
   }
   return next;
 }
+
+/** Workouts taken out of the plan come off any date they were put on by hand. */
+export function dropExtraDays(userId: string, dayIds: string[], today: string): void {
+  const all = loadExtraDays(userId, today);
+  const left = all.filter((e) => !dayIds.includes(e.dayId));
+  if (left.length === all.length) return;
+  try {
+    localStorage.setItem(extraDaysKey(userId), JSON.stringify(left));
+  } catch {
+    // One left behind points at nothing, and shows nothing.
+  }
+}

@@ -3,7 +3,7 @@
 // putting a saved plan back. Pure functions and one save, no network, so it
 // behaves the same signed in and signed out.
 import { DAY_NAMES, mondayOf, moveDays, replaceExercise, scheduleDays } from './plan';
-import { ruledRationale, stripRuns, withLiftDays } from './run-plan';
+import { hasRun, ruledRationale, stripRuns, withLiftDays } from './run-plan';
 import { runnerPlan } from './runner-setup';
 import type { Store } from './store';
 import type { OnboardingAnswers, PlanDay, PlanExercise, Profile, WeeklyPlan, WorkoutSession } from './types';
@@ -11,6 +11,11 @@ import type { OnboardingAnswers, PlanDay, PlanExercise, Profile, WeeklyPlan, Wor
 /** The workouts of a plan: its days without the runs, which the running program places afresh each week. */
 export function workoutsOf(plan: Pick<WeeklyPlan, 'days'>): PlanDay[] {
   return scheduleDays(stripRuns(plan as WeeklyPlan)).sort((a, b) => a.dayOfWeek - b.dayOfWeek);
+}
+
+/** Whether a plan has any workouts. One can hold only runs, which come from the running program. */
+export function hasWorkouts(plan: Pick<WeeklyPlan, 'days'> | null | undefined): plan is WeeklyPlan {
+  return !!plan && workoutsOf(plan).length > 0;
 }
 
 export function listDayNames(days: number[]): string {
@@ -154,15 +159,16 @@ const DAY_COUNT = /\b(\d+|one|two|three|four|five|six|seven|once|twice)[\s-]+(?:
  * the days are dropped and the rest are kept.
  */
 export function noteForDays(plan: Pick<WeeklyPlan, 'rationale' | 'source'>, count: number): string {
-  if (plan.source === 'rules') return plan.rationale.replace(/^\d+ full-body days\b/, `${count} full-body days`);
+  if (plan.source === 'rules') return plan.rationale.replace(/^\d+ full-body days?\b/, `${count} full-body ${count === 1 ? 'day' : 'days'}`);
   const sentences = plan.rationale.match(/[^.!?]+[.!?]+(\s+|$)|[^.!?]+$/g) ?? [];
   const kept = sentences.map((x) => x.trim()).filter((x) => x && !WEEKDAY.test(x) && !DAY_COUNT.test(x));
-  return [`These are your own workouts, on ${count} days a week.`, ...kept].join(' ');
+  const own = count === 1 ? 'This is your own workout, on 1 day a week.' : `These are your own workouts, on ${count} days a week.`;
+  return [own, ...kept].join(' ');
 }
 
 // ---------- The two changes that keep workouts ----------
 
-function withDays(answers: OnboardingAnswers, days: number[]): OnboardingAnswers {
+export function withDays(answers: OnboardingAnswers, days: number[]): OnboardingAnswers {
   const daysPerWeek = Math.max(2, Math.min(5, days.length)) as OnboardingAnswers['daysPerWeek'];
   return { ...answers, daysPerWeek, trainingDays: days };
 }
@@ -193,6 +199,41 @@ export function keepWorkouts(
   const next = withDays(answers, [...picks].sort((a, b) => a - b));
   const fitted: WeeklyPlan = { ...plan, days: fit.days, rationale: noteForDays(plan, fit.days.length), startedOn: today.toISOString() };
   return { answers: next, plan: withThisWeeksRuns(fitted, next, today, sessions), fit };
+}
+
+// ---------- Taking workouts out ----------
+
+/**
+ * What to save when one workout is taken out of the plan for good. The others
+ * stay on their days, move for move, and the days to train follow. A run on
+ * the same day is the running program's, so it stays, and this week's runs
+ * are placed around what is left. The week still counts from when the plan
+ * began, so another workout that was missed is still offered.
+ */
+export function withoutWorkout(
+  plan: WeeklyPlan,
+  answers: OnboardingAnswers | null,
+  dayId: string,
+  today: Date,
+  sessions: WorkoutSession[],
+): { answers: OnboardingAnswers | null; plan: WeeklyPlan } {
+  const days = plan.days.flatMap((d) => {
+    if (d.id !== dayId) return [d];
+    const runs = hasRun(d) ? (d.cardio ?? []).filter((c) => c.run) : [];
+    return runs.length ? [{ id: d.id, dayOfWeek: d.dayOfWeek, title: runs[0].name, exercises: [], cardio: runs }] : [];
+  });
+  const left = workoutsOf({ days }).map((d) => d.dayOfWeek);
+  const next: WeeklyPlan = { ...plan, days, rationale: noteForDays(plan, left.length) };
+  if (!answers) return { answers, plan: next };
+  const changed = withDays(answers, left);
+  return { answers: changed, plan: withThisWeeksRuns(next, changed, today, sessions) };
+}
+
+export const RUNS_ONLY_NOTE = 'Your runs are all that’s on your week right now. Get new workouts any time and they go around them.';
+
+/** The plan with every workout taken out and only the running program's runs left on it. It starts today: it is a plan of its own. */
+export function runsOnly(plan: WeeklyPlan, answers: OnboardingAnswers, today: Date, sessions: WorkoutSession[]): WeeklyPlan {
+  return withThisWeeksRuns({ ...plan, days: [], source: 'rules', rationale: RUNS_ONLY_NOTE, startedOn: today.toISOString() }, answers, today, sessions);
 }
 
 /** A plan as it is kept for later: the workouts, swaps and all, without this week's runs. */

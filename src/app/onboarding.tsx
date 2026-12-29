@@ -27,7 +27,7 @@ import {
   toggleLimit,
   toggleTrainingDay,
 } from '@/lib/onboarding-steps';
-import { fitLines, keepWorkouts, savePlanChange } from '@/lib/keep-plan';
+import { fitLines, hasWorkouts, keepWorkouts, savePlanChange } from '@/lib/keep-plan';
 import { blackoutsOf, DAY_NAMES, scheduleFor } from '@/lib/plan';
 import { generatePlan } from '@/lib/plan-service';
 import { runLabel } from '@/lib/run-program';
@@ -188,7 +188,7 @@ function Setup({ profile }: { profile: Profile | null }) {
       const answers = answersFrom(draft, saved);
       if (!replace) {
         const plan = await store.getPlan();
-        if (plan) {
+        if (hasWorkouts(plan)) {
           building.current = false;
           setPhase(null);
           setExisting(plan);

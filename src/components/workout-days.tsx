@@ -5,7 +5,7 @@ import { buildChoice, type PlanChoice, PlanQuestion } from '@/components/plan-qu
 import { Button, Card } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
-import { fitLines, keepWorkouts, listDayNames, savePlanChange } from '@/lib/keep-plan';
+import { fitLines, keepWorkouts, listDayNames, savePlanChange, withDays } from '@/lib/keep-plan';
 import { blackoutsOf, DAY_NAMES, MIN_OPEN_DAYS, scheduleDays } from '@/lib/plan';
 import { hasRun, withBlackouts } from '@/lib/run-plan';
 import type { OnboardingAnswers, WeeklyPlan, WorkoutSession } from '@/lib/types';
@@ -15,7 +15,8 @@ const MIN_DAYS = 2;
 const MAX_DAYS = 5;
 
 type Props = {
-  plan: WeeklyPlan;
+  /** Null when there is no plan: picking days then gets new workouts for them. */
+  plan: WeeklyPlan | null;
   answers: OnboardingAnswers;
   displayName: string;
   sessions: WorkoutSession[];
@@ -26,7 +27,8 @@ type Props = {
 /**
  * Which days of the week someone works out. Tap days, then save. The same
  * number of days moves the workouts; more or fewer asks what happens to them
- * before anything is saved. Holding a day down blacks it out, so no plan or
+ * before anything is saved. With no workouts, Val writes some for the days
+ * picked. Holding a day down blacks it out, so no plan or
  * run is put on it.
  */
 export function WorkoutDays({ plan, answers, displayName, sessions, onSaved }: Props) {
@@ -40,16 +42,18 @@ export function WorkoutDays({ plan, answers, displayName, sessions, onSaved }: P
   const [pendingBlackouts, setPendingBlackouts] = useState<number[] | null>(null);
 
   // The lifting days: every day but the ones that are only a run.
-  const planned = scheduleDays(plan)
+  const planned = scheduleDays(plan ?? { days: [] })
     .map((d) => d.dayOfWeek)
     .sort((a, b) => a - b);
-  const runDays = new Set(plan.days.filter(hasRun).map((d) => d.dayOfWeek));
+  const runDays = new Set((plan?.days ?? []).filter(hasRun).map((d) => d.dayOfWeek));
   const blackouts = pendingBlackouts ?? blackoutsOf(answers);
   const blocked = new Set(blackouts);
   const days = picks ?? planned.filter((d) => !blocked.has(d));
   const changed = picks !== null && picks.join() !== planned.join();
   const stillPlanned = planned.filter((d) => blocked.has(d));
-  const fits = days.length >= MIN_DAYS && days.length <= MAX_DAYS;
+  // Someone who deleted all but one workout can still move that one.
+  const fewest = planned.length === 1 ? 1 : MIN_DAYS;
+  const fits = days.length >= fewest && days.length <= MAX_DAYS;
   const saveAs = { displayName, answers };
 
   function toggle(dow: number) {
@@ -86,6 +90,7 @@ export function WorkoutDays({ plan, answers, displayName, sessions, onSaved }: P
   }
 
   async function keep() {
+    if (!plan) return;
     await savePlanChange(store, saveAs, keepWorkouts(plan, answers, days, new Date(), sessions));
     await finished();
   }
@@ -116,6 +121,7 @@ export function WorkoutDays({ plan, answers, displayName, sessions, onSaved }: P
   }
 
   function choices(): PlanChoice[] {
+    if (!plan || !planned.length) return [buildChoice(store, saveAs, withDays(answers, days), sessions, finished, false)];
     const kept = keepWorkouts(plan, answers, days, new Date(), sessions);
     return [
       {
@@ -163,16 +169,21 @@ export function WorkoutDays({ plan, answers, displayName, sessions, onSaved }: P
       </View>
       {changed ? (
         <Text style={type.small}>
-          {days.length < MIN_DAYS
-            ? `Pick at least ${MIN_DAYS} days (${days.length} picked).`
+          {days.length < fewest
+            ? `Pick at least ${fewest} ${fewest === 1 ? 'day' : 'days'} (${days.length} picked).`
             : days.length > MAX_DAYS
               ? `Pick up to ${MAX_DAYS} days (${days.length} picked).`
-              : days.length === planned.length
-                ? `${days.length} days. Your workouts move to the days you picked.`
-                : `${days.length} days. You have ${workouts}, so you choose what happens to ${planned.length === 1 ? 'it' : 'them'} next.`}
+              : !planned.length
+                ? `${days.length} days. You have no workouts, so Val writes new ones next.`
+                : days.length !== planned.length
+                  ? `${days.length} days. You have ${workouts}, so you choose what happens to ${planned.length === 1 ? 'it' : 'them'} next.`
+                  : days.length === 1
+                    ? '1 day. Your workout moves to the day you picked.'
+                    : `${days.length} days. Your workouts move to the days you picked.`}
         </Text>
       ) : (
         <Text style={type.small}>
+          {planned.length ? '' : 'You have no workouts right now. Pick your days and Val writes some. '}
           {blackouts.length
             ? `${listDayNames(blackouts)} ${blackouts.length === 1 ? 'is' : 'are'} blacked out, so plans skip ${blackouts.length === 1 ? 'it' : 'them'}. Hold to undo.`
             : 'Hold a day down to black it out, and plans will skip it.'}
@@ -201,9 +212,9 @@ export function WorkoutDays({ plan, answers, displayName, sessions, onSaved }: P
       ) : null}
       {asking ? (
         <PlanQuestion
-          title="Keep your workouts?"
-          intro={`You picked ${days.length} days, and your plan has ${workouts}. Nothing changes until you choose.`}
-          current={plan}
+          title={planned.length ? 'Keep your workouts?' : 'Get new workouts?'}
+          intro={planned.length ? `You picked ${days.length} days, and your plan has ${workouts}. Nothing changes until you choose.` : `They go on ${listDayNames(days)}.`}
+          current={planned.length ? plan : null}
           limitations={answers.limitations}
           choices={choices()}
           cancel="Cancel"

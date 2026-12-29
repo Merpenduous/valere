@@ -2,14 +2,18 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { DeletePlan, DeleteWorkout } from '@/components/delete-plan';
 import { HowToLink } from '@/components/how-to-link';
 import { Icon } from '@/components/icon';
+import { NoPlan } from '@/components/no-plan';
 import { buildChoice, PlanQuestion } from '@/components/plan-question';
 import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { planCardioDetail, planGoal, plannedKind } from '@/lib/cardio';
-import { alternativeFor, DAY_NAMES, mondayOf, replaceExercise, todaysDay } from '@/lib/plan';
+import { plannedRunUnderWay, RUN_UNDER_WAY } from '@/lib/delete-plan';
+import { hasWorkouts } from '@/lib/keep-plan';
+import { alternativeFor, DAY_NAMES, isRunOnlyDay, mondayOf, replaceExercise, todaysDay } from '@/lib/plan';
 import { canAddTo } from '@/lib/own-exercises';
 import { cardioInOrder } from '@/lib/plan-cardio';
 import { dayParts, ensureRunWeek, hasRun, runIndex, runRoute, runRowLabel, runWeekNote } from '@/lib/run-plan';
@@ -33,6 +37,12 @@ export default function PlanScreen() {
   });
   // Asked before a fresh plan takes the place of the workouts on this one.
   const [asking, setAsking] = useState(false);
+  // The workout, or the whole plan, being asked about before it is deleted.
+  const [deleting, setDeleting] = useState<PlanDay | 'plan' | null>(null);
+  // The delete button that can't do anything yet, because a planned run is under way: said right under it.
+  const [blocked, setBlocked] = useState<string | null>(null);
+  // What was just deleted.
+  const [note, setNote] = useState<string | null>(null);
   const [swapping, setSwapping] = useState<string | null>(null);
   // The workouts tapped open. Each starts closed: its day, its name, and the way to start the next one.
   const [opened, setOpened] = useState<string[]>([]);
@@ -42,11 +52,28 @@ export default function PlanScreen() {
   if (loading && !data) return <Loading />;
   const plan = data?.plan;
   if (!plan) {
+    const before = data?.profile?.answers;
     return (
       <Screen tab={{ label: 'Plans', icon: 'plan' }}>
-        <Text style={type.display}>Plans</Text>
-        <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
-        <Button label="Set up my plan" onPress={() => router.push('/onboarding')} />
+        <Text style={type.display} accessibilityRole="header">
+          Plans
+        </Text>
+        <Said>{note}</Said>
+        {data && before ? (
+          <NoPlan
+            answers={before}
+            sessions={data.sessions}
+            onPlan={async () => {
+              setNote(null);
+              await reload();
+            }}
+          />
+        ) : (
+          <>
+            <ErrorText>{error ?? 'No plan yet.'}</ErrorText>
+            {data ? <Button label="Set up my plan" onPress={() => router.push('/onboarding')} /> : <Button label="Try again" variant="outline" onPress={reload} />}
+          </>
+        )}
       </Screen>
     );
   }
@@ -67,6 +94,31 @@ export default function PlanScreen() {
   const pausedRunDayId = data ? runDraftDayId(store.userId, store.userId) : null;
   const answers = data?.profile?.answers ?? null;
   const runNote = runWeekNote(plan, answers, now, sessions);
+
+  /** Nothing is deleted here: this opens the question. */
+  function ask(what: PlanDay | 'plan') {
+    setNote(null);
+    const running = plannedRunUnderWay(store.userId);
+    setBlocked(running ? (what === 'plan' ? what : what.id) : null);
+    if (!running) setDeleting(what);
+  }
+  const lifting = hasWorkouts(plan);
+  const about = {
+    plan,
+    answers,
+    sessions,
+    onDone: async (said: string) => {
+      setDeleting(null);
+      setSwapNote(null);
+      await reload();
+      setNote(said);
+    },
+    onClose: () => {
+      setDeleting(null);
+      // It may be closed because the plan was changed on another phone.
+      void reload();
+    },
+  };
 
   async function swap(day: PlanDay, index: number) {
     if (!plan || !answers) return;
@@ -100,9 +152,10 @@ export default function PlanScreen() {
         </Text>
       </View>
 
+      <Said>{note}</Said>
       {runNote ? <Tip>{runNote}</Tip> : null}
 
-      <CoachCard title={plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
+      <CoachCard title={!lifting ? 'Just your runs for now' : plan.source === 'ai' ? 'Val built this for you' : 'Your starter plan'}>{plan.rationale}</CoachCard>
       <Button
         label="Saved plans"
         variant="outline"
@@ -221,6 +274,18 @@ export default function PlanScreen() {
                     <Text style={[type.body, styles.link]}>Add exercise</Text>
                   </Pressable>
                 ) : null}
+                {isRunOnlyDay(day) ? null : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Delete ${DAY_NAMES[day.dayOfWeek]}’s ${day.title}`}
+                    accessibilityHint="Asks first. Your history stays."
+                    onPress={() => ask(day)}
+                    style={({ pressed }) => [styles.add, pressed && { opacity: 0.6 }]}>
+                    <Icon name="close" color={colors.crest} size={18} />
+                    <Text style={[type.body, styles.remove]}>Delete this workout</Text>
+                  </Pressable>
+                )}
+                <Said>{blocked === day.id ? RUN_UNDER_WAY : null}</Said>
                 {swapNote?.dayId === day.id ? (
                   <View style={styles.swapNote} accessibilityLiveRegion="polite">
                     <Text style={[type.small, { flexShrink: 1 }]}>{swapNote.text}</Text>
@@ -292,26 +357,39 @@ export default function PlanScreen() {
         accessibilityHint={answers?.runner ? 'Change or stop your running program.' : 'Add a running program around your lifting days.'}
         onPress={() => router.push('/runner')}
       />
-      {answers ? <Button label="Ask Val for a fresh plan" variant="outline" onPress={() => setAsking(true)} /> : null}
+      {answers ? <Button label={lifting ? 'Ask Val for a fresh plan' : 'Ask Val for new workouts'} variant="outline" onPress={() => setAsking(true)} /> : null}
+      <Button label="Delete my plan" variant="danger" accessibilityHint="Asks first. Your history stays." onPress={() => ask('plan')} />
+      <Said>{blocked === 'plan' ? RUN_UNDER_WAY : null}</Said>
 
       {asking && answers ? (
         <PlanQuestion
-          title="Replace your workouts?"
-          intro="A fresh plan takes the place of the one you have now."
-          current={plan}
+          title={lifting ? 'Replace your workouts?' : 'Get new workouts?'}
+          intro={lifting ? 'A fresh plan takes the place of the one you have now.' : 'They go on your week with your runs around them.'}
+          current={lifting ? plan : null}
           limitations={answers.limitations}
           choices={[
             buildChoice(store, { displayName: data?.profile?.displayName ?? '', answers }, answers, sessions, async () => {
               setAsking(false);
+              setNote(null);
               await reload();
-            }),
+            }, lifting),
           ]}
-          cancel="Keep the plan I have"
+          cancel={lifting ? 'Keep the plan I have' : 'Not now'}
           onClose={() => setAsking(false)}
         />
       ) : null}
+      {deleting === 'plan' ? <DeletePlan {...about} /> : deleting ? <DeleteWorkout day={deleting} {...about} /> : null}
     </Screen>
   );
+}
+
+/** What was just deleted, or why it can't be yet, read out as it appears. */
+function Said({ children }: { children: string | null }) {
+  return children ? (
+    <View accessibilityLiveRegion="polite">
+      <Tip>{children}</Tip>
+    </View>
+  ) : null;
 }
 
 const styles = StyleSheet.create({
@@ -321,6 +399,7 @@ const styles = StyleSheet.create({
   add: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: space.sm, borderTopWidth: 1, borderTopColor: colors.line },
   edit: { minHeight: 36, minWidth: 36, alignItems: 'center', justifyContent: 'center' },
   link: { color: colors.blue, fontWeight: '700' },
+  remove: { color: colors.crest, fontWeight: '700' },
   swap: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.blueSoft },
   swapNote: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm, paddingTop: 4 },
   exRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, paddingVertical: 8, borderTopWidth: 1, borderTopColor: colors.line },

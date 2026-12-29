@@ -74,7 +74,7 @@ export function Screen({
 type ButtonProps = {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'outline' | 'ghost' | 'success';
+  variant?: 'primary' | 'outline' | 'ghost' | 'success' | 'danger';
   disabled?: boolean;
   loading?: boolean;
   icon?: ReactNode;
@@ -109,6 +109,8 @@ const buttonVariants = {
   success: { container: { backgroundColor: colors.green, borderColor: colors.green }, text: { color: '#FFFFFF' } },
   outline: { container: { backgroundColor: colors.card, borderColor: colors.blue }, text: { color: colors.blue } },
   ghost: { container: { backgroundColor: 'transparent', borderColor: 'transparent' }, text: { color: colors.muted } },
+  // Opens a question about deleting something. Quiet, so it is never the first thing to tap.
+  danger: { container: { backgroundColor: 'transparent', borderColor: 'transparent' }, text: { color: colors.crest } },
 } as const;
 
 export function Card({ children, style, highlight }: { children: ReactNode; style?: StyleProp<ViewStyle>; highlight?: boolean }) {

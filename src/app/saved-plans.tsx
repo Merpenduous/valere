@@ -2,20 +2,22 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
+import { DeletePlan } from '@/components/delete-plan';
 import { PlanName } from '@/components/plan-name';
 import { type PlanChoice, PlanQuestion } from '@/components/plan-question';
-import { Button, Card, CoachCard, ErrorText, Loading, Screen } from '@/components/ui';
+import { Button, Card, CoachCard, ErrorText, Loading, Screen, Tip } from '@/components/ui';
 import { colors, space, type } from '@/constants/theme';
 import { useStore } from '@/lib/auth';
 import { confirmDestructive } from '@/lib/confirm';
-import { bringBackPlan, fitLines, listDayNames, savePlanChange, workoutsOf } from '@/lib/keep-plan';
+import { plannedRunUnderWay, RUN_UNDER_WAY } from '@/lib/delete-plan';
+import { bringBackPlan, fitLines, hasWorkouts, listDayNames, savePlanChange, workoutsOf } from '@/lib/keep-plan';
 import { blackoutsOf, scheduleFor } from '@/lib/plan';
 import { type EarlierPlan, newLimitations, newSavedPlan, savedAs, type SavedPlan, savedPlansFor, suggestName } from '@/lib/saved-plans';
 import type { Limitation, OnboardingAnswers, WeeklyPlan } from '@/lib/types';
 import { useFocusData } from '@/lib/use-async';
 
-/** What is being asked over the page: a name for a plan, or how to use one. */
-type Asking = { kind: 'save'; plan: WeeklyPlan } | { kind: 'rename'; saved: SavedPlan } | { kind: 'use'; plan: WeeklyPlan; name: string | null; limitations?: Limitation[] };
+/** What is being asked over the page: a name for a plan, how to use one, or whether the one in use goes (`saved` when it has a saved copy). */
+type Asking = { kind: 'save'; plan: WeeklyPlan } | { kind: 'rename'; saved: SavedPlan } | { kind: 'use'; plan: WeeklyPlan; name: string | null; limitations?: Limitation[] } | { kind: 'delete'; plan: WeeklyPlan; saved?: SavedPlan };
 
 function shortDate(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
@@ -50,8 +52,9 @@ export default function SavedPlansScreen() {
   const store = useStore();
   const plans = savedPlansFor(store);
   const { data, error, reload } = useFocusData(async () => {
-    const [profile, plan, saved] = await Promise.all([store.getProfile(), store.getPlan(), plans.list()]);
-    return { profile, plan, saved };
+    const [profile, plan, saved, sessions] = await Promise.all([store.getProfile(), store.getPlan(), plans.list(), store.listSessions()]);
+    // A plan of only runs has nothing on it to save, use or delete here.
+    return { profile, plan: hasWorkouts(plan) ? plan : null, saved, sessions };
   });
   // Loaded on their own, so looking back through old plans never holds up the saved ones.
   const { data: earlier, reload: reloadEarlier } = useFocusData<EarlierPlan[]>(async () => {
@@ -60,6 +63,7 @@ export default function SavedPlansScreen() {
   });
   const [asking, setAsking] = useState<Asking | null>(null);
   const [fail, setFail] = useState<string | null>(null);
+  const [said, setSaid] = useState<string | null>(null);
 
   if (error && !data) {
     return (
@@ -70,25 +74,40 @@ export default function SavedPlansScreen() {
     );
   }
   if (!data) return <Loading />;
-  const { profile, plan, saved } = data;
+  const { profile, plan, saved, sessions } = data;
   const answers = profile?.answers ?? null;
   const inUse = savedAs(plan, saved);
   const refresh = () => Promise.all([reload(), reloadEarlier()]);
 
-  async function remove(s: SavedPlan) {
-    const isCurrent = s.id === inUse?.id;
-    const ok = await confirmDestructive(
-      `Delete “${s.name}”?`,
-      isCurrent ? 'Only the saved copy is deleted. You keep using the plan.' : 'This saved plan is deleted. The plan you use now and your history stay. This can’t be undone.',
-    );
-    if (!ok) return;
+  /** The plan in use can go altogether, or just its saved copy, so that is asked first. */
+  function askCurrent(current: WeeklyPlan, copy?: SavedPlan) {
+    const running = plannedRunUnderWay(store.userId);
+    setFail(running ? RUN_UNDER_WAY : null);
+    if (!running) setAsking({ kind: 'delete', plan: current, saved: copy });
+  }
+
+  async function removing(work: () => Promise<void>) {
     setFail(null);
     try {
-      await plans.remove(s.id);
+      await work();
       await refresh();
     } catch (e) {
       setFail(e instanceof Error ? e.message : 'Could not delete that. Try again.');
     }
+  }
+
+  async function remove(s: SavedPlan) {
+    if (!(await confirmDestructive(`Delete “${s.name}”?`, 'This saved plan is deleted. The plan you use now and your history stay. This can’t be undone.'))) return;
+    await removing(async () => {
+      await plans.remove(s.id);
+      // If they used it once, it would only turn up again further down the page.
+      await plans.forget(s.plan).catch(() => undefined);
+    });
+  }
+
+  async function removeEarlier(e: EarlierPlan) {
+    if (!(await confirmDestructive('Delete this plan?', 'It goes off this list for good. The plan you use now and your history stay.'))) return;
+    await removing(() => plans.forget(e.plan));
   }
 
   return (
@@ -98,6 +117,11 @@ export default function SavedPlansScreen() {
       </Text>
       <Text style={type.small}>Keep a plan you like, swaps and all, and use it again any time. Only you can see these.</Text>
       <ErrorText>{fail}</ErrorText>
+      {said ? (
+        <View accessibilityLiveRegion="polite">
+          <Tip>{said}</Tip>
+        </View>
+      ) : null}
 
       {plan && !inUse ? (
         <Card highlight>
@@ -105,6 +129,7 @@ export default function SavedPlansScreen() {
           <Text style={type.title}>{dayCount(plan)}</Text>
           <Workouts plan={plan} />
           <Button label="Save this plan" onPress={() => setAsking({ kind: 'save', plan })} style={{ marginTop: space.sm }} />
+          <Button label="Delete this plan" variant="danger" accessibilityHint="Asks first. Your history stays." onPress={() => askCurrent(plan)} />
         </Card>
       ) : null}
 
@@ -130,7 +155,7 @@ export default function SavedPlansScreen() {
             )}
             <View style={styles.row}>
               <Button label="Rename" variant="ghost" accessibilityHint={`Give ${s.name} another name.`} onPress={() => setAsking({ kind: 'rename', saved: s })} style={styles.half} />
-              <Button label="Delete" variant="ghost" accessibilityHint={`Delete ${s.name}.`} onPress={() => remove(s)} style={styles.half} />
+              <Button label="Delete" variant="danger" accessibilityHint={`Delete ${s.name}. Asks first.`} onPress={() => (current && plan ? askCurrent(plan, s) : remove(s))} style={styles.half} />
             </View>
           </Card>
         );
@@ -147,9 +172,10 @@ export default function SavedPlansScreen() {
               <Text style={type.label}>{`USED UNTIL ${shortDate(e.until).toUpperCase()}`}</Text>
               <Text style={type.title}>{dayCount(e.plan)}</Text>
               <Workouts plan={e.plan} />
+              <Button label="Use it again" variant="outline" onPress={() => setAsking({ kind: 'use', plan: e.plan, name: null })} style={{ marginTop: space.sm }} />
               <View style={styles.row}>
-                <Button label="Use it again" variant="outline" onPress={() => setAsking({ kind: 'use', plan: e.plan, name: null })} style={styles.half} />
                 <Button label="Save it" variant="ghost" onPress={() => setAsking({ kind: 'save', plan: e.plan })} style={styles.half} />
+                <Button label="Delete" variant="danger" accessibilityHint="Takes this plan off the list. Asks first." onPress={() => removeEarlier(e)} style={styles.half} />
               </View>
             </Card>
           ))}
@@ -182,6 +208,23 @@ export default function SavedPlansScreen() {
             await plans.rename(asking.saved.id, name);
             setAsking(null);
             await refresh();
+          }}
+        />
+      ) : null}
+      {asking?.kind === 'delete' ? (
+        <DeletePlan
+          plan={asking.plan}
+          saved={asking.saved}
+          answers={answers}
+          sessions={sessions}
+          onDone={async (what) => {
+            setAsking(null);
+            await refresh();
+            setSaid(what);
+          }}
+          onClose={() => {
+            setAsking(null);
+            void refresh();
           }}
         />
       ) : null}
@@ -248,11 +291,11 @@ function UsePlan({
   return (
     <PlanQuestion
       title={name ? `Use “${name}”?` : 'Use this plan again?'}
-      intro={`It takes the place of the plan you have now.${sore.length ? ` You told Val about your ${sore.join(' and ')} after saving it, so check the moves still suit you.` : ''}`}
+      intro={`${current ? 'It takes the place of the plan you have now.' : 'It goes on your week.'}${sore.length ? ` You told Val about your ${sore.join(' and ')} after saving it, so check the moves still suit you.` : ''}`}
       current={current}
       limitations={answers.limitations}
       choices={choices}
-      cancel="Keep the plan I have"
+      cancel={current ? 'Keep the plan I have' : 'Not now'}
       onClose={onClose}
     />
   );

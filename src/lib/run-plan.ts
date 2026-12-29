@@ -277,7 +277,7 @@ export function withLiftDays(
   today: Date,
   sessions: WorkoutSession[],
 ): { answers: OnboardingAnswers; plan: WeeklyPlan | null } {
-  const next: OnboardingAnswers = { ...answers, daysPerWeek: picks.length as OnboardingAnswers['daysPerWeek'], trainingDays: picks };
+  const next: OnboardingAnswers = { ...answers, daysPerWeek: Math.max(2, picks.length) as OnboardingAnswers['daysPerWeek'], trainingDays: picks };
   if (picks.length !== scheduleDays(plan).length) return { answers: next, plan: null };
   return { answers: next, plan: replaceRuns(moveDays(plan, picks), next, today, sessions).plan };
 }

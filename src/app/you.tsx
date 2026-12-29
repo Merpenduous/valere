@@ -30,7 +30,8 @@ export default function YouScreen() {
     const [sessions, plan, sleep, profile] = await Promise.all([
       store.listSessions(),
       // These are extras; a failure in one shouldn't hide your workouts.
-      store.getPlan().catch(() => null),
+      // Undefined when it couldn't be read, which is not the same as having none.
+      store.getPlan().catch(() => undefined),
       listSleep(store).catch(() => [] as SleepEntry[]),
       store.getProfile().catch(() => null),
     ]);
@@ -63,7 +64,7 @@ export default function YouScreen() {
 
       {answers ? <ReasonCard answers={answers} onSaved={reload} /> : null}
 
-      {answers && data?.plan ? (
+      {answers && data && data.plan !== undefined ? (
         <WorkoutDays plan={data.plan} answers={answers} displayName={data.profile?.displayName ?? ''} sessions={data.sessions} onSaved={reload} />
       ) : null}
 

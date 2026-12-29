@@ -1,6 +1,6 @@
 import './local-storage';
 
-import { collection, deleteField, doc, FieldPath, getDoc, getDocs, limit, orderBy, query, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
+import { arrayUnion, collection, deleteField, doc, FieldPath, getDoc, getDocs, limit, orderBy, query, setDoc, Timestamp, updateDoc } from 'firebase/firestore';
 
 import { cleanBackupPlan } from './data-transfer';
 import { firebase } from './firebase';
@@ -32,7 +32,7 @@ export type EarlierPlan = {
  * Where saved plans are kept.
  *
  * Signed in: one document, users/{uid}/private/savedPlans, with a field per
- * plan. The rules let only the owner read or change anything in private/, so
+ * plan, and `hidden`, the earlier plans they deleted from the list. The rules let only the owner read or change anything in private/, so
  * groups never see saved plans, even when they can see the plan in use. It is
  * deleted with the account.
  *
@@ -48,6 +48,8 @@ export interface SavedPlanStore {
   remove(id: string): Promise<void>;
   /** Plans that were in use before the current one, newest first. Empty in demo mode, which keeps only the current plan. */
   earlier(current: WeeklyPlan | null, saved: SavedPlan[]): Promise<EarlierPlan[]>;
+  /** Stops these workouts being listed as a plan they had before. The plan in use is never listed there anyway. */
+  forget(plan: WeeklyPlan): Promise<void>;
 }
 
 /** Enough for anyone, and well inside what one document can hold. */
@@ -132,19 +134,29 @@ export async function keepCopy(plans: SavedPlanStore, plan: WeeklyPlan, limitati
 
 // ---------- Earlier plans ----------
 
+/** One plan as the account kept it. `plan` is null where a plan was deleted. */
+export type PlanVersion = { id: string; at: string | null; plan: unknown };
+
 /**
  * The plans someone had before, out of every version the account kept. A plan
  * is saved again for each swap, move or new week, so versions of one plan
  * (they share the day it started) count once, as it last was. The plan in
- * use, plans that are saved already and repeats are left out.
+ * use, plans that are saved already, ones that were deleted from the list
+ * (`hidden`) and repeats are left out. A version with no plan in it is where
+ * a plan was deleted, so the one before it ended there.
  *
  * `versions` are newest first.
  */
-export function earlierPlans(versions: { id: string; at: string | null; plan: unknown }[], current: WeeklyPlan | null, saved: SavedPlan[]): EarlierPlan[] {
+export function earlierPlans(versions: PlanVersion[], current: WeeklyPlan | null, saved: SavedPlan[], hidden: string[] = [], most = MAX_EARLIER): EarlierPlan[] {
   const out: EarlierPlan[] = [];
+  const gone: WeeklyPlan[] = [];
   const startOf = (p: WeeklyPlan) => p.startedOn ?? `${p.rationale}|${workoutsOf(p).length}`;
   let newer: { start: string; at: string | null } | null = null;
   for (const v of versions) {
+    if (v.plan === null) {
+      newer = { start: '', at: v.at };
+      continue;
+    }
     const plan = cleanBackupPlan(v.plan);
     if (!plan) continue;
     const start = startOf(plan);
@@ -153,9 +165,13 @@ export function earlierPlans(versions: { id: string; at: string | null; plan: un
     newer = { start, at: v.at };
     if (!isLast || !until || !workoutsOf(plan).length) continue;
     if (current && sameWorkouts(plan, current)) continue;
-    if (saved.some((s) => sameWorkouts(s.plan, plan)) || out.some((e) => sameWorkouts(e.plan, plan))) continue;
+    if (saved.some((s) => sameWorkouts(s.plan, plan)) || out.some((e) => sameWorkouts(e.plan, plan)) || gone.some((g) => sameWorkouts(g, plan))) continue;
+    if (hidden.includes(v.id)) {
+      gone.push(plan);
+      continue;
+    }
     out.push({ id: v.id, until, plan });
-    if (out.length === MAX_EARLIER) break;
+    if (out.length === most) break;
   }
   return out;
 }
@@ -198,16 +214,29 @@ class FirestoreSavedPlans implements SavedPlanStore {
     await updateDoc(this.ref, new FieldPath('plans', id), deleteField());
   }
 
-  async earlier(current: WeeklyPlan | null, saved: SavedPlan[]) {
+  private async versions(): Promise<PlanVersion[]> {
     const snap = await getDocs(query(collection(firebase!.db, 'users', this.uid, 'plans'), orderBy('createdAt', 'desc'), limit(EARLIER_LOOKED_THROUGH)));
-    return earlierPlans(
-      snap.docs.map((d) => {
-        const x = d.data();
-        return { id: d.id, at: x.createdAt instanceof Timestamp ? x.createdAt.toDate().toISOString() : null, plan: x.plan };
-      }),
-      current,
-      saved,
-    );
+    return snap.docs.map((d) => {
+      const x = d.data();
+      return { id: d.id, at: x.createdAt instanceof Timestamp ? x.createdAt.toDate().toISOString() : null, plan: x.plan };
+    });
+  }
+
+  private async hidden(): Promise<string[]> {
+    const ids: unknown = (await getDoc(this.ref)).data()?.hidden;
+    return Array.isArray(ids) ? ids.filter((x): x is string => typeof x === 'string') : [];
+  }
+
+  async earlier(current: WeeklyPlan | null, saved: SavedPlan[]) {
+    const [versions, hidden] = await Promise.all([this.versions(), this.hidden()]);
+    return earlierPlans(versions, current, saved, hidden);
+  }
+
+  async forget(plan: WeeklyPlan) {
+    const [versions, hidden] = await Promise.all([this.versions(), this.hidden()]);
+    const ids = earlierPlans(versions, null, [], hidden, Infinity).flatMap((e) => (sameWorkouts(e.plan, plan) ? [e.id] : []));
+    // Merged in, so the saved plans in the same document are left alone.
+    if (ids.length) await setDoc(this.ref, { hidden: arrayUnion(...ids) }, { merge: true });
   }
 }
 
@@ -257,5 +286,9 @@ class LocalSavedPlans implements SavedPlanStore {
 
   async earlier() {
     return [];
+  }
+
+  async forget() {
+    // Only the plan in use is kept on the phone, so there is no list to take it off.
   }
 }

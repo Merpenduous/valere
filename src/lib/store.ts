@@ -60,6 +60,8 @@ export interface Store {
   getCoachProfile(userId?: string): Promise<CoachProfile | null>;
   getPlan(userId?: string): Promise<WeeklyPlan | null>;
   savePlan(plan: WeeklyPlan): Promise<void>;
+  /** Leaves no plan in use. The history is not touched, and saved plans stay. */
+  deletePlan(): Promise<void>;
   listSessions(userId?: string): Promise<WorkoutSession[]>;
   /** Saves a finished workout. `session.userId` may be a group mate who lets you log for them. */
   saveSession(session: WorkoutSession): Promise<void>;
@@ -152,6 +154,9 @@ export class LocalStore implements Store {
   async savePlan(plan: WeeklyPlan) {
     localStorage.setItem(LS.plan, JSON.stringify(plan));
   }
+  async deletePlan() {
+    localStorage.removeItem(LS.plan);
+  }
   async listSessions() {
     return read<WorkoutSession[]>(LS.sessions, []);
   }
@@ -227,7 +232,8 @@ export class LocalStore implements Store {
 // users/{uid}/private/scale       height and formula for a smart scale (owner only); see scale-profile.ts
 // users/{uid}/coach/basics        birth year, experience, goals, sore spots (owner writes; groups they
 //                                 share workouts with read), so a shared phone can suggest weights
-// users/{uid}/plans/{id}          weekly plans (owner, and groups they share workouts with)
+// users/{uid}/plans/{id}          weekly plans, the newest in use (owner, and groups they share workouts with).
+//                                 A newest one with no plan in it means the plan was deleted
 // users/{uid}/sessions/{id}       workouts with every set and cardio entry (same)
 // users/{uid}/activity/{id}       when each workout happened, no sets (groups they share progress with)
 // groups/{gid}                    a group of training partners; members and invite code
@@ -313,7 +319,8 @@ export class FirestoreStore implements Store {
     const batch = writeBatch(this.db);
     batch.set(
       doc(this.db, 'users', this.userId),
-      { displayName, plannedPerWeek: answers.daysPerWeek },
+      // How many workouts are planned goes with the plan (savePlan, deletePlan), so changing an answer never tells partners about workouts that aren't there.
+      { displayName },
       { merge: true },
     );
     batch.set(doc(this.db, 'users', this.userId, 'private', 'profile'), { answers, updatedAt: serverTimestamp() });
@@ -363,6 +370,19 @@ export class FirestoreStore implements Store {
       createdAt: serverTimestamp(),
     });
     batch.set(doc(this.db, 'users', this.userId), { plannedPerWeek: plan.days.length }, { merge: true });
+    await batch.commit();
+  }
+
+  async deletePlan() {
+    // The plan in use is the newest one, and the rules let nobody take one out. So the newest becomes "none",
+    // which every version of the app reads as having no plan.
+    const batch = writeBatch(this.db);
+    batch.set(doc(collection(this.db, 'users', this.userId, 'plans')), {
+      plan: null,
+      weekStart: mondayOf(new Date()),
+      createdAt: serverTimestamp(),
+    });
+    batch.set(doc(this.db, 'users', this.userId), { plannedPerWeek: 0 }, { merge: true });
     await batch.commit();
   }
 
