@@ -23,6 +23,9 @@ Built with Expo (React Native) for iPhone and Android, with Firebase (Auth, Fire
 | Gym barcode | Scan the barcode on a gym keytag once and show it big at check-in. Read and kept only on the phone, and works with no signal. Shown for 10 seconds each time the app starts. Added, replaced or removed under You, Settings. |
 | Feedback | Anyone signed in can report a bug or share an idea, and vote others up or down. Stored in Firestore (`feedback`). Open it from the feedback button at the top of any screen, where Vote on feedback shows what everyone has sent, or from You. |
 
+| Quick buttons | One or two cardio buttons on Today. Run is where everyone starts; hold it down to swap it for any other cardio, or to add a second. Kept on the phone (`src/lib/quick-buttons.ts`). |
+| What a cardio was | Any cardio in the history can be changed to another kind, and keeps its time and distance. When a run, walk or bike ride is saved at a pace that doesn't fit, Valere asks once whether it was something else (the paces are in `src/lib/cardio-type.ts`). |
+
 ## Run it
 
 ```bash

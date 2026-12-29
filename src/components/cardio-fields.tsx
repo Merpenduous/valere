@@ -28,10 +28,12 @@ type Props = {
   machines?: CardioMachine[];
   /** What it is was picked before this card, so it offers no machines, and changing it goes back there. */
   onSwitch?(): void;
+  /** The button that does that, when it isn't "Did something else?". */
+  switchLabel?: string;
 };
 
 /** One cardio entry: which machine, how long, and the numbers that machine shows. */
-export function CardioFields({ form, onChange, cue, goal, last, title, onRemove, machines, onSwitch }: Props) {
+export function CardioFields({ form, onChange, cue, goal, last, title, onRemove, machines, onSwitch, switchLabel }: Props) {
   const spec = machineSpec(form.machine);
   // The plan says which machine, so its numbers come first and the other machines wait behind a tap.
   const [choosing, setChoosing] = useState(false);
@@ -114,7 +116,7 @@ export function CardioFields({ form, onChange, cue, goal, last, title, onRemove,
         ))}
       </View>
       <Text style={type.small}>{ownCardioName(form) || form.machine === 'outdoor' ? 'The time is all it needs. Anything else you skip is fine.' : 'Fill in what your machine shows. Anything you skip is fine.'}</Text>
-      {showMachines ? null : <Button label={ownCardioName(form) || onSwitch ? 'Did something else?' : 'Used a different machine?'} variant="ghost" onPress={onSwitch ?? (() => setChoosing(true))} style={{ minHeight: 44 }} />}
+      {showMachines ? null : <Button label={switchLabel ?? (ownCardioName(form) || onSwitch ? 'Did something else?' : 'Used a different machine?')} variant="ghost" onPress={onSwitch ?? (() => setChoosing(true))} style={{ minHeight: 44 }} />}
     </Card>
   );
 }

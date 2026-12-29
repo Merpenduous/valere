@@ -246,6 +246,8 @@ export type CardioEntry = {
   cadenceRpm?: number | null;
   /** Set when this entry is a run. */
   run?: RunDetail | null;
+  /** What was known about the run, for one that was logged as a run and changed to something else. Nothing counts it; it is there in case it is changed back. */
+  wasRun?: RunDetail;
 };
 
 export type WorkoutSession = {

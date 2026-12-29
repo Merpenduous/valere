@@ -206,7 +206,7 @@ export function sessionsToCsv(sessions: WorkoutSession[]): string {
         '',
         '',
         '',
-        c.run?.effort ?? '',
+        (c.run ?? c.wasRun)?.effort ?? '',
         round(c.durationSec / 60, 2),
         c.distance,
         c.distance != null ? (c.machine === 'rower' ? 'm' : 'mi') : '',
@@ -221,7 +221,7 @@ export function sessionsToCsv(sessions: WorkoutSession[]): string {
         c.cadenceRpm,
         c.run ? RUN_TYPE_LABEL[c.run.kind] : '',
         c.run && pace !== null ? round(pace / 60, 2) : '',
-        c.run?.notes ?? '',
+        (c.run ?? c.wasRun)?.notes ?? '',
       ]);
     }
   }

@@ -6,7 +6,7 @@ import { plannedMinutes, runningMinutes } from './run-program';
 import type { CardioEntry, CardioMachine, PlanCardio, RunDetail, WorkoutSession } from './types';
 
 /** The optional numbers a cardio entry can carry (everything but machine, time and run details). */
-export type CardioField = Exclude<keyof CardioEntry, 'machine' | 'name' | 'durationSec' | 'run'>;
+export type CardioField = Exclude<keyof CardioEntry, 'machine' | 'name' | 'durationSec' | 'run' | 'wasRun'>;
 
 export type FieldSpec = {
   key: CardioField;
@@ -127,6 +127,8 @@ export type CardioForm = {
   values: Partial<Record<CardioField, string>>;
   /** Run details that ride along untouched, so editing the numbers of a logged run doesn't erase them. */
   run?: RunDetail | null;
+  /** The same, put aside while the entry is something other than a run. */
+  wasRun?: RunDetail;
 };
 
 /** "32:15" -> 1935, "30" -> 1800, "22.5" -> 1350. Null when it isn't a time. */
@@ -216,6 +218,7 @@ export function toForm(e: CardioEntry): CardioForm {
   const name = ownCardioName(e);
   const form: CardioForm = { machine: machineSpec(e.machine).id, ...(name ? { name } : {}), time: formatDuration(e.durationSec), values };
   if (e.run && isRunMachine(form.machine)) form.run = e.run;
+  else if (e.wasRun) form.wasRun = e.wasRun;
   return form;
 }
 
@@ -242,6 +245,7 @@ export function fromForm(form: CardioForm): { entry: CardioEntry } | { error: st
   }
   // A run stays a run only outside or on a treadmill.
   if (form.run && isRunMachine(spec.id)) entry.run = form.run;
+  else if (form.wasRun) entry.wasRun = form.wasRun;
   return { entry };
 }
 
@@ -262,6 +266,8 @@ export function cleanEntry(e: CardioEntry): CardioEntry {
     const run = cleanRunDetail(e.run);
     if (run) out.run = run;
   }
+  const was = out.run ? null : cleanRunDetail(e.wasRun);
+  if (was) out.wasRun = was;
   return out;
 }
 
