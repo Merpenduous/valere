@@ -6,6 +6,7 @@ import { CardioFields } from '@/components/cardio-fields';
 import { HowToLink } from '@/components/how-to-link';
 import { RestBar, WorkoutClock } from '@/components/rest-bar';
 import { SetList } from '@/components/set-list';
+import { StartingWeight } from '@/components/starting-weight';
 import { SuggestedLoad } from '@/components/suggested-load';
 import { Button, Card, ErrorText, Screen, Tip } from '@/components/ui';
 import { colors, radius, space, type } from '@/constants/theme';
@@ -42,6 +43,7 @@ import {
   swapMove,
   toFull,
   toggleSet,
+  startsAt,
   toShort,
   type WorkoutFlow,
 } from '@/lib/workout-flow';
@@ -531,7 +533,7 @@ export function ExerciseCard({ item, flow, first, history, coach, answers, forNa
       ) : null}
 
       <Tip>
-        {suggestion.reason} {suggestion.plan}
+        {startsAt(suggestion, item.rows) ? suggestion.reason : 'First time: focus on form.'} {suggestion.plan}
       </Tip>
       {!coach?.birthYear && first ? (
         forName ? (
@@ -544,6 +546,7 @@ export function ExerciseCard({ item, flow, first, history, coach, answers, forNa
   );
   const sets = (
     <>
+      <StartingWeight exercise={ex} rows={item.rows} history={history} coach={coach} forName={forName} onUse={onLoad} />
       <SuggestedLoad suggestion={suggestion} rows={item.rows} last={lastSetsFor(history, ex.name)} timed={ex.timed} who={forName} onUse={() => onLoad(suggestion)} />
       <SetList
         rows={item.rows}

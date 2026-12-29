@@ -51,11 +51,12 @@ export function parseBirthYear(raw: string, now = new Date()): number | null {
   return n;
 }
 
-type LiftKind = 'lower' | 'upper' | 'small';
+export type LiftKind = 'lower' | 'upper' | 'small';
 
 const SMALL = /curl|raise|fly|flye|extension|kickback|pushdown|shrug|face pull|wrist|calf|reverse fly|pec deck|abduct|adduct/i;
 const LOWER = /squat|deadlift|leg press|hip thrust|lunge|step-?up|split squat|hinge|good morning|glute|swing|hack|leg curl|rdl/i;
-const AREA: Record<Limitation, RegExp> = {
+/** Moves that load each sore spot. */
+export const AREA: Record<Limitation, RegExp> = {
   knees: /squat|lunge|step-?up|leg press|leg extension|hack|split/i,
   back: /deadlift|rdl|good morning|row|hinge|swing|back extension/i,
   shoulders: /press|bench|push-?up|dip|overhead|raise|fly|pull-?up|chin-?up/i,

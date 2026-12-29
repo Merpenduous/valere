@@ -118,7 +118,8 @@ export function SetList({ rows, last, timed, askWeight, who, step, onWeight, onR
   );
 }
 
-function Stepper({
+/** A number with a − and a +, and a box to type it in. */
+export function Stepper({
   title,
   label,
   kind,
